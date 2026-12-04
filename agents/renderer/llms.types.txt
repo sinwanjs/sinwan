@@ -11,7 +11,7 @@ The records the renderer keeps for what it mounted. Each one knows which DOM nod
 All public types.
 
 - `interface MountedText` — `{ type: "text", node: Text }`.
-- `interface MountedReactiveText` — `{ type: "reactive-text", node, dispose }`: text updated by an effect.
+- `interface MountedReactiveText` — `{ type: "reactive-text", node, dispose }`: text updated by an effect. Kept for compatibility: since 2.6.2 hydration records a signal child as a `fragment` (its text node, then the block that replaces it), and nothing in Sinwan creates this type; `unmountNode` still disposes it.
 - `interface MountedElement` — `{ type: "element", node: Element, children, eventCleanups, attrDisposers, refCleanup }`. A compiled template with a single root element mounts as one `MountedElement` whose `attrDisposers` hold all the template's bindings (its `children` list is empty).
 - `interface MountedFragment` — `{ type: "fragment", children, anchor?, disposers? }`: several siblings (a JSX fragment, a compiled template with several roots, which keeps its binding disposers here).
 - `interface MountedReactiveBlock` — `{ type: "reactive-block", dispose, children, startAnchor, endAnchor }`: content between two comments, replaced on updates (reactive children, control flow).

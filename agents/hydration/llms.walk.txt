@@ -23,7 +23,7 @@ Hydrates any node at the cursor:
 - string / number: claims the server text node; when the HTML parser merged it with the next text, the node is split so each part gets its own text node.
 - `null` / booleans: an empty text node inserted at the cursor (the server wrote nothing for them, so no server node is claimed).
 - `safeHtml()` string: claims the nodes between `<!--sinwan-h-->` and `<!--/sinwan-h-->` (one node with HTML from an older server).
-- signal / computed / state getter: `<!--sinwan-t:N-->text<!--/sinwan-t-->` → an effect updates that text node.
+- signal / computed / state getter: a text value is `<!--sinwan-t:N-->text<!--/sinwan-t-->` → the markers are removed and an effect updates that text node in place (a missing text node is created); the first value that is a node replaces it with a reactive block. A value that is a node from the start (written as the node itself) hydrates as a reactive block, like a getter.
 - zero-argument getter: a reactive block (text, or any content between `sinwan-r` markers) that re-renders when its dependencies change.
 - array: each item in turn.
 - compiled template (server template result, what compiled JSX returns while hydrating, or a deferred template never built, what an async component returns after `hydrate()`): **matched in place** (How it works).

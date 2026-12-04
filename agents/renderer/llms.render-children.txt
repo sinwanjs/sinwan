@@ -27,15 +27,21 @@ Inserts `node` before `anchor` (or at the end of `parent`) and returns its mount
 
 `renderNodeToDOM` for each child, appended in order.
 
-### `createReactiveBlock(parent, anchor, namespace, owner, dispose): ReactiveBlockHandle` — internal
+### `createReactiveBlock(parent, anchor, namespace, owner, dispose, rendered?): ReactiveBlockHandle` — internal
 
-Inserts two comment anchors and returns `{ block, clear(), mount(resolved) }`, used by the template runtime for reactive child slots.
+Inserts two comment anchors and returns `{ block, clear(), mount(resolved) }`, used by the template runtime for reactive child slots. With `rendered`, the first `mount` is treated as an update (it fires the owner's mounted and updated hooks).
+
+### `replaceTextWithBlock(textNode, parent, resolved, namespace, owner, dispose): ReactiveBlockHandle` — internal
+
+Puts a reactive block in a text node's place and mounts `resolved` in it under `owner`. A compiled child slot (client and hydration) calls it the first time a value that was text becomes a node.
 
 ### `interface ReactiveBlockHandle` — internal
 
 ## How it works
 
 A reactive child runs one effect that resolves the value (tracked) and renders it **untracked** between two comment anchors (`<!--sinwan-r-->` for text-like values, block markers otherwise), under the owner component. When the value changes, a text value updates the text node in place; any other value (elements, arrays) unmounts the previous content and renders the new one. So `{items.value.map(…)}` rebuilds every item on each change, which is why lists use `For`.
+
+A compiled child slot whose value starts as text (`null`, `false`, `0`, a string) binds a plain text node; the first time the value is a node (`{open.value ? <Panel /> : null}`), the text node is replaced by a block, which then renders text and nodes alike.
 
 ## Examples
 
@@ -46,20 +52,23 @@ import { mount } from "sinwan/renderer";
 
 const count = signal(1);
 const items = signal(["a", "b"]);
+const open = signal(false);
 const App = cc(() => (
   <p>
-    {count.value} {null}{false}{0} {items.value.map((item) => <i>{item}</i>)} {Promise.resolve("later")}
+    {count.value} {null}{false}{0} {items.value.map((item) => <i>{item}</i>)} {Promise.resolve("later")} {open.value ? <b>open</b> : null}
   </p>
 ));
 
 const root = document.body.appendChild(document.createElement("div"));
 mount(App, root);
 const text = () => root.querySelector("p")!.textContent;
-console.log(JSON.stringify(text())); // "1 0 ab "
+console.log(JSON.stringify(text())); // "1 0 ab  "
 count.value = 2;
 items.value = ["c"];
+open.value = true;
 await nextTick();
-console.log(JSON.stringify(text())); // "2 0 c later"
+console.log(JSON.stringify(text())); // "2 0 c later open"
+console.log(root.querySelector("b")?.outerHTML); // <b>open</b>
 ```
 
 ## Pitfalls
@@ -68,6 +77,7 @@ console.log(JSON.stringify(text())); // "2 0 c later"
 - **Strings are text, never HTML.** For trusted HTML use `safeHtml(html)` as a child, or `innerHTML`/`dangerouslySetInnerHTML` on an element.
 - `safeHtml()`/`raw()` insert HTML as is: trusted HTML only. Hydratable server output wraps it in `<!--sinwan-h-->…<!--/sinwan-h-->`, so hydration reuses exactly those nodes. (Before 2.6.1 the client rendered it as escaped text.)
 - `false`, `null` and `true` render nothing; `0` renders `0` (`{count && <Badge />}` shows `0` when count is 0: write `{count > 0 && <Badge />}`).
+- Before 2.6.2, a compiled child that started as text or nothing and later became an element (`{open.value ? <Panel /> : null}`) rendered the text `[object Object]`, on the client and after hydration. Children that started as an element were not affected. A signal or computed child holding an element was also written as `[object Object]` by the server renderers, a hydrated one could not switch between text and an element, and a hydrated one holding `null` showed `null`.
 
 ## Related
 

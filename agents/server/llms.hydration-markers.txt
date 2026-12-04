@@ -22,7 +22,7 @@ The same for a JSX tree (`<Layout><Page /></Layout>`), under a hidden root insta
 
 ### Marker output
 
-Reactive text: `<!--sinwan-t:N-->text<!--/sinwan-t-->` (a signal, computed or getter child); a non-text getter child: `<!--sinwan-r-->…<!--/sinwan-r-->`; events: `data-sinwan-ev="click:0,input:1"` on the element; component roots on the jsx path: `data-sinwan-id="c0"`; `safeHtml()` children: `<!--sinwan-h-->html<!--/sinwan-h-->`; async components and awaited promise children: `<!--sinwan-a-->…<!--/sinwan-a-->`; islands: their wrapper with markers counted from 0 inside. Formats: hydration/llms.markers.txt.
+Reactive text: `<!--sinwan-t:N-->text<!--/sinwan-t-->` (a signal, computed or getter child whose value is text; a signal or computed holding a node renders the node itself); a non-text getter child: `<!--sinwan-r-->…<!--/sinwan-r-->`; events: `data-sinwan-ev="click:0,input:1"` on the element; component roots on the jsx path: `data-sinwan-id="c0"`; `safeHtml()` children: `<!--sinwan-h-->html<!--/sinwan-h-->`; async components and awaited promise children: `<!--sinwan-a-->…<!--/sinwan-a-->`; islands: their wrapper with markers counted from 0 inside. Formats: hydration/llms.markers.txt.
 
 ### `renderNodeH(node, ctx)`, `renderElementH(element, ctx, isComponentRoot)`, `renderServerTemplateH(def, dynamics, ctx)`, `renderServerTemplateChild(value, ctx)`, `renderHydratableAttributes(props, markers, isComponentRoot)` — internal
 
@@ -39,7 +39,7 @@ Serialize a compiled template on the server. `splitServerTemplate` fills attribu
 ## How it works
 
 1. Without a DOM, compiled JSX returns server template results; the renderer runs each component through the server runner (llms.component.txt) and renders what it returned.
-2. Child slots holding a signal, computed or getter become `sinwan-t` text markers with the escaped current value (empty for `null`/booleans); elements and components inside slots render recursively; event slots become `data-sinwan-ev` references numbered in document order.
+2. Child slots holding a signal, computed or getter become `sinwan-t` text markers with the escaped current value (empty for `null`/booleans), unless the value is a node, which is rendered as a node; elements and components inside slots render recursively; event slots become `data-sinwan-ev` references numbered in document order.
 3. An async component's output is wrapped in `sinwan-a` markers, so the browser knows which nodes it adopts when the promise resolves.
 4. `options.out.fetchData` receives the request's fetch cache. Embedding it as `<script id="__SINWAN_DATA__" type="application/json">{"fetchData": …}</script>` lets the client's `useFetch` take its result from the page (hook/llms.use-fetch.txt); `renderShell` does this for you.
 

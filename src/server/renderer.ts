@@ -216,7 +216,8 @@ export async function renderNodeS(
 
   // Handle reactive containers — read current value and render as text
   if (isSignal(node) || isComputed(node)) {
-    const value = (node as any).value;
+    const value: unknown = node.value;
+    if (value != null && typeof value === "object") return await renderNodeS(value as SinwanNode, scope);
     return value == null || typeof value === "boolean" ? "" : escapeHtml(String(value));
   }
 

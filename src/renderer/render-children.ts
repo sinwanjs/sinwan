@@ -41,6 +41,7 @@ import {
 } from "./template-identity.ts";
 import { liveTemplateFrom, templateToMount } from "./template.ts";
 import { getActiveSuspenseBoundary } from "./suspense-boundary.ts";
+import { withOptionalInstance } from "../control-flow/shared/withOptionalInstance.ts";
 
 /** Client reactive-function anchors (inlined to avoid importing hydration). */
 const FUNCTION_MARKER_OPEN = "sinwan-r";
@@ -329,7 +330,9 @@ export interface ReactiveBlockHandle {
 
 /**
  * Anchors for a reactive block, inserted before `anchor`. The caller owns the
- * effect that resolves values and passes its disposer as `dispose`.
+ * effect that resolves values and passes its disposer as `dispose`. With
+ * `rendered`, the slot already showed a value, so the first mount is an
+ * update: it fires the owner's mounted and updated hooks like later mounts.
  */
 export function createReactiveBlock(
   parent: Node,
@@ -337,6 +340,7 @@ export function createReactiveBlock(
   namespace: string | null,
   owner: ComponentInstance | null,
   dispose: () => void,
+  rendered = false,
 ): ReactiveBlockHandle {
   const startAnchor = domOps.createComment(FUNCTION_MARKER_OPEN);
   const endAnchor = domOps.createComment(FUNCTION_MARKER_CLOSE);
@@ -344,7 +348,7 @@ export function createReactiveBlock(
   insertNode(parent, endAnchor, anchor);
 
   let mountedContent: MountedNode | null = null;
-  let initialized = false;
+  let initialized = rendered;
 
   const block: MountedReactiveBlock = {
     type: "reactive-block",
@@ -384,6 +388,35 @@ export function createReactiveBlock(
       initialized = true;
     },
   };
+}
+
+/**
+ * Turn a reactive text slot into a reactive block the first time its value is
+ * a node: the block's anchors take the text node's place, the text node is
+ * removed and `resolved` mounts under `owner` (its components get the owner
+ * as parent and their mounted hooks run). Later values go through the
+ * returned handle (`clear` + `mount`), like a slot that started as a node.
+ */
+export function replaceTextWithBlock(
+  textNode: Text,
+  parent: Node,
+  resolved: SinwanNode,
+  namespace: string | null,
+  owner: ComponentInstance | null,
+  dispose: () => void,
+): ReactiveBlockHandle {
+  const attached = textNode.parentNode !== null;
+  const handle = createReactiveBlock(
+    hostOf(parent, textNode),
+    attached ? textNode : null,
+    namespace,
+    owner,
+    dispose,
+    true,
+  );
+  if (attached) textNode.remove();
+  withOptionalInstance(owner, () => handle.mount(resolved));
+  return handle;
 }
 
 /**

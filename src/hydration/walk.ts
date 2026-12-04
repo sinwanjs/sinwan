@@ -25,7 +25,12 @@ import {
 import { clearChildren } from "../control-flow/shared/clearChildren.ts";
 import { fireMountedAndQueueUpdated } from "../control-flow/shared/fireMountedAndQueueUpdated.ts";
 import { renderBlockContent } from "../control-flow/shared/renderBlockContent.ts";
-import { renderNodeToDOM } from "../renderer/render-children.ts";
+import { withOptionalInstance } from "../control-flow/shared/withOptionalInstance.ts";
+import {
+  renderNodeToDOM,
+  replaceTextWithBlock,
+  type ReactiveBlockHandle,
+} from "../renderer/render-children.ts";
 import {
   isTemplateResult,
   isServerTemplateResult,
@@ -41,7 +46,11 @@ import {
   type SinwanTemplateResult,
   type SinwanServerTemplateResult,
 } from "../renderer/template.ts";
-import { applyRef, renderElementToDOM } from "../renderer/render-element.ts";
+import {
+  applyRef,
+  getParentNamespace,
+  renderElementToDOM,
+} from "../renderer/render-element.ts";
 import {
   removeMountedNode,
   getMountedDomNodes,
@@ -52,6 +61,7 @@ import { HTML_CONTENT_PROPS } from "../common/html-content.ts";
 import { describeOwner, devWarn } from "../dev/warn.ts";
 import type {
   MountedElement,
+  MountedFragment,
   MountedReactiveBlock,
 } from "../renderer/types.ts";
 import {
@@ -169,7 +179,7 @@ export function hydrateNode(
   // null/undefined/boolean render nothing on the server: no server node
   // belongs to them. Insert an empty text node here instead of claiming the
   // next one (which belongs to the next child).
-  if (node == null || typeof node === "boolean") {
+  if (node == null || typeof node === "boolean" || node === "") {
     const empty = document.createTextNode("");
     cursor.parent.insertBefore(empty, cursor.current);
     return { type: "text", node: empty };
@@ -271,90 +281,40 @@ export function hydrateNode(
 // ─── Reactive text hydration ──────────────────────────────
 
 /**
- * Hydrate a reactive text slot.
- * Expects: <!--sinwan-t:N-->{text}<!--/sinwan-t--> in the DOM.
- * Attaches an effect to update the text node when the signal changes.
+ * Hydrate a Signal or Computed child (or a state getter's signal) of the
+ * vnode path. A text value takes the server's text node (written between
+ * `<!--sinwan-t:N-->` markers, which are removed; a missing one is created)
+ * and updates it in place; the first node value replaces it with a reactive
+ * block. A value that is a node from the start (the server wrote the node
+ * itself) hydrates as a reactive block. The mounted record is a fragment whose
+ * child is the text node, then the block.
  */
 function hydrateReactiveText(
   reactive: { value: unknown },
   cursor: HydrationCursor,
 ): MountedNode {
-  const openComment = cursor.current;
-  const owner = getCurrentInstance();
-
-  // Try to find marker pattern: open comment → text → close comment
-  if (
-    openComment &&
-    openComment.nodeType === 8 /* COMMENT_NODE */ &&
-    cursor.adapter.parseTextOpenMarker(openComment as Comment) >= 0
-  ) {
-    // Skip the opening marker
-    advance(cursor);
-
-    // The text node
-    const textNode = advance(cursor) as Text;
-
-    // Skip the closing marker
-    const closeComment = cursor.current;
-    if (
-      closeComment &&
-      closeComment.nodeType === 8 &&
-      cursor.adapter.isTextCloseMarker(closeComment as Comment)
-    ) {
-      advance(cursor);
-      // Remove the SSR close marker now that the text node is bound.
-      // The reactive effect below updates textNode.data directly, so the
-      // marker is no longer needed as a DOM anchor.
-      (closeComment as Comment).remove();
-    }
-
-    // Remove the SSR open marker too. The cursor has already advanced past
-    // it and the text node is the only runtime anchor for this slot, so
-    // removing the comment is safe and keeps the DOM clean post-hydration.
-    (openComment as Comment).remove();
-
-    // Attach reactive effect
-    let initialized = false;
-    const dispose = effect(() => {
-      textNode.data = String(reactive.value);
-      if (initialized) {
-        queueUpdatedHooks(owner);
-      }
-      initialized = true;
-    });
-
-    return { type: "reactive-text", node: textNode, dispose };
+  const read = (): unknown => reactive.value;
+  const initial = untrack(read);
+  if (initial != null && typeof initial === "object") {
+    return hydrateReactiveFunction(read, cursor);
   }
-
-  // Fallback: no markers — just treat as a regular text node
-  const textNode = advance(cursor) as Text;
-  if (textNode) {
-    let initialized = false;
-    const dispose = effect(() => {
-      textNode.data = String(reactive.value);
-      if (initialized) {
-        queueUpdatedHooks(owner);
-      }
-      initialized = true;
-    });
-    return { type: "reactive-text", node: textNode, dispose };
-  }
-
-  // Last resort — create a new text node. `advance()` above already
-  // consumed `cursor.current`, so this path only runs when the cursor is
-  // exhausted and the new node must be appended.
-  const newText = document.createTextNode(String(reactive.value));
-  cursor.parent.appendChild(newText);
-
-  let initialized = false;
-  const dispose = effect(() => {
-    newText.data = String(reactive.value);
-    if (initialized) {
-      queueUpdatedHooks(owner);
-    }
-    initialized = true;
+  const text = reactiveText(initial);
+  const textNode =
+    text !== "" && isDomText(cursor.current) ? takeTextNode(cursor, text) : claimReactiveText(cursor);
+  const mounted: MountedFragment = {
+    type: "fragment",
+    children: [{ type: "text", node: textNode }],
+    anchor: null,
+  };
+  const bound = bindHydratedText(textNode, cursor.parent, read, (block) => {
+    mounted.children = [block];
   });
-  return { type: "reactive-text", node: newText, dispose };
+  mounted.disposers = [
+    () => {
+      if (!bound.block()) bound.dispose();
+    },
+  ];
+  return mounted;
 }
 
 /**
@@ -730,9 +690,10 @@ function hydrateTemplateChildSlot(
 
 /**
  * A reactive template child slot, as `bindReactiveChildSlot` binds it on the
- * client: the first value decides the mode. An object becomes a node block
- * over the server nodes; anything else a live text node (the server wrote it
- * between `sinwan-t` markers, or nothing for an empty value).
+ * client. An object becomes a node block over the server nodes; anything else
+ * a live text node (the server wrote it between `sinwan-t` markers, or nothing
+ * for an empty value) that turns into a node block the first time its value
+ * is an object.
  */
 function hydrateReactiveChildSlot(
   value: unknown,
@@ -748,47 +709,109 @@ function hydrateReactiveChildSlot(
     return;
   }
 
-  let textNode: Text;
+  disposers.push(bindHydratedText(claimReactiveText(cursor), cursor.parent, read).dispose);
+}
+
+/** Text value of a reactive slot: nothing for `null`, `undefined` and booleans. */
+function reactiveText(value: unknown): string {
+  return value == null || typeof value === "boolean" ? "" : String(value);
+}
+
+/**
+ * The text node of a reactive text slot: the one the server wrote between
+ * `sinwan-t` markers (the markers are removed), an empty one when the markers
+ * hold nothing, or an empty one inserted at the cursor when there are no
+ * markers (the server wrote nothing for an empty value).
+ */
+function claimReactiveText(cursor: HydrationCursor): Text {
   const open = cursor.current;
-  if (isCommentNode(open) && cursor.adapter.parseTextOpenMarker(open) >= 0) {
+  if (!isCommentNode(open) || cursor.adapter.parseTextOpenMarker(open) < 0) {
+    const empty = document.createTextNode("");
+    cursor.parent.insertBefore(empty, cursor.current);
+    return empty;
+  }
+  advance(cursor);
+  let textNode: Text;
+  const text = cursor.current;
+  if (isDomText(text)) {
+    textNode = text;
     advance(cursor);
-    const text = cursor.current;
-    if (isDomText(text)) {
-      textNode = text;
-      advance(cursor);
-    } else {
-      textNode = document.createTextNode("");
-      cursor.parent.insertBefore(textNode, cursor.current);
-    }
-    const close = cursor.current;
-    if (isCommentNode(close) && cursor.adapter.isTextCloseMarker(close)) {
-      advance(cursor);
-      close.remove();
-    }
-    open.remove();
   } else {
-    // Nothing on the server (an empty value): an empty text node to update.
     textNode = document.createTextNode("");
     cursor.parent.insertBefore(textNode, cursor.current);
   }
+  const close = cursor.current;
+  if (isCommentNode(close) && cursor.adapter.isTextCloseMarker(close)) {
+    advance(cursor);
+    close.remove();
+  }
+  open.remove();
+  return textNode;
+}
 
+/** A hydrated text node bound to a reactive value by `bindHydratedText`. */
+interface HydratedText {
+  /** The block that replaced the text node once a value was a node, else null. */
+  block(): MountedReactiveBlock | null;
+  /** Stops the updates; unmounts the block when there is one. */
+  dispose: CleanupFn;
+}
+
+/**
+ * Bind a hydrated text node to `read`, as `bindReactiveChildSlot` does on the
+ * client: text values update the node in place; the first value that is a
+ * node replaces it with a reactive block (`replaceTextWithBlock`), which
+ * renders every later value. `onBlock` is told when that happens.
+ */
+function bindHydratedText(
+  textNode: Text,
+  parent: Node,
+  read: () => unknown,
+  onBlock?: (block: MountedReactiveBlock) => void,
+): HydratedText {
   const owner = getCurrentInstance();
+  let nodes: ReactiveBlockHandle | null = null;
   let initialized = false;
-  disposers.push(
-    effect(
-      () => {
-        const resolved = read();
-        const next =
-          resolved == null || typeof resolved === "boolean" ? "" : String(resolved);
-        if (textNode.data !== next) textNode.data = next;
-        if (initialized && owner && owner._updatedHooks.length > 0) {
-          queueUpdatedHooks(owner);
-        }
-        initialized = true;
-      },
-      { fixed: true },
-    ),
+  const dispose = effect(
+    () => {
+      if (nodes) {
+        const handle = nodes;
+        handle.clear();
+        withOptionalInstance(owner, () => handle.mount(read() as SinwanNode));
+        return;
+      }
+      const resolved = read();
+      if (resolved != null && typeof resolved === "object") {
+        nodes = replaceTextWithBlock(
+          textNode,
+          parent,
+          resolved as SinwanNode,
+          getParentNamespace(parent),
+          owner,
+          () => dispose(),
+        );
+        onBlock?.(nodes.block);
+        return;
+      }
+      const next = reactiveText(resolved);
+      if (textNode.data !== next) textNode.data = next;
+      if (initialized && owner && owner._updatedHooks.length > 0) {
+        queueUpdatedHooks(owner);
+      }
+      initialized = true;
+    },
+    { fixed: true },
   );
+  return {
+    block: () => nodes?.block ?? null,
+    dispose: () => {
+      if (nodes) {
+        unmountNode(nodes.block);
+      } else {
+        dispose();
+      }
+    },
+  };
 }
 
 /**
@@ -1345,14 +1368,10 @@ export function makeReactiveBlock(
   // Get all DOM nodes belonging to the initial hydrated content
   const domNodes = getMountedDomNodes(initialMounted);
 
-  if (domNodes.length === 0) {
-    // No DOM to wrap - just return the original mounted node
-    return initialMounted;
-  }
-
   const firstNode = domNodes[0];
-  const parent = firstNode.parentNode;
-  if (!parent) return initialMounted;
+  // No DOM to wrap - just return the original mounted node
+  const parent = firstNode?.parentNode;
+  if (!firstNode || !parent) return initialMounted;
 
   // Insert anchor comments around the hydrated content
   const startAnchor = (parent.ownerDocument || document).createComment(

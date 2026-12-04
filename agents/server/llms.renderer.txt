@@ -10,7 +10,7 @@ Static server rendering: `renderToString` turns a JSX tree into an HTML string w
 
 ### `renderToString(node: SinwanNode, options?: ServerRenderOptions): Promise<string>` — public
 
-Renders any node: `null`/`undefined`/booleans give `""`; strings are escaped; numbers as is; `safeHtml()`/`raw()` strings are inserted unescaped; a signal, computed or zero-argument getter gives its current value (`""` for `null`/booleans); arrays are concatenated; promises (async components) are awaited; compiled templates are filled in; elements are rendered as below. Takes a node (`<App />`), not a component. `options`: `identifierPrefix`, `baseUrl`, `out` (llms.component.txt).
+Renders any node: `null`/`undefined`/booleans give `""`; strings are escaped; numbers as is; `safeHtml()`/`raw()` strings are inserted unescaped; a signal, computed or zero-argument getter gives its current value (`""` for `null`/booleans; a node value is rendered as that node); arrays are concatenated; promises (async components) are awaited; compiled templates are filled in; elements are rendered as below. Takes a node (`<App />`), not a component. `options`: `identifierPrefix`, `baseUrl`, `out` (llms.component.txt).
 
 - Intrinsic elements: attributes through `renderServerAttribute` (llms.attribute-utils.txt); event props, `ref`, `key`, `children` are dropped; void elements have no closing tag; `innerHTML` / `dangerouslySetInnerHTML.__html` replace the children, unescaped.
 - Components run under instances (`onMounted`, `provide`/`inject`, `useId` work; `onMounted` never fires on the server) and wait for their `useFetch` requests (llms.component.txt); their result is rendered.

@@ -15,6 +15,7 @@ import {
 import {
   createReactiveBlock,
   renderNodeToDOM,
+  replaceTextWithBlock,
   type ReactiveBlockHandle,
 } from "./render-children.ts";
 import { getParentNamespace } from "./render-element.ts";
@@ -418,10 +419,10 @@ function isScalarReactiveChild(value: unknown): boolean {
 
 /**
  * Bind a reactive child slot with one effect, so its source is resolved once
- * per update. The first value decides the mode: an object becomes a
- * comment-anchored node block; anything else binds a live text node
- * (Solid insertExpression). `anchor` is the `<!--s:N-->` marker when
- * present; null for parent-fill slots.
+ * per update. An object becomes a comment-anchored node block; anything else
+ * binds a live text node (Solid insertExpression). A text slot turns into a
+ * node block the first time its value is an object, and stays one. `anchor`
+ * is the `<!--s:N-->` marker when present; null for parent-fill slots.
  */
 function bindReactiveChildSlot(
   parent: Node,
@@ -450,15 +451,22 @@ function bindReactiveChildSlot(
         return;
       }
       const resolved = read();
-      if (!textNode) {
-        if (resolved != null && typeof resolved === "object") {
-          nodes = createReactiveBlock(parent, anchor, namespace, owner, () =>
+      if (resolved != null && typeof resolved === "object") {
+        if (textNode) {
+          nodes = replaceTextWithBlock(textNode, parent, resolved, namespace, owner, () =>
             dispose(),
           );
-          anchor?.parentNode?.removeChild(anchor);
-          nodes.mount(resolved);
+          textNode = null;
           return;
         }
+        nodes = createReactiveBlock(parent, anchor, namespace, owner, () =>
+          dispose(),
+        );
+        anchor?.parentNode?.removeChild(anchor);
+        nodes.mount(resolved);
+        return;
+      }
+      if (!textNode) {
         textNode = domOps.createTextNode("");
         if (anchor) {
           parent.insertBefore(textNode, anchor);

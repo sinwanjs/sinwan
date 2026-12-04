@@ -213,9 +213,13 @@ export async function renderNodeH(
 
   // Signal or Computed → wrap with text markers
   if (isSignal(node) || isComputed(node)) {
-    const value = (node as any).value;
+    const value: unknown = node.value;
+    if (value != null && typeof value === "object") {
+      return await renderNodeH(value as SinwanNode, ctx);
+    }
     const idx = ctx.markers.textIndex++;
-    return `${adapter.emitTextOpenMarker(idx)}${escapeHtml(String(value))}${adapter.emitTextCloseMarker()}`;
+    const text = value == null || typeof value === "boolean" ? "" : String(value);
+    return `${adapter.emitTextOpenMarker(idx)}${escapeHtml(text)}${adapter.emitTextCloseMarker()}`;
   }
 
   // React-compatible state getters (useState / useReducer)
@@ -722,7 +726,8 @@ export async function renderServerTemplateChild(
 
   // Signal / Computed → wrap scalar value in sinwan-t text markers.
   if (isSignal(value) || isComputed(value)) {
-    const v = (value as any).value;
+    const v: unknown = value.value;
+    if (v != null && typeof v === "object") return await renderNodeH(v as SinwanNode, ctx);
     const idx = ctx.markers.textIndex++;
     // Same text as the client's reactive slot: nothing for null/booleans.
     const text = v == null || typeof v === "boolean" ? "" : String(v);

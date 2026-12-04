@@ -2,6 +2,15 @@
 
 All notable changes to **Sinwan** are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/) and Sinwan adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.6.2] — Reactive Children and Signals That Become Elements
+
+### Fixed
+
+- **A compiled child that started as text or nothing rendered `[object Object]` when it became an element.** `{open.value ? <Panel /> : null}`, `{error.value ? <Alert /> : "OK"}` or `{loading.value ? "Loading…" : <List />}` bound a text node from the first value and wrote the element as text when the condition changed. The slot now turns into a node block the first time its value is an element, keeps its place between siblings, mounts the components it renders (their `onMounted` runs, the owner's `onUpdated` too) and switches back to text afterwards. Fixed on the client and after hydration. Children that started as an element were not affected. All 2.x versions had the bug.
+- **A signal or computed holding an element was written as `[object Object]` on the server** (`renderToString`, `renderToHydratableString`, streams), as a JSX child or in a compiled slot. It is now rendered as that element, like a zero-argument getter.
+- **A hydrated signal or computed child (uncompiled `h()`/`jsx()` children, React state getters) could only show text.** Switching it to an element showed `[object Object]`, and one holding `null` showed `null`. It now updates its text in place, turns into a node block the first time its value is an element, and hydrates an element written by the server as a block.
+- **Hydrating a child that is an empty string took the next node** (its sibling's) as its own. It now gets an empty text node, like `null`.
+
 ## [2.6.1] — Agent Docs; Production Fixes for Activity, Islands, Suspense, Switch, ErrorBoundary, Virtual, DOM Props, SSR, Events, Img and sinwan/react
 
 ### Fixed
