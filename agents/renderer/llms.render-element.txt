@@ -1,0 +1,69 @@
+# sinwan/renderer — render-element
+
+> Source: src/renderer/render-element.ts · Import: `sinwan/renderer` (`renderElementToDOM`) · Types: dist/renderer/render-element.d.ts
+
+## Purpose
+
+Renders one JSX element: an HTML/SVG/MathML element, a fragment, a component (with its instance, setup and errors) or a control-flow element. This is where a component's body runs and where `dangerouslySetInnerHTML`, `ref` and events of runtime-path elements are applied.
+
+## API
+
+### `renderElementToDOM(element, parent, anchor?, namespace?): MountedNode` — public
+
+- **string tag**: creates the element (in the SVG namespace inside `<svg>`, MathML inside `<math>`, back to HTML inside `<foreignObject>`), applies attributes (llms.attributes.txt) and events (llms.events.txt), renders children (none when `innerHTML` or `dangerouslySetInnerHTML` sets the content), inserts it, applies `ref` (llms.apply-ref.txt). Void elements (`input`, `img`, …) get no children.
+- **fragment** (`<>…</>`): a comment anchor followed by the children.
+- **function tag**: a registered control-flow factory is expanded (control-flow/llms.registry.txt); any other function is a **component**: a `ComponentInstance` is created under the current one, its setup runs (`runComponentSetup`: current instance, effect scope, untracked), and the result is rendered under it. An async component inside `Suspense` uses the boundary's per-instance cache (llms.suspense-boundary.txt). A setup that throws a promise (it suspended: `lazy`, `use(promise)`) goes to the active Suspense boundary; without one, the component renders like an async component whose result is its setup run again once the promise settles (component/llms.suspend.txt).
+- **control-flow symbol tag**: llms.render-control-flow.txt.
+
+Errors thrown by a component's setup or render go to the nearest catcher (an `onError`, or an `ErrorBoundary` that is rendering it, control-flow/components/error-boundary/llms.error-boundary.txt); the component then renders as an empty text node.
+
+### `setupComponentElement(source): { element, result, discard } | null` — internal
+
+Runs a component element's setup now, as its own instance (used by `Switch` to find Match wrappers); `element` mounts that setup instead of running it again, `discard` drops it. `null` when setup throws or returns a promise.
+
+### `getParentNamespace(parent): string | null` — internal
+
+The namespace for children inserted into an existing parent (template slots inside `<svg>`/`<math>`).
+
+### `applyRef` — internal (re-exported from llms.apply-ref.txt)
+
+## How it works
+
+Components get their parent from the current instance, so nesting in JSX is nesting in the instance tree (`inject`, `onError`, lifecycle). The current instance stays set while the component's result renders, so child components find their parent. Elements the compiler hoisted into templates do not come through here (llms.template.txt); this path handles `jsx()` elements, spreads and dynamic tags.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { mount } from "sinwan/renderer";
+
+const Icon = cc<{ size: number }>((props) => (
+  <svg width={props.size} height={props.size} viewBox="0 0 10 10">
+    <circle cx="5" cy="5" r="4" />
+  </svg>
+));
+const App = cc(() => (
+  <>
+    <Icon size={16} />
+    <div dangerouslySetInnerHTML={{ __html: "<em>trusted</em>" }} />
+  </>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+console.log(root.querySelector("circle")!.namespaceURI, root.querySelector("em")!.textContent);
+// "http://www.w3.org/2000/svg" "trusted"
+```
+
+## Pitfalls
+
+- `dangerouslySetInnerHTML={{ __html }}` and `innerHTML={html}` work on every path (compiled templates, spreads, the server, hydration) and can be reactive. Before 2.6.1 / sinwan-compiler 1.5.1, compiled JSX wrote them as attributes (`dangerouslysetinnerhtml="[object Object]"`, an empty element on the server).
+- **`dangerouslySetInnerHTML` inserts HTML as is**: never pass user input. It replaces the children.
+- Nothing is logged when you use them (before 2.6.1 every render logged a `console.warn`, in production too).
+- A component whose setup throws renders nothing; give it an `onError` or an `ErrorBoundary` (component/llms.lifecycle.txt).
+
+## Related
+
+- renderer/llms.render-children.txt — children
+- component/llms.instance.txt — instances and setup
+- renderer/llms.template.txt — compiled (hoisted) elements

@@ -1,0 +1,78 @@
+# sinwan/control-flow — Dynamic
+
+> Source: src/control-flow/components/dynamic/ (client.ts, element.ts, hydrate.ts, index.ts, ssr.ts) · Import: `sinwan/control-flow` · Types: dist/control-flow/components/dynamic/*.d.ts
+
+## Purpose
+
+Renders a tag or a component chosen at runtime: `<Dynamic component={headingTag.value} class="title">…</Dynamic>` renders an `<h1>` or an `<h2>`; `<Dynamic component={views[name.value]} />` renders one of several components. All other props and the children are passed to it.
+
+## API
+
+### `Dynamic<P>(props: DynamicProps<P>): SinwanElement` — public
+
+### `type DynamicProps<P> = P & { component: Reactive<DynamicTag<P> | null | undefined>; children?: SinwanNode }` — public
+
+`component` is the tag; every other prop is forwarded (reactive props stay reactive).
+
+### `type DynamicTag<P> = string | SinwanComponent<P>` — public
+
+### `isDynamicElement(element)`, `DYNAMIC_TYPE` — internal
+
+### `createDynamicElement(element, tag): SinwanElement | null` — internal (element.ts, re-exported by client.ts and ssr.ts)
+
+The element for a resolved tag: `{ tag, props without component, children }`; `null` for anything that is not a string or a function.
+
+### `renderDynamicBlock(element, block, parent, namespace, owner)` — internal (client.ts)
+
+### `renderDynamicElement(element)` — internal (ssr.ts); `hydrateDynamic(element, cursor)` — internal (hydrate.ts)
+
+## How it works
+
+**Client** (`client.ts`): one effect reads `component`. When it is the same tag/component as before (`Object.is`), nothing is rebuilt; prop changes reach the rendered element or component through their own bindings. A different tag unmounts the old content and mounts the new one. `null`/`undefined` renders nothing.
+
+**Server** (`ssr.ts`) and **Hydration** (`hydrate.ts`): the element for the current tag.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { Dynamic } from "sinwan/control-flow";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const level = signal<"h1" | "h2">("h1");
+const label = signal("Hi");
+let cardSetups = 0;
+const Card = cc<{ title: string }>((props) => {
+  cardSetups++;
+  return <section>{props.title}</section>;
+});
+
+const App = cc(() => (
+  <div>
+    <Dynamic component={level.value} class="title">
+      {label.value}
+    </Dynamic>
+    <Dynamic component={Card} title={label.value} />
+  </div>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+label.value = "Hello"; // props update in place
+level.value = "h2"; // a new tag: remount
+await nextTick();
+console.log(root.querySelector(".title")!.tagName, root.textContent, cardSetups); // "H2" "HelloHello" 1
+```
+
+## Pitfalls
+
+- **`component` must be a component or a tag name, not JSX.** `component={() => <Row />}` is a zero-argument function, so it is read as a getter: `Dynamic` receives an element and renders nothing (SW106 at compile time, SW207 at runtime). Pass `component={Row}`.
+- **A component written as a plain zero-parameter function has the same problem** (`function Row() {…}` passed as `component`): it is called as a getter. Wrap it in `cc` (a `cc` component takes `props`).
+- Changing `component` remounts (state lost); changing other props does not.
+
+## Related
+
+- control-flow/llms.identity.txt — `DynamicProps`
+- component/llms.live-props.txt — why zero-argument functions are getters
+- DIAGNOSTICS.md (package root) — SW106, SW207

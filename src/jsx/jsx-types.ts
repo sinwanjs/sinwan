@@ -313,28 +313,78 @@ type NativeProps<T extends Element> = {
   // Event handlers: narrow currentTarget/target to T (key-remapped subset).
   [K in keyof Omit<
     StripIndex<T>,
-    "children" | "attributes" | "style" | "classList" | "dataset"
+    "children" | "attributes" | "style" | "classList" | "dataset" | "className"
   > as K extends `on${string}` ? K : never]?: SinwanEventHandler<T, T[K]>;
+} & {
+  // React-style camelCase handlers (`onClick`, `onPointerDown`): the runtime
+  // lowercases the name, so each is typed like its DOM handler.
+  [K in CamelEventName as Lowercase<K> extends keyof StripIndex<T>
+    ? K
+    : never]?: SinwanEventHandler<T, StripIndex<T>[Lowercase<K> & keyof StripIndex<T>]>;
 } & {
   // Non-event native DOM properties (plain value, Signal, Computed, or getter).
   [K in keyof Omit<
     StripIndex<T>,
-    "children" | "attributes" | "style" | "classList" | "dataset"
+    "children" | "attributes" | "style" | "classList" | "dataset" | "className"
   > as K extends `on${string}` ? never : K]?: ReactiveDomProp<T[K]>;
 } & {
   /** Child elements to render inside this element */
   children?: JSXChildren;
-  /** Inline styles as a CSSProperties object or CSS string */
-  style?: Reactive<CSSProperties | string>;
-  /** CSS class name(s) for the element */
-  class?: Reactive<string>;
+  /** Inline styles: a CSS string, or an object (numbers get `px` unless unitless; `--custom` properties allowed) */
+  style?: Reactive<StyleObject | string>;
+  /** CSS class name(s): a string, or an array / object of names (clsx-style) */
+  class?: Reactive<ClassValue>;
+  /** Alias of `class` */
+  className?: Reactive<ClassValue>;
+  /** Trusted HTML as the element's content (also `innerHTML={html}`) */
+  dangerouslySetInnerHTML?: Reactive<{ __html: string }>;
   /** Callback ref or ref object for accessing the DOM element */
   ref?: ((el: T | null) => void) | { current: T | null } | null;
-  /** Unique identifier for list reconciliation */
+  /** Accepted for compatibility; Sinwan does not reconcile by key (use `<For by>`) */
   key?: string | number;
   /** Custom data attributes */
   [key: `data-${string}`]: Reactive<string | number | boolean | undefined>;
 };
+
+/**
+ * A `class` value, as the runtime accepts it: a string, falsy values
+ * (ignored), arrays of values (nested), and objects whose truthy keys are
+ * the class names (`{ active: isActive }`).
+ */
+type ClassValue =
+  | string
+  | number
+  | bigint
+  | boolean
+  | null
+  | undefined
+  | ClassValue[]
+  | { [name: string]: unknown };
+
+/** A `style` object: CSS properties (numbers allowed) and `--custom` properties. */
+type StyleObject = CSSProperties<string | number> & {
+  [property: `--${string}`]: string | number | undefined;
+};
+
+/** React's camelCase event prop names; those whose lowercase is a DOM handler are accepted. */
+type CamelEventName =
+  | "onAbort" | "onAnimationCancel" | "onAnimationEnd" | "onAnimationIteration" | "onAnimationStart"
+  | "onAuxClick" | "onBeforeInput" | "onBeforeToggle" | "onBlur" | "onCancel" | "onCanPlay"
+  | "onCanPlayThrough" | "onChange" | "onClick" | "onClose" | "onCompositionEnd" | "onCompositionStart"
+  | "onCompositionUpdate" | "onContextMenu" | "onCopy" | "onCueChange" | "onCut" | "onDrag" | "onDragEnd"
+  | "onDragEnter" | "onDragLeave" | "onDragOver" | "onDragStart" | "onDrop" | "onDurationChange"
+  | "onEmptied" | "onEnded" | "onError" | "onFocus" | "onFocusIn" | "onFocusOut" | "onFormData"
+  | "onGotPointerCapture" | "onInput" | "onInvalid" | "onKeyDown" | "onKeyPress" | "onKeyUp" | "onLoad"
+  | "onLoadedData" | "onLoadedMetadata" | "onLoadStart" | "onLostPointerCapture" | "onMouseDown"
+  | "onMouseEnter" | "onMouseLeave" | "onMouseMove" | "onMouseOut" | "onMouseOver" | "onMouseUp"
+  | "onPaste" | "onPause" | "onPlay" | "onPlaying" | "onPointerCancel" | "onPointerDown"
+  | "onPointerEnter" | "onPointerLeave" | "onPointerMove" | "onPointerOut" | "onPointerOver"
+  | "onPointerUp" | "onProgress" | "onRateChange" | "onReset" | "onResize" | "onScroll" | "onScrollEnd"
+  | "onSecurityPolicyViolation" | "onSeeked" | "onSeeking" | "onSelect" | "onSelectionChange"
+  | "onSelectStart" | "onSlotChange" | "onStalled" | "onSubmit" | "onSuspend" | "onTimeUpdate"
+  | "onToggle" | "onTouchCancel" | "onTouchEnd" | "onTouchMove" | "onTouchStart"
+  | "onTransitionCancel" | "onTransitionEnd" | "onTransitionRun" | "onTransitionStart"
+  | "onVolumeChange" | "onWaiting" | "onWheel";
 
 /**
  * Merge a Sinwan props type with a native HTML/SVG attribute interface.
@@ -458,10 +508,13 @@ type StyleProps = Omit<NativeProps<HTMLStyleElement>, "href"> & {
  * Enhanced title element props.
  * @property children - Document title text (must be a string)
  */
-type TitleProps = NativeProps<HTMLTitleElement> & {
-  /** Document title text (must be a string) */
-  children?: string;
+type TitleProps = Omit<NativeProps<HTMLTitleElement>, "children"> & {
+  /** Document title text: strings, numbers and reactive values (joined into one text), no elements */
+  children?: TitleText | TitleText[];
 };
+
+/** A part of a `<title>`'s text. */
+type TitleText = Reactive<string | number> | null | undefined | boolean;
 
 // ─── HTML Intrinsic Elements ────────────────────────────────
 
@@ -720,6 +773,11 @@ interface AriaAttributes {
   "aria-valuetext"?: string | undefined;
 }
 
+/** The HTML `for` attribute (alias of the DOM's `htmlFor`). */
+interface ForAttribute {
+  for?: string | undefined;
+}
+
 interface HTMLAttributes extends AriaAttributes {
   autocapitalize?:
     | "off"
@@ -948,6 +1006,14 @@ interface SVGAttributes extends AriaAttributes {
   visibility?: "visible" | "hidden" | "collapse" | "inherit" | undefined;
 }
 
+/**
+ * Props of a custom element (`<my-widget>`): the common HTML props, plus any
+ * attribute (custom elements define their own).
+ */
+export type SinwanCustomElementProps = MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> & {
+  [attribute: string]: unknown;
+};
+
 export interface SinwanIntrinsicElements {
   // Document structure
   /** HTML document root element */
@@ -1111,7 +1177,7 @@ export interface SinwanIntrinsicElements {
   /** Group of options in a select */
   optgroup: MergeAttrs<NativeProps<HTMLOptGroupElement>, HTMLAttributes>;
   /** Label for a form control */
-  label: MergeAttrs<NativeProps<HTMLLabelElement>, HTMLAttributes>;
+  label: MergeAttrs<NativeProps<HTMLLabelElement>, HTMLAttributes & ForAttribute>;
   /** Group of related form controls */
   fieldset: MergeAttrs<NativeProps<HTMLFieldSetElement>, HTMLAttributes>;
   /** Caption for a fieldset */
@@ -1119,7 +1185,7 @@ export interface SinwanIntrinsicElements {
   /** Predefined options for input controls */
   datalist: MergeAttrs<NativeProps<HTMLDataListElement>, HTMLAttributes>;
   /** Result of a calculation */
-  output: MergeAttrs<NativeProps<HTMLOutputElement>, HTMLAttributes>;
+  output: MergeAttrs<NativeProps<HTMLOutputElement>, HTMLAttributes & ForAttribute>;
   /** Progress indicator */
   progress: MergeAttrs<ProgressProps, HTMLAttributes>;
   /** Scalar measurement within a known range */

@@ -1,0 +1,55 @@
+# sinwan/hook — transfer
+
+> Source: src/hook/transfer.ts · Import: `sinwan/hook` (types; the functions are internal) · Types: dist/hook/transfer.d.ts
+
+## Purpose
+
+Chunked file transfer over a message channel, shared by `useWebSocket` (`sendFile`) and `useWebRTC` (the file data channel). Any `Blob` (an image, a voice note) travels as a JSON start frame, binary chunks tagged with the transfer id, and a JSON end frame; the other Sinwan client rebuilds it and reports progress as a signal.
+
+## API
+
+### Public types
+
+- `interface FileTransfer` — `{ id, direction, name, type, size, bytes, status, blob, error }`: `bytes` grows as chunks pass; `blob` is the received file once `status` is `"done"` (or the file being sent); `error` says why it failed or was cancelled.
+- `type TransferDirection = "send" | "receive"`, `type TransferStatus = "transferring" | "done" | "failed" | "cancelled"`.
+- `interface FileMeta` — `{ name?, type? }` for `sendFile` (defaults: the `File` name or `"file"`, the blob's type).
+- `interface FileTransferOptions` — `chunkSize` (default `DEFAULT_CHUNK_SIZE`, 16 KiB), `maxFileSize` (largest file accepted from the other side, default `DEFAULT_MAX_FILE_SIZE`, 50 MiB), `maxIncoming` (files received at once, default 4).
+
+### Internal
+
+- `createFileTransfers(channel: TransferChannel, options?): FileTransfers` — the engine both hooks use: `transfers` signal, `send(blob, meta?)`, `accept(frame)` (`true` when the frame belonged to the protocol), `cancel(id)`, `failPending(reason)`, `clear()`, `onFile`.
+- `interface TransferChannel` — `{ send(frame), ready() }`: `ready` resolves when the channel can take more (backpressure). `type TransferFrame = string | ArrayBuffer`. `interface FileTransfers`.
+- Frames: `encodeControl(frame)` / `decodeControl(text)` — `{"$sinwan":"file","op":"start"|"end"|"abort",…}` (validated: id ≤ 64 chars, name/type ≤ 255, safe integer size); `encodeChunk(id, payload)` / `decodeChunk(frame)` — `"SWF1"`, id length, id, payload. `transferId()` — 32 random hex characters (works outside secure contexts).
+- `DEFAULT_CHUNK_SIZE`, `DEFAULT_MAX_FILE_SIZE`.
+
+## How it works
+
+The sender announces `start` (name, type, size), sends chunks as fast as `ready()` allows, then `end`. The receiver refuses (with an `abort` frame) a file larger than `maxFileSize`, more than `maxIncoming` at once, or chunks beyond the announced size; at `end` the received size must match, else the transfer fails as "Incomplete file". Either side can `cancel`, which tells the other. When the connection closes, unfinished transfers fail.
+
+## Examples
+
+```ts
+import { createFileTransfers, type TransferChannel } from "../src/hook/transfer.ts"; // internal: inside the sinwan repository
+
+// Two ends joined directly; in the hooks the channel is a WebSocket or a data channel.
+let deliver: (frame: string | ArrayBuffer) => void = () => {};
+const wire: TransferChannel = { send: (frame) => deliver(frame), ready: async () => {} };
+const sender = createFileTransfers(wire, { chunkSize: 4 });
+const receiver = createFileTransfers({ send() {}, ready: async () => {} });
+deliver = (frame) => void receiver.accept(frame);
+
+receiver.onFile((file) => console.log(file.name, file.size, file.status)); // note.txt 11 done
+const sent = await sender.send(new Blob(["hello world"], { type: "text/plain" }), { name: "note.txt" });
+console.log(sent.status, sent.bytes, await receiver.transfers.value[0]!.blob!.text()); // done 11 hello world
+```
+
+## Pitfalls
+
+- Received files are kept in memory until `clearTransfers()`: clear them once handled.
+- `maxFileSize` protects the receiver; raise it explicitly for large files (the whole file is held in memory).
+- Both sides must use Sinwan's protocol; a plain WebSocket server only relays the frames.
+
+## Related
+
+- hook/llms.use-web-socket.txt — `sendFile` over a socket
+- hook/llms.use-web-rtc.txt — `sendFile` over the data channel

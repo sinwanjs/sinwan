@@ -1,0 +1,136 @@
+# sinwan/control-flow — ErrorBoundary
+
+> Source: src/control-flow/components/error-boundary/ (client.ts, hydrate.ts, index.ts, ssr.ts, stack.ts) · Import: `sinwan/control-flow` · Types: dist/control-flow/components/error-boundary/*.d.ts
+
+## Purpose
+
+Catches errors raised by the components inside it and shows a fallback instead of an empty spot: errors thrown while they are set up or rendered, whether that happens during the boundary's first render or later (content a `Show` renders afterwards), and async components that reject, with or without `Suspense`. The fallback can receive the error and a `reset` function that tries the children again.
+
+## API
+
+### `ErrorBoundary(props: ErrorBoundaryProps): SinwanElement` — public
+
+### `interface ErrorBoundaryProps` — public
+
+- `children?: SinwanNode`.
+- `fallback?: SinwanNode | ((error: Error, reset: () => void) => SinwanNode)` — the function form gets the error (non-`Error` values are wrapped) and `reset()`, which unmounts the fallback and renders the children again.
+
+### `isErrorBoundaryElement(element)`, `ERROR_BOUNDARY_TYPE` — internal
+
+### `renderErrorBoundaryBlock(element, block, parent, namespace, owner)` — internal (client.ts)
+
+### `errorBoundaryStack`, `hasActiveErrorBoundary()` — internal (stack.ts, re-exported by client.ts)
+
+The boundaries currently rendering their content.
+
+### `pushErrorBoundary(block, owner)`, `popErrorBoundary()` — internal (stack.ts)
+
+Make a boundary active while its content renders (client and hydration), with the component that rendered it.
+
+### `errorBoundaryCatches(instance): boolean` — internal (stack.ts)
+
+Whether an error thrown by `instance` while rendering must be rethrown to a boundary that is rendering right now: the nearest catcher is a boundary scope whose `rendering` flag is set. Called by the renderer and the hydration walker.
+
+### `createErrorBoundaryScope(owner, fail): ComponentInstance`, `destroyErrorBoundaryScope(scope)` — internal (stack.ts)
+
+The boundary's scope instance: a child of the owner, with `_errorBoundary = { rendering, fail }` (`ErrorBoundaryCatcher`, component/llms.instance.txt). The content renders under it, so every component inside the boundary, now or later, has it in its parent chain. Destroyed (unmount hooks, removed from the owner's children) with the boundary.
+
+### `discardFailedContent(block, scope)` — internal (stack.ts)
+
+After a render of the content threw: removes the DOM it had already inserted between the block's anchors and unmounts the components it created, so only the fallback remains.
+
+### `renderErrorBoundaryNode(element, reset, render)` — internal (ssr.ts); `hydrateErrorBoundary(element, cursor)` — internal (hydrate.ts)
+
+## How it works
+
+**The content renders under a scope instance** placed between the owner component and the content. **The nearest catcher wins**: when a component fails, Sinwan walks up its parent chain; the first `onError` handler or boundary scope it meets takes the error (a boundary also beats an `onError` on its own owner, which is above the scope). Errors a boundary takes are not logged.
+
+**Client** (`client.ts`): one effect renders the content. An error thrown while it renders is rethrown to it: it discards what was already rendered and shows the fallback. An error raised later inside it (an async component that rejects, a component rendered by a `Show` toggle, a `Suspense` retry) calls the scope's `fail`, which sets a failure signal: the effect re-runs and shows the fallback. The first error wins until `reset()`, which clears it and renders the content again. The fallback renders under the owner, outside the scope, so an error in the fallback goes to the next catcher up.
+
+**Server** (`ssr.ts`): renders the children; if that throws, renders the fallback (its `reset` does nothing on the server). Streams render a boundary whole before sending it, so a child that fails late leaves no partial content next to the fallback. **Hydration** (`hydrate.ts`): attaches to the children under the scope; if they throw (the server threw too and sent the fallback), it hydrates the fallback onto that server HTML instead of rendering it again. Later errors work as on the client.
+
+Not caught: errors in event handlers, and errors thrown by an `effect()` or `onMounted` callback (logged by the scheduler or thrown to the caller). The boundary catches component setup and render errors and async component rejections.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { ErrorBoundary } from "sinwan/control-flow";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const broken = signal(true);
+const Risky = cc(() => {
+  if (broken.peek()) throw new Error("no data");
+  return <p>loaded</p>;
+});
+let retry = () => {};
+
+const App = cc(() => (
+  <ErrorBoundary
+    fallback={(error, reset) => {
+      retry = reset;
+      return <i>failed: {error.message}</i>;
+    }}
+  >
+    <Risky />
+  </ErrorBoundary>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root); // nothing is logged: the boundary handled it
+console.log(root.textContent); // "failed: no data"
+broken.value = false;
+retry();
+await nextTick();
+console.log(root.textContent); // "loaded"
+```
+
+```tsx
+import { cc } from "sinwan/component";
+import { ErrorBoundary } from "sinwan/control-flow";
+import { Suspense } from "sinwan/react";
+import { mount } from "sinwan/renderer";
+
+let online = false;
+const Profile = cc(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  if (!online) throw new Error("offline");
+  return <p>Ada</p>;
+});
+let retry = () => {};
+
+const App = cc(() => (
+  <ErrorBoundary
+    fallback={(error, reset) => {
+      retry = reset;
+      return <i>could not load: {error.message}</i>;
+    }}
+  >
+    <Suspense fallback={<i>loading</i>}>
+      <Profile />
+    </Suspense>
+  </ErrorBoundary>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+await new Promise((resolve) => setTimeout(resolve, 30));
+console.log(root.textContent); // "could not load: offline": the async rejection reached the boundary
+online = true;
+retry();
+await new Promise((resolve) => setTimeout(resolve, 30));
+console.log(root.textContent); // "Ada"
+```
+
+## Pitfalls
+
+- **An `onError` inside the boundary wins over it**: the component that has it handles the error and renders nothing, and the boundary shows no fallback. Put `onError` above the boundary (or nowhere) when you want the fallback. Before 2.6.1 an ancestor's `onError` won over a closer boundary, caught errors were also logged, and errors raised after the first render (async rejections, later re-renders) were not caught at all.
+- **The boundary does not retry by itself** when the cause is fixed: call `reset` (a "Try again" button).
+- Errors in event handlers and in `effect()` callbacks are not caught; handle them where they happen (an event handler can write an error signal that a `Show` displays).
+- Components inside a boundary have its scope as their parent instance (`getCurrentInstance().parent`), not the component that wrote the `<ErrorBoundary>`. `inject` and `onError` still reach the owner through it.
+
+## Related
+
+- component/llms.lifecycle.txt — `onError`
+- control-flow/components/suspense/llms.suspense.txt — loading states

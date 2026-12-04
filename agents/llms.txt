@@ -1,0 +1,169 @@
+# Sinwan
+
+> Sinwan is a JSX UI library with fine-grained reactivity and no virtual DOM: signals drive direct DOM updates, components run once, and a compiler wraps reactive reads in JSX. It looks like React; it does not work like React. Read "Start here" before writing Sinwan code.
+
+These files describe the `sinwan` package for coding agents. Each file under `agents/` documents one source file (`agents/<folder>/llms.<name>.txt` ↔ `src/<folder>/<name>.ts`), and every `dist/**/*.d.ts` names its doc in its first line. Paths below are relative to this file (`node_modules/sinwan/agents/`).
+
+## Start here
+
+- **State is signals, not `useState`.** `const count = signal(0)`; read and write `count.value`. Only the code that read a changed signal runs again. [reactivity/llms.signal.txt](reactivity/llms.signal.txt)
+- **A component body runs once.** It is setup, not a render function: a value computed from `x.value` in the body is a snapshot (compiler diagnostic SW110). Put reactive reads in JSX, in `computed`, or in `effect`. Define components with `cc` (exported ones are wrapped for you). [component/llms.create.txt](component/llms.create.txt), [reactivity/llms.computed.txt](reactivity/llms.computed.txt)
+- **In JSX, write the read directly**: `{count.value}`, `when={open.value}`. The compiler makes it reactive. Do not write manual getters (`() => count.value`) as component props: a zero-argument function on a prop is read as a getter (SW101), so a real callback with no parameter never arrives as a function. Name callbacks `onX`. [component/llms.live-props.txt](component/llms.live-props.txt)
+- **Effects track automatically and re-run in a microtask.** No dependency array; the first run is synchronous; writes are merged. Use `on()` for explicit dependencies, `untrack()` to read without subscribing, `batch()`/`flushSync()` to apply now. [reactivity/llms.effect.txt](reactivity/llms.effect.txt), [reactivity/llms.scheduler.txt](reactivity/llms.scheduler.txt)
+- **Props are live; do not copy them.** Inside `cc`, `props.x` (or a destructured `x`) is always current. `const v = props.x` in the body is a snapshot. [component/llms.live-props.txt](component/llms.live-props.txt)
+- **Lifecycle and context are setup-only.** `onMounted`, `onUnmounted`, `provide`, `inject` throw outside the body and after an `await`; `onMounted` runs once, it is not `useEffect`. Provide signals, not values, for reactive context. [component/llms.lifecycle.txt](component/llms.lifecycle.txt), [component/llms.provide-inject.txt](component/llms.provide-inject.txt)
+- **Lists: `<For each={list.value} by={(item) => item.id}>{(item) => <Row item={item} />}</For>`.** `children` is a function; rows are kept while their item object is the same; pass `index()` (not `index`) to components. `{list.value.map(...)}` rebuilds every row. [control-flow/components/for/llms.for.txt](control-flow/components/for/llms.for.txt)
+- **Conditions: `<Show when={…}>`, `<Switch>`/`<Match>`; make `when` a boolean** unless the children receive the value: a changing number or a new object remounts the content. [control-flow/components/show/llms.show.txt](control-flow/components/show/llms.show.txt)
+- **JSX attributes and events follow the DOM, not React.** `class` (`className` is an alias), `style` strings or objects (numbers get `px` unless unitless), `for`/`htmlFor`, `onclick` (`onClick` also works). `mount(App, el)` renders into a container. Handlers run from one document listener: `stopPropagation()` also stops native listeners. [renderer/llms.set-attribute.txt](renderer/llms.set-attribute.txt), [renderer/llms.events.txt](renderer/llms.events.txt), [renderer/llms.mount.txt](renderer/llms.mount.txt)
+- **Hooks return signals: read them in JSX, not in the body.** `const { data } = useFetch(url).json()` then `{data.value?.name}`. `useFetch` parses text unless you call `.json()`, and refetches on a URL change only with `refetch: true`. [hook/llms.use-fetch.txt](hook/llms.use-fetch.txt)
+- **Signals are shallow.** Replace objects and arrays (`list.value = [...list.value, item]`); in-place mutation notifies nobody. For nested state tracked per property, use a sinway store (`createStore`): its agent docs are in `node_modules/sinway/agents/llms.txt`.
+- **Never write a signal inside an effect that reads it.** It re-runs 11 times per update and keeps drifting (SW208 in development). Derive with `computed` instead.
+- **Server rendering: render with a hydratable renderer, then `hydrate`, never `mount`.** `renderShell({ component, props, baseUrl, scripts })` gives a whole document with the `useFetch` data embedded; `renderToHydratableString(App, props, { baseUrl, out })` gives the body (embed `out.fetchData` in `<script id="__SINWAN_DATA__">` yourself). Every renderer waits for `useFetch`; call it before the first `await`. Render where there is no `document`. [server/llms.index.txt](server/llms.index.txt), [hydration/llms.hydrate.txt](hydration/llms.hydrate.txt)
+- **Development diagnostics** (`SW1xx` compiler, `SW2xx` runtime) name the common mistakes with a fix: see `../DIAGNOSTICS.md`.
+- **UI primitives**: with sinwan-ui-core installed (under sinwan-ui components), its agent docs are in `node_modules/sinwan-ui-core/agents/llms.txt` (dialogs, popovers, tabs, controlled props, theme, direction).
+- **Translations**: with sinwan-i18n installed, its agent docs are in `node_modules/sinwan-i18n/agents/llms.txt` (one `createI18n` instance in a module, `t()` in JSX, `setLocale` before rendering).
+- **Routing**: with sinwan-router installed, its agent docs are in `node_modules/sinwan-router/agents/llms.txt` (provide one router, nested outlets with `depth`, read router state through its signals).
+- **The compiler** (sinwan-compiler, run by bun-plugin-sinwan / vite-plugin-sinwan) decides what in your JSX is reactive, which functions become components, and what the `SW1xx` warnings mean: its own agent docs are in `node_modules/sinwan-compiler/agents/llms.txt`.
+- **Build setup**: the Bun plugin's agent docs are in `node_modules/bun-plugin-sinwan/agents/llms.txt`, the Vite plugin's in `node_modules/vite-plugin-sinwan/agents/llms.txt` (registration, tsconfig `jsxImportSource`, production mode, library builds with `peerExternal`).
+
+## sinwan/reactivity
+
+- [index](reactivity/llms.index.txt): what `sinwan/reactivity` exports and where each export is documented
+- [signal](reactivity/llms.signal.txt): `signal`, `isSignal`, `Signal` — reactive state, equality, shallowness, HMR slots
+- [computed](reactivity/llms.computed.txt): `computed`, `isComputed`, `Computed` — cached derived values
+- [effect](reactivity/llms.effect.txt): `effect`, `untrack`, effect scopes, `track`/`trigger` — dependency tracking
+- [scheduler](reactivity/llms.scheduler.txt): `nextTick`, `flushSync` — when effects run
+- [batch](reactivity/llms.batch.txt): `batch` — several writes, one synchronous flush
+- [on](reactivity/llms.on.txt): `on` — explicit dependencies with previous values
+- [selector](reactivity/llms.selector.txt): `createSelector` — O(1) selection updates in lists
+- [observable](reactivity/llms.observable.txt): `observable` — RxJS / Observable interop
+- [normalization](reactivity/llms.normalization.txt): `resolve`, `unwrap`, `isReactive` — values that may be reactive
+
+## sinwan/component
+
+- [index](component/llms.index.txt): what `sinwan/component` exports (also the JSX types and HTML escaping) and where each is documented
+- [create](component/llms.create.txt): `cc` — define a component; the body runs once
+- [live-props](component/llms.live-props.txt): `createLiveProps`, `getRawProps`, … — props that stay current, destructuring, rest and spread
+- [lifecycle](component/llms.lifecycle.txt): `onMounted`, `onUnmounted`, `onDispose`, `onUpdated`, `onHydrated`, `onServer`, `onClient`, `onError`
+- [provide-inject](component/llms.provide-inject.txt): `provide`, `inject`, `InjectionKey` — context down the tree
+- [instance](component/llms.instance.txt): `ComponentInstance`, `getCurrentInstance`, `withInstance` — the runtime record of a mounted component
+- [island](component/llms.island.txt): `island` — partial hydration
+- [suspend](component/llms.suspend.txt): internal — components that throw a promise (`lazy`, `use`) without `<Suspense>`: retried when it settles, on the client, the server and in hydration
+- [control-flow](component/llms.control-flow.txt): internal re-export file; use `sinwan/control-flow`
+
+## sinwan/dev
+
+- [index](dev/llms.index.txt): what `sinwan/dev` exports
+- [warn](dev/llms.warn.txt): `devWarn`, `isDev` — `SW2xx` development warnings, and how to keep them out of production
+
+## sinwan/control-flow
+
+One doc per component, covering its client, server (`ssr.ts`) and hydration (`hydrate.ts`) files.
+
+- [index](control-flow/llms.index.txt): what `sinwan/control-flow` exports, the common rules, and the known issues
+- [Show](control-flow/components/show/llms.show.txt): conditional content, `fallback`, `fallbackDelay`, render prop
+- [For](control-flow/components/for/llms.for.txt): keyed lists (`each`, `by`, `index`), row keeping
+- [Index](control-flow/components/index/llms.index.txt): lists by position, `item()` getter
+- [Switch](control-flow/components/switch/llms.switch.txt): first matching branch, `fallback`
+- [Match](control-flow/components/match/llms.match.txt): a `Switch` branch, wrapper components
+- [Key](control-flow/components/key/llms.key.txt): remount on a value change, `cache` keep-alive
+- [Dynamic](control-flow/components/dynamic/llms.dynamic.txt): a tag or component chosen at runtime
+- [Portal](control-flow/components/portal/llms.portal.txt): render into another element
+- [ErrorBoundary](control-flow/components/error-boundary/llms.error-boundary.txt): fallback for render errors, `reset`
+- [Suspense](control-flow/components/suspense/llms.suspense.txt): loading fallback for async content (import from `sinwan/react`)
+- [Activity](control-flow/components/activity/llms.activity.txt): hide without unmounting (import from `sinwan/react`)
+- [ViewTransition](control-flow/components/view-transition/llms.view-transition.txt): `view-transition-name` wrapper (import from `sinwan/react`)
+- [Virtual](control-flow/components/virtual/llms.virtual.txt): windowed long lists
+- [Visible](control-flow/components/visible/llms.visible.txt): show/hide one element with CSS
+- Internal: [identity](control-flow/llms.identity.txt) (factories, props types), [const](control-flow/llms.const.txt) (tags), [registry](control-flow/llms.registry.txt) (renderer registration), [shared](control-flow/shared/llms.shared.txt) (helpers)
+
+## sinwan/renderer
+
+- [index](renderer/llms.index.txt): what `sinwan/renderer` exports, and how JSX becomes DOM
+- [mount](renderer/llms.mount.txt): `mount`, `render`, `AppInstance` — put an app on the page
+- [set-attribute](renderer/llms.set-attribute.txt): what each JSX attribute value produces (`class`, `style`, booleans, `aria-*`, properties)
+- [attributes](renderer/llms.attributes.txt): `applyAttributes` — reactive attribute bindings
+- [events](renderer/llms.events.txt): `on*` props, delegation, `stopPropagation`
+- [apply-ref](renderer/llms.apply-ref.txt): `ref` callbacks and objects
+- [render-children](renderer/llms.render-children.txt): `renderNodeToDOM` — text, arrays, reactive children, promises
+- [render-element](renderer/llms.render-element.txt): elements, components, SVG, `dangerouslySetInnerHTML`
+- [template](renderer/llms.template.txt): `_$createTemplate` — compiled JSX at runtime
+- [template-protocol](renderer/llms.template-protocol.txt): `TemplateDef`, slots
+- [template-identity](renderer/llms.template-identity.txt): template results, binding descriptors
+- [web](renderer/llms.web.txt): the `sinwan/renderer/web` entry (compiler output)
+- [core](renderer/llms.core.txt): the mount/render half of the entry
+- [unmount](renderer/llms.unmount.txt): `unmountNode` — teardown
+- [dom-ops](renderer/llms.dom-ops.txt): `domOps`, `setDOMOps` — DOM operation hooks
+- [types](renderer/llms.types.txt): `MountedNode`, `AppInstance`
+- Internal: [render-control-flow](renderer/llms.render-control-flow.txt) (control-flow dispatch), [suspense-boundary](renderer/llms.suspense-boundary.txt) (Suspense stack and async cache)
+
+## sinwan/hook
+
+- [index](hook/llms.index.txt): what `sinwan/hook` exports
+- [use-fetch](hook/llms.use-fetch.txt): `useFetch`, `createFetch` — HTTP requests as signals, refetch, SSR data handoff
+- [use-web-socket](hook/llms.use-web-socket.txt): `useWebSocket` — status, queued sends, reconnect, heartbeat
+- [use-web-rtc](hook/llms.use-web-rtc.txt): `useWebRTC`, `webSocketSignaling` — calls, data channels, files
+- [use-user-media](hook/llms.use-user-media.txt): `useUserMedia`, `stopStream` — camera and microphone
+- [use-media-recorder](hook/llms.use-media-recorder.txt): `useMediaRecorder`, `pickMimeType` — recordings
+- [transfer](hook/llms.transfer.txt): file transfer types and protocol
+- [shared](hook/llms.shared.txt): `EventHookOn`, `Fn` (internal helpers)
+
+## sinwan/server
+
+- [index](server/llms.index.txt): what `sinwan/server` exports, and which renderer to use
+- [component](server/llms.component.txt): how components run on the server (instances, `useFetch` wait, teardown), the shared options
+- [renderer](server/llms.renderer.txt): `renderToString`, `renderPage`, `registerPage` — static HTML, the page registry
+- [hydration-markers](server/llms.hydration-markers.txt): `renderToHydratableString` — hydratable HTML, `useFetch` on the server, `__SINWAN_DATA__`
+- [stream](server/llms.stream.txt): `streamPage`, `streamHydratablePage` — `ReadableStream` responses
+- [shell](server/llms.shell.txt): `renderShell`, `streamShell` — a whole document with props and boot script
+- Internal: [attribute-utils](server/llms.attribute-utils.txt) (how attributes are written, URL blocking)
+
+## sinwan/hydration
+
+- [index](hydration/llms.index.txt): what `sinwan/hydration` exports, `getSinwanData`
+- [hydrate](hydration/llms.hydrate.txt): `hydrate` — take over server HTML in the browser
+- [islands](hydration/llms.islands.txt): `hydrateIslands` — partial hydration
+- [markers](hydration/llms.markers.txt): the marker format, `DEFAULT_HYDRATION_ADAPTER`, `stripMarkers`
+- [adapter](hydration/llms.adapter.txt): `HydrationAdapter` — custom marker formats
+- Internal: [walk](hydration/llms.walk.txt) (the walker: in-place templates, mismatch fallback)
+
+## sinwan/jsx-runtime
+
+- [jsx-runtime](jsx/llms.jsx-runtime.txt): `jsx`, `jsxs`, `Fragment`, `JSX` — what JSX builds, when the compiler calls it, `key`
+- [jsx-dev-runtime](jsx/llms.jsx-dev-runtime.txt): `jsxDEV` — the `react-jsxdev` entry
+- [jsx-types](jsx/llms.jsx-types.txt): what each tag accepts in TypeScript (`onclick`, `htmlFor`, reactive values)
+- [enhanced-elements](jsx/llms.enhanced-elements.txt): `<form action={fn}>`, controlled `select`/`textarea`, `<title>`/`<meta>`/`<link precedence>` in the head
+
+## sinwan/event
+
+- [index](event/llms.index.txt): what `sinwan/event` exports; events vs signals
+- [bus](event/llms.bus.txt): `SinwanEventBus`, `globalEventBus` — `on`, `onNamespace` (`"cart:*"`), `once`, `emit`
+- [use-event](event/llms.use-event.txt): `useEvent`, `useEventNamespace`, `useEventOnce` — subscribe from a component
+- [ssr-context](event/llms.ssr-context.txt): `SSRContext`, `getSSRContext`, `withSSRContext` — the server request context
+
+## sinwan/image
+
+- [index](image/llms.index.txt): static (build-time) vs runtime (on-demand) sources, what each needs
+- [img](image/llms.img.txt): `<Img>` — `srcset`, `width`/`fill`/`sizes`, blur placeholder, `priority`
+- [props](image/llms.props.txt): `getImageProps`, `configureImages`, `defaultLoader` — attributes for `<picture>`/CSS, settings, loaders
+- [types](image/llms.types.txt): `ImgProps`, `ImageAsset`, `ImageLoader`
+
+## sinwan/react
+
+React's API on Sinwan, for porting or sharing React code. Components still run once: state hooks return getters (`count()`), dependency lists track getters only, `render` once. Read [react/llms.index.txt](react/llms.index.txt) first; prefer the native APIs for new code.
+
+- [index](react/llms.index.txt): the rules that differ from React; the barrels: [client](react/llms._client.txt), [server](react/llms._server.txt), [shared](react/llms._shared.txt), [static](react/llms._static.txt), [types barrel](react/llms._type.txt)
+- State: [use-state](react/llms.use-state.txt), [use-reducer](react/llms.use-reducer.txt), [use-ref](react/llms.use-ref.txt), [use-memo](react/llms.use-memo.txt) (computed once), [use-callback](react/llms.use-callback.txt), [use-id](react/llms.use-id.txt), [use-context](react/llms.use-context.txt), [use-debug-value](react/llms.use-debug-value.txt), [use-sync-external-store](react/llms.use-sync-external-store.txt), [use-deferred-value](react/llms.use-deferred-value.txt)
+- Effects: [use-effect](react/llms.use-effect.txt), [use-layout-effect](react/llms.use-layout-effect.txt), [use-insertion-effect](react/llms.use-insertion-effect.txt), [use-effect-event](react/llms.use-effect-event.txt), [use-imperative-handle](react/llms.use-imperative-handle.txt), [use-title](react/llms.use-title.txt)
+- Actions and transitions: [use-transition](react/llms.use-transition.txt), [start-transition](react/llms.start-transition.txt), [add-transition-type](react/llms.add-transition-type.txt), [use-optimistic](react/llms.use-optimistic.txt), [use-action-state](react/llms.use-action-state.txt), [use-form-status](react/llms.use-form-status.txt)
+- Shared: [fragment](react/llms.fragment.txt), [create-context](react/llms.create-context.txt), [memo](react/llms.memo.txt), [lazy](react/llms.lazy.txt), [forward-ref](react/llms.forward-ref.txt), [children](react/llms.children.txt), [use](react/llms.use.txt), [cache](react/llms.cache.txt), [cache-signal](react/llms.cache-signal.txt), [capture-owner-stack](react/llms.capture-owner-stack.txt), [act](react/llms.act.txt)
+- Components and DOM: [suspense](react/llms.suspense.txt), [activity](react/llms.activity.txt), [view-transition](react/llms.view-transition.txt), [profiler](react/llms.profiler.txt), [strict-mode](react/llms.strict-mode.txt), [create-portal](react/llms.create-portal.txt), [flush-sync](react/llms.flush-sync.txt), [resource-hints](react/llms.resource-hints.txt)
+- Roots: [create-root](react/llms.create-root.txt), [hydrate-root](react/llms.hydrate-root.txt)
+- Server: [render-to-string](react/llms.render-to-string.txt), [render-to-static-markup](react/llms.render-to-static-markup.txt), [render-to-readable-stream](react/llms.render-to-readable-stream.txt), [render-to-pipeable-stream](react/llms.render-to-pipeable-stream.txt), [resume](react/llms.resume.txt), [prerender](react/llms.prerender.txt), [resume-and-prerender](react/llms.resume-and-prerender.txt)
+- Internal: [hook slots and state getters](react/_internal/llms._internal.txt), [types](react/_types/llms._types.txt)
+
+## Internal helpers and types
+
+- [types](llms.types.txt): `SinwanNode`, `SinwanElement`, `SinwanComponent`, `SinwanSlots`, `PropsWithChildren`, `Reactive` — the core types (from `sinwan/component`)
+- common (`src/common/`, no package entry): helpers shared by the client, hydration and the server: [escaper](common/llms.escaper.txt) (`escapeHtml`, `safeHtml`, public via `sinwan/component`), [boolean-attributes](common/llms.boolean-attributes.txt), [element-markers](common/llms.element-markers.txt), [html-content](common/llms.html-content.txt), [list-accessors](common/llms.list-accessors.txt), [style-value](common/llms.style-value.txt)
+- [hmr](hmr/llms.hmr.txt): the Fast Refresh registry used by the Bun/Vite plugins (`$$sinwanReplace`, `$$sinwanRefresh`)

@@ -1,0 +1,123 @@
+# sinwan/component — lifecycle
+
+> Source: src/component/lifecycle.ts · Import: `sinwan/component` · Types: dist/component/lifecycle.d.ts
+
+## Purpose
+
+Lifecycle hooks register callbacks on the component being set up (Vue-style). Because the component body runs once, these are the places for work tied to the DOM or to the component's lifetime: measure after mount, clean up timers on unmount, react after a DOM update, handle errors from descendants. Most state work needs no hook at all: use `effect`, which is disposed with the component automatically.
+
+## API
+
+All eight take a callback and return nothing. Each **throws** `"<name>() called outside of component setup."` when no component instance is current. Call them in the component body (before any `await`), or synchronously inside another lifecycle callback of the same component (callbacks run with their instance current).
+
+### `onMounted(fn: () => void): void` — public
+
+Runs `fn` once after the component's DOM is inserted into the container. Children's `onMounted` run before their parent's. For an async component, it waits until the content has rendered.
+
+### `onUnmounted(fn: () => void): void` — public
+
+Runs `fn` when the component is removed (children first), only if it was mounted. Also runs when an `Activity` hides the component (sinwan/react `Activity`): the DOM is kept, but the component counts as unmounted until it is shown again.
+
+### `onDispose(fn: () => void): void` — public
+
+Runs `fn` when the component's effects are torn down: on unmount (after `onUnmounted`, even if the component never finished mounting) and when an `Activity` hides it. Use it for cleanup that belongs to the effects' lifetime rather than to the DOM.
+
+### `onUpdated(fn: () => void): void` — public
+
+Runs `fn` after a reactive flush in which a DOM binding in this component's own JSX changed (text, attribute, reactive child). Several changes in the same flush produce one call. A child's bindings do not trigger the parent's `onUpdated`. Runs as a `nextTick` callback, after the DOM is updated.
+
+### `onHydrated(fn: () => void): void` — public
+
+Runs `fn` after `hydrate()` attached the component to server-rendered HTML (children first). Never runs on a normal client `mount`.
+
+### `onServer(fn: () => void): void` — public
+### `onClient(fn: () => void): void` — public
+
+Run `fn` **immediately, during setup**, when the code runs on the server (`typeof window === "undefined"`) or in the browser. Not deferred.
+
+### `onError(fn: (err: Error) => void): void` — public
+
+Handles errors thrown synchronously while setting up or rendering this component or any descendant. The error goes to the nearest catcher, starting with the component that threw: a component that registered `onError`, or an `ErrorBoundary` if it is closer (since 2.6.1; control-flow/components/error-boundary/llms.error-boundary.txt). Its handlers run and the error stops there. The failing component renders nothing (an empty text node). With no handler and no boundary, it is logged as `[Sinwan] Unhandled component error:`.
+
+An async component whose promise rejects is routed the same way when the rejection arrives (since 2.6.1 for nested ones and inside `Suspense` too): its handlers run once, and the component never mounts (its `onMounted` callbacks do not run).
+
+Not routed here: errors in effects (logged by the scheduler) and in event handlers. Since 2.6.1 an `ErrorBoundary` takes later errors too (async rejections, later re-renders), by the same nearest-catcher rule.
+
+## How it works
+
+Each function looks up `getCurrentInstance()` and pushes the callback, wrapped in `withInstance(instance, fn)`, onto the instance's hook arrays (`_mountedHooks`, `_unmountedHooks`, …; llms.instance.txt). The renderer fires them through `fireMountedHooks`, `fireUnmountedHooks`, `queueUpdatedHooks`, `fireHydratedHooks` and `handleComponentError`.
+
+Order on unmount, for each component (children first): `onUnmounted` → `onDispose` → effects created in setup are disposed.
+
+## Examples
+
+```tsx
+import { cc, onMounted, onUnmounted, onDispose, onUpdated } from "sinwan/component";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const log: string[] = [];
+const count = signal(0);
+
+const Child = cc(() => {
+  onMounted(() => log.push(`child mounted, in document: ${document.body.contains(document.querySelector("b"))}`));
+  onUnmounted(() => log.push("child unmounted"));
+  onDispose(() => log.push("child disposed"));
+  return <b>child</b>;
+});
+
+const Parent = cc(() => {
+  onMounted(() => {
+    log.push("parent mounted");
+    const id = setInterval(() => {}, 1000);
+    onUnmounted(() => clearInterval(id)); // allowed: inside a lifecycle callback
+  });
+  onUpdated(() => log.push(`parent updated: ${document.querySelector("i")!.textContent}`));
+  onUnmounted(() => log.push("parent unmounted"));
+  return <div><Child /><i>{count.value}</i></div>;
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+const app = mount(Parent, root);
+count.value = 1;
+count.value = 2;
+await nextTick();
+await nextTick();
+app.unmount();
+console.log(log);
+// ["child mounted, in document: true", "parent mounted", "parent updated: 2",
+//  "child unmounted", "child disposed", "parent unmounted"]
+```
+
+```tsx
+import { cc, onError } from "sinwan/component";
+import { mount } from "sinwan/renderer";
+
+const Broken = cc(() => {
+  throw new Error("no data");
+});
+const Panel = cc(() => {
+  onError((err) => console.log("caught:", err.message));
+  return <section><Broken /><p>still here</p></section>;
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(Panel, root); // caught: no data
+console.log(root.textContent); // "still here"
+```
+
+## Pitfalls
+
+- **Not React's `useEffect`.** `onMounted` runs once; it does not re-run when state changes. To react to state, use `effect` (or `on`) in the body; it is disposed with the component.
+- **Hooks after `await` throw.** In an async component, register everything before the first `await`.
+- **Outside a component they throw**, not no-op: do not call them from module code, event handlers or `setTimeout` callbacks.
+- **`Activity` re-runs setup when it shows a hidden component** (`softShowInstance`, llms.instance.txt). `onMounted` runs again on each show, and `onUnmounted`/`onDispose` on each hide. `signal()` calls in the body get back their previous signals, so state survives; other side effects in the body (a fetch) run again.
+- `onUpdated` is for DOM measurement after an update, not for state: writing a signal in it that the component renders causes another update and another `onUpdated`.
+- `onServer`/`onClient` decide by the presence of `window`: in a test environment with a DOM (happy-dom, jsdom), `onClient` runs.
+
+## Related
+
+- component/llms.instance.txt — the hook arrays and the functions that fire them
+- component/llms.create.txt — setup runs once
+- reactivity/llms.effect.txt — effects owned by the component
+- control-flow/components/error-boundary/llms.error-boundary.txt, control-flow/components/suspense/llms.suspense.txt

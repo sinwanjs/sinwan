@@ -101,7 +101,7 @@ describe("getImageProps", () => {
       style: { borderRadius: "8px", "margin-top": 2, color: null },
     });
     expect(out).toMatchObject({ sizes: "100vw", width: 600, height: 300 });
-    expect(out.style).toBe("max-width:100%;height:auto;object-fit:contain;aspect-ratio:3/2;border-radius:8px;margin-top:2");
+    expect(out.style).toBe("max-width:100%;height:auto;object-fit:contain;aspect-ratio:3/2;border-radius:8px;margin-top:2px");
     const filled = getImageProps({ src: responsive, alt: "", fill: true, aspectRatio: 1.5, style: "opacity:.5;" });
     expect(filled.width).toBeUndefined();
     expect(filled.height).toBeUndefined();
@@ -225,16 +225,17 @@ describe("<Img>", () => {
     expect(win.document.head.querySelector('link[href="/runtime-unique.jpg"]')?.hasAttribute("imagesrcset")).toBe(false);
   });
 
-  it("removes the blur on load and calls the user's onload", () => {
+  it("removes the blur on load and calls the user's onload", async () => {
     let loaded = 0;
     const img = render({ src: asset, alt: "", onload: () => loaded++ });
     expect(img.style.backgroundImage).toContain("data:image/png");
     img.dispatchEvent(new win.Event("load") as unknown as Event);
-    expect(img.style.backgroundImage).toBe("none");
+    await nextTick();
+    expect(img.style.backgroundImage).toBe("");
     expect(loaded).toBe(1);
     const plain = render({ src: "/a.svg", alt: "", unoptimized: true });
     plain.dispatchEvent(new win.Event("load") as unknown as Event);
-    expect(plain.style.backgroundImage).toBe("none");
+    expect(plain.style.backgroundImage).toBe("");
   });
 
   it("reports helpful errors in development only", () => {
@@ -253,11 +254,12 @@ describe("<Img>", () => {
     }
   });
 
-  it("renders on the server without preloading", async () => {
+  it("renders on the server, with the priority preload link before the image", async () => {
     delete globals.window;
     delete globals.document;
     const html = await renderToString(jsx(Img, { src: asset, alt: "Shop", priority: true, sizes: "100vw" }));
-    expect(html).toStartWith("<img");
+    expect(html).toStartWith('<link rel="preload" as="image" href="/hero-800.webp"');
+    expect(html).toContain('fetchpriority="high"><img');
     expect(html).toContain('loading="eager"');
     expect(html).toContain('fetchpriority="high"');
     expect(html).toContain('sizes="100vw"');

@@ -1,0 +1,44 @@
+# sinwan/component — control-flow (internal barrel)
+
+> Source: src/component/control-flow.ts · Import: none (internal; not exported by `sinwan/component`) · Types: dist/component/control-flow.d.ts
+
+## Purpose
+
+An internal re-export file. It gathers, in one module, the control-flow components and the helpers the renderer and hydration need to recognize them. `src/hydration/walk.ts` and the test suite import from it. **Application code never imports it:** use `sinwan/control-flow` for `Show`, `For`, `Index`, `Switch`/`Match`, `Key`, `Dynamic`, `Portal`, `ErrorBoundary`, `Virtual` and `Visible`, and `sinwan/react` for `Suspense` and `Activity`.
+
+## API
+
+Everything here is re-exported from `src/control-flow/**`; it is documented there.
+
+Public elsewhere (`sinwan/control-flow`): `Dynamic`, `DynamicProps`, `DynamicTag`, `ErrorBoundary`, `ErrorBoundaryProps`, `For`, `ForProps`, `Index`, `IndexProps`, `Key`, `KeyProps`, `Match`, `MatchProps`, `Portal`, `PortalProps`, `Show`, `ShowProps`, `Switch`, `SwitchProps`, `Virtual`, `VirtualProps`, `Visible`, `VisibleProps`.
+
+Public through `sinwan/react` (its own wrappers) or internal here: `Suspense`, `SuspenseProps`, `ViewTransition`, `ViewTransitionProps`.
+
+Internal — element type tags (`src/control-flow/const.ts`): `ACTIVITY_TYPE`, `DYNAMIC_TYPE`, `ERROR_BOUNDARY_TYPE`, `FOR_TYPE`, `INDEX_TYPE`, `KEY_TYPE`, `MATCH_TYPE`, `PORTAL_TYPE`, `SHOW_TYPE`, `SUSPENSE_TYPE`, `SWITCH_TYPE`, `VIEW_TRANSITION_TYPE`, `VIRTUAL_TYPE`.
+
+Internal — type guards, one per component: `isActivityElement`, `isDynamicElement`, `isErrorBoundaryElement`, `isForElement`, `isIndexElement`, `isKeyElement`, `isMatchElement`, `isPortalElement`, `isShowElement`, `isSuspenseElement`, `isSwitchElement`, `isViewTransitionElement`, `isVirtualElement`.
+
+Internal — helpers used by the renderer and hydration: `isElementLike`, `normalizeContent`, `createDynamicElement`, `resolveKeyChildren`, `resolveMatchChildren`, `resolveShowChildren`, `resolveSwitchContent`, `findTruthyMatch`, `expandVisibleElement`.
+
+## How it works
+
+Pure re-exports: no code of its own. It exists so code that walks rendered elements (hydration) can import every type tag and guard from one place.
+
+## Examples
+
+```ts
+// Application code: import control flow from its public entry.
+import { Show, For } from "sinwan/control-flow";
+
+console.log(typeof Show, typeof For); // "function" "function"
+```
+
+## Pitfalls
+
+- Do not import `sinwan/component/control-flow` or `src/component/control-flow.ts` in apps or libraries: it is not a package export, and its contents may move.
+- `Activity` and `Suspense` are imported from `sinwan/react`, not from `sinwan/control-flow`.
+
+## Related
+
+- component/llms.index.txt — what `sinwan/component` exports
+- control-flow/llms.index.txt — the public `sinwan/control-flow` entry and every component

@@ -9,6 +9,10 @@ import { REACT_VIEW_TRANSITION_TYPE } from "./_internal/symbols.ts";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
+// React's types for view transition classes and events. Sinwan's
+// <ViewTransition> takes neither (see ViewTransitionProps); the types stay
+// exported for code that names them.
+
 /** Pseudo-element reference used in View Transition Events. */
 export interface PseudoElement {
   animate(
@@ -39,29 +43,18 @@ export type ViewTransitionClassValue =
   | string
   | Record<string, string>;
 
+/**
+ * Props of `<ViewTransition>`. React's class props (`enter`, `exit`,
+ * `update`, `share`, `default`) and event props (`onEnter`, `onExit`,
+ * `onUpdate`, `onShare`) are not supported: style the transition with CSS on
+ * `::view-transition-*(<name>)`, and run code around
+ * `unstable_startViewTransition`.
+ */
 export interface ViewTransitionProps {
-  /** Explicit view-transition-name. Omit to let React generate a unique one. */
+  /** The `view-transition-name`. Without it, the children render with no wrapper. */
   name?: string;
   /** Wrapper element tag (defaults to "div" when a name is present). */
   as?: string;
-  /** Class for enter animations. */
-  enter?: ViewTransitionClassValue;
-  /** Class for exit animations. */
-  exit?: ViewTransitionClassValue;
-  /** Class for update animations. */
-  update?: ViewTransitionClassValue;
-  /** Class for shared-element animations. */
-  share?: ViewTransitionClassValue;
-  /** Default class for all animation triggers. */
-  default?: ViewTransitionClassValue;
-  /** Called when an enter animation is triggered. */
-  onEnter?: ViewTransitionEventCallback;
-  /** Called when an exit animation is triggered. */
-  onExit?: ViewTransitionEventCallback;
-  /** Called when an update animation is triggered. */
-  onUpdate?: ViewTransitionEventCallback;
-  /** Called when a share animation is triggered. */
-  onShare?: ViewTransitionEventCallback;
   children?: ReactNode;
 }
 
@@ -69,17 +62,11 @@ export interface ViewTransitionProps {
 /**
  * React-compatible `<ViewTransition>` — `[CLIENT]`.
  *
- * Wraps its children in a boundary that applies `view-transition-name` to
- * the nearest DOM node when a `name` prop is provided. Without a `name`, it
- * acts as a transparent passthrough.
- *
- * Supports View Transition Class props (`enter`, `exit`, `update`, `share`,
- * `default`) and View Transition Event callbacks (`onEnter`, `onExit`,
- * `onUpdate`, `onShare`).
- *
- * Sinwan's renderer creates a wrapper `<div>` with the inline style when a
- * `name` is present; on unsupported browsers or SSR the children still render
- * normally.
+ * With a `name`, wraps its children in an element (`as`, default `div`)
+ * styled `view-transition-name: <name>`; without one, the children render
+ * with no wrapper. React's class and event props are not supported (see
+ * `ViewTransitionProps`). On unsupported browsers or SSR the children still
+ * render normally.
  *
  * The `unstable_startViewTransition` helper delegates to the browser's
  * `document.startViewTransition` when available, otherwise runs the callback

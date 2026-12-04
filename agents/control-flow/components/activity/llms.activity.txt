@@ -1,0 +1,81 @@
+# sinwan/control-flow — Activity
+
+> Source: src/control-flow/components/activity/ (client.ts, hydrate.ts, index.ts, ssr.ts) · Import: `sinwan/react` (`Activity`; the core factory is internal) · Types: dist/control-flow/components/activity/*.d.ts
+
+## Purpose
+
+Hides content without unmounting it (React's `<Activity>`): a hidden tab keeps its DOM, scroll position, form input and component state, but its effects stop. Showing it again resumes it without a rebuild. Import it from `sinwan/react`.
+
+## API
+
+### `Activity(props: ActivityProps): SinwanElement` — public through `sinwan/react`
+
+### `interface ActivityProps` — public
+
+- `mode?: Reactive<ActivityMode> | ActivityMode` — `"visible"` (default) or `"hidden"`. Any other value is treated as `"visible"` (SW205).
+- `as?: string` — the wrapper tag, default `"div"`.
+- `children?: SinwanNode`.
+
+### `type ActivityMode = "visible" | "hidden"` — public
+
+### `isActivityElement(element)`, `ACTIVITY_TYPE` — internal
+
+### `renderActivityBlock(element, block, parent, namespace, owner)` — internal (client.ts)
+
+### `createActivityWrapperElement(element)`, `isActivityHidden(element)` — internal (re-exported by ssr.ts; llms.shared.txt)
+
+### `renderActivityElement(element)` — internal (ssr.ts); `hydrateActivity(element, cursor)` — internal (hydrate.ts)
+
+## How it works
+
+The children are rendered inside a wrapper element with `data-sinwan-activity="visible" | "hidden"` (and `hidden` when hidden).
+
+**Client** (`client.ts`): one effect reads `mode`. Hiding sets `hidden` and `display: none` on the wrapper and soft-hides the subtree: each component's `onUnmounted` and `onDispose` run and its effects are disposed; the DOM stays. Showing removes them and soft-shows the subtree: each component's **setup runs again** (its `signal()`s are returned by position, so state survives; llms.instance.txt), effects are recreated and `onMounted` runs. A subtree first rendered hidden is soft-hidden right after mount.
+
+**Server** (`ssr.ts`): the wrapper with its children, hidden ones included (hidden attribute set). **Hydration** (`hydrate.ts`): attaches to the wrapper, then behaves like the client.
+
+## Examples
+
+```tsx
+import { cc, onMounted, onUnmounted } from "sinwan/component";
+import { Activity } from "sinwan/react";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const log: string[] = [];
+const mode = signal<"visible" | "hidden">("visible");
+const Panel = cc(() => {
+  const clicks = signal(0);
+  onMounted(() => log.push("shown"));
+  onUnmounted(() => log.push("hidden"));
+  return <button onclick={() => clicks.value++}>{clicks.value}</button>;
+});
+
+const App = cc(() => (
+  <Activity mode={mode.value} as="section">
+    <Panel />
+  </Activity>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+root.querySelector("button")!.click();
+mode.value = "hidden";
+await nextTick();
+mode.value = "visible";
+await nextTick();
+console.log(root.querySelector("button")!.textContent, log); // "1" ["shown", "hidden", "shown"]
+```
+
+## Pitfalls
+
+- **Setup re-runs on every show.** Side effects in a component body (a fetch, a `console.log`) repeat; keep state in `signal()`s created unconditionally, in the same order, or outside the component.
+- Hidden content is still in the DOM (and in server HTML): it costs memory and is found by `querySelector`. Use `Show` when hidden content should be gone.
+- Import from `sinwan/react`; `sinwan/control-flow` does not export `Activity`.
+- `mode` other than `"visible"`/`"hidden"` is treated as visible (SW205).
+
+## Related
+
+- component/llms.instance.txt — soft-hide / soft-show, setup replay
+- control-flow/components/key/llms.key.txt — `cache` keeps content per key the same way
+- DIAGNOSTICS.md (package root) — SW205

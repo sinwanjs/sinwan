@@ -1,0 +1,64 @@
+# sinwan/event — index
+
+> Source: src/event/index.ts · Import: `sinwan/event` · Types: dist/event/index.d.ts (re-exported by dist/event.d.ts)
+
+## Purpose
+
+The public entry of `sinwan/event`: a synchronous event bus for notifications between parts of an app that share no component tree (a "saved" toast, "cart changed"), component hooks that subscribe and clean up with the component, and the server request context used by server rendering.
+
+Use the bus for **things that happen** (fire and forget). For **state** that the UI shows, use a signal (a module-level one is shared by every component that reads it, reactivity/llms.signal.txt); for values down a tree, `provide`/`inject`.
+
+## API
+
+Everything exported by `sinwan/event`, and the file that documents it:
+
+| Export | Kind | Doc |
+| --- | --- | --- |
+| `SinwanEventBus`, `globalEventBus`, `EventMap`, `Listener`, `NamespaceListener` | the bus, typed by an event map | llms.bus.txt |
+| `useEvent`, `useEventNamespace`, `useEventOnce` | subscribe from a component | llms.use-event.txt |
+| `createSSRContext`, `getSSRContext`, `setSSRContext`, `withSSRContext`, `getCurrentEventBus`, `SSRContext` | server request context | llms.ssr-context.txt |
+
+`FetchCacheEntry` and `getSSRFetchData` (same file as the context) are exported by `sinwan/server`.
+
+## How it works
+
+`emit` calls the listeners synchronously. The hooks subscribe during a component's setup and unsubscribe when it is torn down. On the server, each render has its own context with its own bus, which the hooks use, so requests never share listeners.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { cc } from "sinwan/component";
+import { globalEventBus, useEvent } from "sinwan/event";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+// Two components in separate roots: one announces, the other listens.
+const SaveButton = cc(() => <button onclick={() => globalEventBus.emit("toast", "Saved!")}>Save</button>);
+const Toast = cc(() => {
+  const text = signal("");
+  useEvent("toast", (message) => (text.value = String(message)));
+  return <output>{text.value}</output>;
+});
+
+const toolbar = document.body.appendChild(document.createElement("div"));
+const status = document.body.appendChild(document.createElement("div"));
+mount(SaveButton, toolbar);
+mount(Toast, status);
+toolbar.querySelector("button")!.click();
+await nextTick();
+console.log(status.textContent); // "Saved!"
+```
+
+## Pitfalls
+
+- **Events are not state**: a component mounted after an `emit` never sees it. Keep the current value in a signal; emit only to notify.
+- **Type your events** with a map (`new SinwanEventBus<AppEvents>()`, llms.bus.txt); `globalEventBus` is untyped.
+- On the server, `globalEventBus` is shared by every request: emit request-specific events on the request's bus (llms.ssr-context.txt).
+
+## Related
+
+- llms.txt (package root) — how Sinwan works overall, and the index of every doc
+- event/llms.bus.txt, event/llms.use-event.txt, event/llms.ssr-context.txt
+- reactivity/llms.signal.txt — shared state
+- component/llms.provide-inject.txt — context down a tree

@@ -1,0 +1,55 @@
+# sinwan/react — suspense
+
+> Source: src/react/suspense.ts · Import: `sinwan/react` · Types: dist/react/suspense.d.ts
+
+## Purpose
+
+`<Suspense fallback>` shows `fallback` while something inside is loading (an async component, a `lazy` component, `use(promise)`), then the content. It is Sinwan's own Suspense (control-flow/components/suspense/llms.suspense.txt) with React's prop names.
+
+## API
+
+### `Suspense(props: SuspenseProps): SinwanElement` — public
+
+Passes the props to the core `Suspense`. Server renderers wait for async components inside it and write the content.
+
+### `interface SuspenseProps` — public (type)
+
+- `fallback: ReactNode` (required).
+- `children?: ReactNode`.
+- `fallbackDelay?: number` — milliseconds to wait before showing the fallback (avoids a flash for fast loads).
+
+## How it works
+
+Calls the core client `Suspense` element factory; the renderers (client, server, hydration) handle it like the core one. Marked with the suspense symbol.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, Suspense } from "sinwan/react";
+
+async function Reviews() {
+  await new Promise((resolve) => setTimeout(resolve, 10)); // a request
+  return <ul><li>Great tea</li></ul>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(
+  <Suspense fallback={<p>Loading reviews…</p>}>
+    <Reviews />
+  </Suspense>,
+);
+console.log(el.textContent); // Loading reviews…
+await new Promise((resolve) => setTimeout(resolve, 30));
+console.log(el.textContent); // Great tea
+```
+
+## Pitfalls
+
+- On the server, async components, `lazy` and `use(promise)` inside it are awaited and their content rendered (no fallback in the HTML).
+- There is no `SuspenseList` and no transition-based "keep showing the old content".
+
+## Related
+
+- control-flow/components/suspense/llms.suspense.txt — full behaviour (retries, errors, hydration)
+- react/llms.lazy.txt, react/llms.use.txt

@@ -1,0 +1,67 @@
+# sinwan/reactivity — index
+
+> Source: src/reactivity/index.ts · Import: `sinwan/reactivity` · Types: dist/reactivity/index.d.ts (re-exported by dist/reactivity.d.ts)
+
+## Purpose
+
+The public entry of `sinwan/reactivity`: fine-grained reactivity without a virtual DOM. State lives in signals, derived state in computeds, side effects in effects. When a signal changes, only the effects that read it re-run, one microtask later, merged. Everything else in Sinwan (components, the renderer, control flow, hooks) is built on these primitives.
+
+## API
+
+Everything exported by `sinwan/reactivity`, and the file that documents it:
+
+| Export | Kind | Doc |
+| --- | --- | --- |
+| `signal`, `isSignal`, `Signal` | state | llms.signal.txt |
+| `computed`, `isComputed`, `Computed` | derived state | llms.computed.txt |
+| `effect`, `untrack`, `CleanupFn`, `EffectFn`, `EffectOptions` | side effects, tracking | llms.effect.txt |
+| `setActiveEffectScope`, `getActiveEffectScope`, `EffectScope` | effect ownership | llms.effect.txt |
+| `on` | explicit dependencies | llms.on.txt |
+| `observable`, `Observer`, `Subscription`, `Observable` | RxJS interop | llms.observable.txt |
+| `createSelector` | keyed selection for lists | llms.selector.txt |
+| `batch` | synchronous grouped flush | llms.batch.txt |
+| `nextTick`, `flushSync` | flush timing | llms.scheduler.txt |
+| `isReactive`, `resolve`, `unwrap` | value-or-reactive helpers | llms.normalization.txt |
+
+Not exported here (internal): `track`, `trigger`, `ReactiveEffect`, `Dep`, `getActiveEffect` (effect.ts); `scheduleEffect`, `unscheduleEffect`, `isFlushingEffects`, `EffectNode` (scheduler.ts); `isBatching` (batch.ts); `withoutSignalSlotRegistration` (signal.ts). Other Sinwan modules import them by file path.
+
+## How it works
+
+1. A read of `signal.value` / `computed.value` inside a running effect subscribes that effect (`track`).
+2. A write that changes the value (`Object.is`) notifies the subscribers (`trigger`), which the scheduler queues.
+3. One microtask later the scheduler runs each queued effect once, in creation order. `batch` and `flushSync` run that flush synchronously; `nextTick` waits for it.
+4. Effects created while an effect scope is active (a component setup) are disposed with that scope.
+
+## Examples
+
+```ts
+import { signal, computed, effect, batch } from "sinwan/reactivity";
+
+const items = signal([{ name: "tea", price: 3 }]);
+const total = computed(() => items.value.reduce((sum, item) => sum + item.price, 0));
+const seen: number[] = [];
+const dispose = effect(() => {
+  seen.push(total.value);
+});
+
+batch(() => {
+  items.value = [...items.value, { name: "cake", price: 5 }];
+});
+dispose();
+console.log(seen); // [3, 8]
+```
+
+## Pitfalls
+
+The mistakes that matter most, each explained in its file:
+
+- Writing `.value` does not run effects synchronously (llms.scheduler.txt).
+- Signals are shallow: mutating an object or array in place notifies nobody (llms.signal.txt).
+- A computed runs its getter at creation, has no result equality and no dispose (llms.computed.txt).
+- An effect that writes a signal it reads loops: 11 runs per flush, SW208 in development (llms.effect.txt).
+- `resolve` calls any zero-argument function (llms.normalization.txt).
+
+## Related
+
+- llms.txt (package root) — how Sinwan works overall, and the index of every doc
+- DIAGNOSTICS.md (package root) — SW1xx/SW2xx codes

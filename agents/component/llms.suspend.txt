@@ -1,0 +1,70 @@
+# sinwan/component — suspend
+
+> Source: src/component/suspend.ts · Import: internal (used by the renderers, hydration and the server runner) · Types: dist/component/suspend.d.ts
+
+## Purpose
+
+How a component that **suspends** is rendered when no `<Suspense>` is above it. A component suspends when its setup throws a promise: `lazy` before its module has loaded, `use(promise)` before the promise settled (react/llms.lazy.txt, react/llms.use.txt). Inside a `<Suspense>`, the boundary handles it (fallback, then the content). Without one, Sinwan treats it like an async component: once the promise settles, the setup runs again **on the same instance** (same place in the tree, same `useId` position) and its result is rendered.
+
+## API
+
+### `isThenable(value: unknown): value is PromiseLike<unknown>` — internal
+
+A promise or any object/function with a `then` method.
+
+### `whenSettled(thenable: PromiseLike<unknown>): Promise<void>` — internal
+
+Fulfils when `thenable` settles, fulfilled or rejected (never rejects).
+
+### `resetSuspendedInstance(instance: ComponentInstance): void` — internal
+
+Forgets what the failed setup left on the instance, without firing it: child instances (unmounted), effects (disposed), lifecycle and error hooks, provided values, the per-setup state hooks keep under symbol keys (hook slots, signal slots, the `useId` counter), and the next child tree position. The instance stays in its parent's children.
+
+### `retrySuspendedSetup(instance, component, props, thenable, around?): Promise<unknown>` — internal
+
+A promise of the component's setup result, run again once `thenable` settles: the instance is reset, set current, and the setup runs (wrapped by `around`, which hydration uses to run it in hydration mode). If it suspends again, it waits again; a setup error rejects the promise (reported like an async component's rejection: `onError`, `ErrorBoundary`, else logged). An instance unmounted meanwhile resolves to `null` without running.
+
+## How it works
+
+- **Client** (renderer/llms.render-element.txt): a setup that throws a thenable with no active Suspense boundary gets `retrySuspendedSetup(…)` as its result, which the renderer handles like an async component's promise (empty until it resolves; `onMounted` after).
+- **Server** (server/llms.component.txt): the runner awaits the thenable and sets the component up again (up to 50 times), with or without `<Suspense>`. The hydratable renderers wrap its HTML in `<!--sinwan-s:<tree position>-->…<!--/sinwan-s-->` (hydration/llms.markers.txt).
+- **Hydration** (hydration/llms.walk.txt, `setupAndHydrate`): at a component whose marker matches its tree position, a browser setup that suspends keeps the server nodes and hydrates them in place when the promise settles (even inside `<Suspense>`); a setup that does not suspend (the module was already loaded) hydrates at once and steps over the markers.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, lazy, use } from "sinwan/react";
+
+const Chart = lazy(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 5)); // the chunk loads
+  return { default: (props: { title: string }) => <figure>{props.title}</figure> };
+});
+const stock = new Promise<number>((resolve) => setTimeout(() => resolve(12), 10));
+function Stock() {
+  return <p>{use(stock)} in stock</p>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(
+  <main>
+    <Chart title="Sales" />
+    <Stock />
+  </main>,
+); // no <Suspense>: each part appears when ready
+console.log(JSON.stringify(el.textContent)); // ""
+await new Promise((resolve) => setTimeout(resolve, 30));
+console.log(el.textContent); // Sales12 in stock
+```
+
+## Pitfalls
+
+- Without `<Suspense>`, nothing is shown in the component's place until it is ready; add a `<Suspense fallback>` to show a placeholder.
+- The setup runs again from the start: work before the thrown promise (a request started in the body) runs twice. Create promises outside the component or cache them (`cache`, a module-level map).
+- An async function component (`async () => …`) is the native way to wait; it needs no retry.
+
+## Related
+
+- react/llms.lazy.txt, react/llms.use.txt
+- control-flow/components/suspense/llms.suspense.txt — with a boundary
+- hydration/llms.markers.txt — the suspended marker

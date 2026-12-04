@@ -1,0 +1,87 @@
+# sinwan/event — use-event
+
+> Source: src/event/use-event.ts · Import: `sinwan/event` · Types: dist/event/use-event.d.ts
+
+## Purpose
+
+Subscribe to bus events from a component body, with the subscription removed when the component is torn down (unmounted, discarded before it mounted, or at the end of a server render). `useEvent` for one event, `useEventNamespace` for a `"prefix*"` pattern, `useEventOnce` for the first occurrence only. Without a bus argument they use `globalEventBus` in the browser and the request's own bus on the server (llms.bus.txt, llms.ssr-context.txt).
+
+## API
+
+### `useEvent(event, handler, bus?): void` — public
+
+`bus.on(event, handler)` during setup, unsubscribed in `onDispose`. With a typed bus (`SinwanEventBus<AppEvents>`), `event` and the handler's parameters are typed from its map. Throws `useEvent() called outside of component setup.` outside a component body (and after an `await`).
+
+### `useEventNamespace(pattern: string, handler: NamespaceListener, bus?): void` — public
+
+`bus.onNamespace(pattern, handler)`: the handler receives the event name first, then the arguments. Same cleanup and same error.
+
+### `useEventOnce(event, handler, bus?): void` — public
+
+`bus.once(event, handler)`: called at most once, unsubscribed after that or on teardown.
+
+## How it works
+
+Each hook checks for a current component instance, picks the bus (the argument, else `getCurrentEventBus(globalEventBus)`: the request's bus during a server render), subscribes immediately (in setup, before the component's DOM exists), and registers the unsubscribe function with `onDispose`, which runs on every teardown (an `Activity` that hides the component too; it subscribes again when shown). The handler runs synchronously inside `emit`; to update the UI, write a signal there.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { cc } from "sinwan/component";
+import { globalEventBus, useEvent, useEventNamespace, useEventOnce } from "sinwan/event";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const Toasts = cc(() => {
+  const messages = signal<string[]>([]);
+  useEvent("toast", (text) => (messages.value = [...messages.value, String(text)]));
+  useEventNamespace("cart:*", (event) => (messages.value = [...messages.value, `cart changed (${String(event)})`]));
+  useEventOnce("app:ready", () => (messages.value = [...messages.value, "welcome"]));
+  return <ul>{messages.value.map((m) => <li>{m}</li>)}</ul>;
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+const app = mount(Toasts, root);
+globalEventBus.emit("app:ready");
+globalEventBus.emit("app:ready");
+globalEventBus.emit("toast", "Saved");
+globalEventBus.emit("cart:add", { sku: "tea" });
+await nextTick();
+console.log(root.textContent); // "welcomeSavedcart changed (cart:add)"
+
+app.unmount();
+console.log(globalEventBus.listenerCount("toast")); // 0: unsubscribed on unmount
+```
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cc } from "sinwan/component";
+import { getSSRContext, globalEventBus, useEvent } from "sinwan/event";
+import { renderToString } from "sinwan/server";
+
+const seen: string[] = [];
+const Listener = cc(() => {
+  useEvent("cart:add", (sku) => seen.push(String(sku)));
+  getSSRContext()?.eventBus.emit("cart:add", "tea"); // this request's bus
+  return <p>listening</p>;
+});
+
+await renderToString(<Listener />);
+await renderToString(<Listener />);
+globalEventBus.emit("cart:add", "late");
+console.log(seen, globalEventBus.listenerCount("cart:add")); // ["tea", "tea"] 0: nothing left behind
+```
+
+## Pitfalls
+
+- **On the server, the hooks listen to the request's bus**, not `globalEventBus`: an event emitted on `globalEventBus` during a server render does not reach them. Emit on `getSSRContext()?.eventBus` (llms.ssr-context.txt), or pass the bus explicitly.
+- **The handler is not reactive context**: it runs inside `emit`, outside any effect; reading signals there does not subscribe to them.
+- The subscription starts during setup, before the DOM exists: an event emitted between setup and mount is delivered (refs are still `null`).
+- Before 2.6.1: on the server the hooks subscribed to the process-wide bus and never unsubscribed (a leak per request, and events reaching past requests' handlers); a component that never mounted kept its subscription; handlers were untyped.
+
+## Related
+
+- event/llms.bus.txt — the bus, patterns, argument shapes
+- event/llms.ssr-context.txt — the per-request bus
+- component/llms.lifecycle.txt — `onUnmounted`, `onDispose`

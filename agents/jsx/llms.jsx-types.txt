@@ -1,0 +1,88 @@
+# sinwan/jsx-runtime — jsx-types
+
+> Source: src/jsx/jsx-types.ts · Import: types only (`JSX.IntrinsicElements` from `sinwan/jsx-runtime`; the file's interfaces are not re-exported by name) · Types: dist/jsx/jsx-types.d.ts
+
+## Purpose
+
+What TypeScript accepts on each HTML and SVG tag in Sinwan JSX: the props of every intrinsic element, typed from the DOM's own element types, with reactive values allowed and event handlers whose `currentTarget` is the element. Read this when a JSX attribute does not type-check, or to know which spelling the types expect.
+
+## API
+
+### `interface SinwanIntrinsicElements`, `interface SinwanSVGElements` — public (types, through `JSX.IntrinsicElements`)
+
+One entry per tag (`div`, `input`, `form`, … and `svg`, `path`, `circle`, …). For HTML tags the props are:
+
+- **Every native DOM property of the element** (from `HTMLInputElement`, `HTMLAnchorElement`, …), with the DOM's name and type: `disabled`, `value`, `tabIndex`, `htmlFor`, `readOnly`, `maxLength`… Each accepts a plain value, a `Signal`, a `Computed` or a zero-argument getter (`Reactive<T>`), and number-typed ones accept a string too (`tabIndex="1"`).
+- **Event handlers under the DOM's lowercase names** (`onclick`, `oninput`, `onkeydown`, `onsubmit`…) **and React's camelCase names** (`onClick`, `onInput`, `onPointerDown`…, when their lowercase is a DOM handler: `onDoubleClick` is not, the DOM event is `dblclick`). The handler gets the DOM's event class (`PointerEvent`, `InputEvent`, `KeyboardEvent`…) with `currentTarget` and `target` typed as the element, so `e.currentTarget.value` needs no cast. A string is rejected.
+- **Curated attribute unions** that override the looser DOM types: `role`, `aria-*`, `type`, `target`, `autocomplete`, `crossOrigin`, `popover`, `inputMode`, `enterKeyHint`… (all reactive).
+- `children?: JSXChildren` (`SinwanNode | SinwanSlots`); `class` and its alias `className`: `Reactive<ClassValue>` (a string, or arrays/objects of names, clsx-style: `["btn", { active: on }]`); `style?: Reactive<object | string>` (`csstype` properties with numbers allowed, plus `--custom` properties); `dangerouslySetInnerHTML?: Reactive<{ __html: string }>` (and the DOM's `innerHTML`); `ref?: (el) => void | { current }`; `key?: string | number` (accepted, ignored); `` [`data-${string}`]?: Reactive<string | number | boolean> ``. `label` and `output` also accept `for` (the DOM's `htmlFor`).
+- Enhanced tags get the props their enhancer handles (llms.enhanced-elements.txt): `form.action` and `input`/`button.formAction` accept a function `(formData) => void | Promise<void>`; `input.defaultValue`/`defaultChecked`; `select.defaultValue: string | string[]`; `textarea.defaultValue`; `progress.value: Reactive<number | null>`; `link.precedence`, `style.precedence`/`href`; `title.children`: text parts (strings, numbers, reactive values; no elements); `option.selected?: never` (use the select's `value`).
+
+SVG tags use SVG attribute names, kebab-case where SVG has them: `viewBox`, `d`, `fill`, `stroke-width`.
+
+### `type SinwanCustomElementProps` — public (type)
+
+The props of a custom element (any tag with a dash, `<my-widget>`): the common HTML props plus any attribute (`[attribute: string]: unknown`). `JSX.IntrinsicElements` maps `` `${string}-${string}` `` to it. To type a custom element precisely, add it to `JSX.IntrinsicElements` yourself (module augmentation of `sinwan/jsx-runtime`).
+
+### `type JSXChildren = SinwanNode | SinwanSlots` — public (type)
+
+What `children` accepts: any renderable node (text, numbers, elements, arrays, signals, getters, promises) or an object of named slots.
+
+The helper types (`NativeProps`, `MergeAttrs`, `SinwanEventHandler`, `ReactiveDomProp`, the per-tag attribute interfaces) are internal to the file.
+
+## How it works
+
+`NativeProps<T>` maps each key of the DOM element type `T`: `on*` keys become typed handlers, the others `Reactive` values; `children`, `style`, `class`, `ref`, `key` and `data-*` are added. `MergeAttrs` then lays the curated attribute interfaces over it. Types only: nothing here runs.
+
+## Examples
+
+```tsx
+// any environment with a DOM; type-checked with "jsxImportSource": "sinwan"
+import { cc } from "sinwan/component";
+import { signal } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const Search = cc(() => {
+  const query = signal("");
+  const busy = signal(false);
+  return (
+    <form onsubmit={(e) => e.preventDefault()}>
+      <label htmlFor="q">Search</label>
+      <input
+        id="q"
+        value={query}
+        disabled={busy}
+        oninput={(e) => (query.value = e.currentTarget.value)} // e.currentTarget: HTMLInputElement
+        aria-busy={() => busy.value}
+        data-field="query"
+      />
+      <p class={() => (query.value ? "has-text" : "")} style={{ marginTop: "4px" }}>{query.value}</p>
+    </form>
+  );
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(Search, root);
+const input = root.querySelector("input")!;
+input.value = "tea";
+input.dispatchEvent(new window.Event("input", { bubbles: true }));
+await Promise.resolve();
+console.log(root.querySelector("p")!.textContent, root.querySelector("p")!.className); // "tea" "has-text"
+```
+
+## Pitfalls
+
+- **camelCase SVG attributes do not work** (`strokeWidth` is written as a `strokeWidth` attribute, which SVG ignores) and do not type-check: write `stroke-width`.
+- **`value` on inputs is a string**: `value={count}` with a number signal does not type-check; pass `() => String(count.value)`.
+- **`onDoubleClick` is rejected** (and would never fire): the DOM event is `dblclick`, so write `ondblclick`.
+- **`<title>` takes text only**: an element child is a type error and throws at runtime (llms.enhanced-elements.txt).
+- `key` is accepted for compatibility and does nothing (llms.jsx-runtime.txt).
+- A `ref` callback's parameter is checked structurally: DOM element types that share their members (`HTMLDivElement` and `HTMLInputElement`) are interchangeable.
+- Before 2.6.1 the types rejected camelCase handlers, `class` arrays/objects, `for`, numbers in `style`, `dangerouslySetInnerHTML`, custom elements and multi-part titles, although the runtime supports them.
+
+## Related
+
+- jsx/llms.jsx-runtime.txt — the `JSX` namespace
+- jsx/llms.enhanced-elements.txt — the enhanced tags and their props
+- renderer/llms.set-attribute.txt — what each value does at runtime
+- renderer/llms.events.txt — how handlers are attached

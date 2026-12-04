@@ -59,6 +59,8 @@ export interface ForRecord<T> {
   item: T;
   index: number;
   mounted: MountedNode;
+  /** `<Virtual>`: the row's `index()` source, updated when a kept row moves. */
+  indexSignal?: Signal<number>;
 }
 
 

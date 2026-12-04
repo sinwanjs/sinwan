@@ -9,6 +9,7 @@ import { signal } from "../../../reactivity/index.ts";
 import {
   pushSuspenseBoundary,
   popSuspenseBoundary,
+  type AsyncComponentResults,
 } from "../../../renderer/suspense-boundary.ts";
 import { renderNodeToDOM } from "../../../renderer/render-children.ts";
 import { removeMountedNode } from "../../../renderer/unmount.ts";
@@ -44,7 +45,7 @@ export function renderSuspenseBlock(
   let fallbackNode: MountedNode | null = null;
   let initialized = false;
   let disposed = false;
-  const asyncComponentResults = new Map<Function, unknown>();
+  const asyncComponentResults: AsyncComponentResults = new Map();
   const props = element.props as { fallback?: SinwanNode; fallbackDelay?: unknown };
   const delay = resolveFallbackDelay(props.fallbackDelay);
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
@@ -166,7 +167,9 @@ export function renderSuspenseBlock(
     // when they actually resolve, then clear the set so we don't
     // re-subscribe to already-resolved promises on the next run.
     for (const promise of boundary.promises) {
-      promise.then(() => boundary.onResolved());
+      // Retry when it settles either way: a rejection is rethrown by the
+      // retry as that component's error (no unhandled rejection).
+      promise.then(boundary.onResolved, boundary.onResolved);
     }
     boundary.promises.clear();
   };

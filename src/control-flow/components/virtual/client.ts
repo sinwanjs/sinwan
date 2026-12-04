@@ -7,7 +7,6 @@ import type {
 import { effect } from "../../../reactivity/effect.ts";
 import { resolve, signal } from "../../../reactivity/index.ts";
 import { queueUpdatedHooks } from "../../../component/instance.ts";
-import { readyIndex } from "../../../common/list-accessors.ts";
 import { domOps } from "../../../renderer/dom-ops.ts";
 import { devWarn } from "../../../dev/warn.ts";
 import { renderNodeToDOM } from "../../../renderer/render-children.ts";
@@ -209,6 +208,7 @@ export function renderVirtualBlock<T>(
 
       if (reused) {
         reused.index = listIndex;
+        if (reused.indexSignal) reused.indexSignal.value = listIndex;
         const nodes = getMountedDomNodes(reused.mounted);
         for (const node of nodes) {
           const el = node as HTMLElement & { style?: CSSStyleDeclaration };
@@ -226,11 +226,13 @@ export function renderVirtualBlock<T>(
         item,
         index: listIndex,
         mounted: undefined as unknown as MountedNode,
+        indexSignal: signal(listIndex),
       };
+      const indexSignal = record.indexSignal!;
 
       record.mounted = withOptionalInstance(owner, () =>
         renderNodeToDOM(
-          renderChild(item, readyIndex(record.index)),
+          renderChild(item, () => indexSignal.value),
           content,
           null,
           namespace,

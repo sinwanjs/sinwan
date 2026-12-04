@@ -1,0 +1,60 @@
+# sinwan/react — cache
+
+> Source: src/react/cache.ts · Import: `sinwan/react` · Types: dist/react/cache.d.ts
+
+## Purpose
+
+`cache(fn)` returns a memoized `fn`: called again with the same arguments, it returns the first result (or throws the first error) without calling `fn`. Use it to share one request between the components of a page (`getUser(id)` called by several components gets one promise).
+
+## API
+
+### `cache<F extends (...args: any[]) => any>(fn: F): F` — public
+
+- Arguments are compared one by one with `Object.is` (objects by identity), in order; any number of arguments.
+- A thrown error is cached and rethrown on later calls with the same arguments. A rejected promise is cached like any value.
+- Each `cache(fn)` call makes an independent cache. `this` is passed through.
+- **Where the cache lives:**
+  - On the server, **one cache per render** (per request), like React's: calls made while a component sets up (in its body, before its first `await`) share it, and it is dropped with the render, so one request never sees another's results. Outside a render, `fn` is called every time and nothing is cached.
+  - In the browser, one cache for the page, kept until the page closes.
+
+## How it works
+
+A trie of `Map`s keyed by each argument. On the server the trie is stored in the render's request context (`SSRContext.caches`, event/llms.ssr-context.txt), keyed by the cached function.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cache, renderToString } from "sinwan/react";
+
+let queries = 0;
+const getProduct = cache(async (id: number) => {
+  queries++;
+  return { id, name: id === 1 ? "Green tea" : "Coffee" };
+});
+
+async function Title(props: { id: number }) {
+  return <h1>{(await getProduct(props.id)).name}</h1>;
+}
+async function Price(props: { id: number }) {
+  return <p>{(await getProduct(props.id)).name}: 4 €</p>;
+}
+
+const page = <main><Title id={1} /><Price id={1} /></main>;
+const html = await renderToString(page);
+console.log(html.replace(/<!--[^>]*-->/g, ""), "queries:", queries); // <main><h1>Green tea</h1><p>Green tea: 4 €</p></main> queries: 1
+await renderToString(page); // a new request: a new cache
+console.log("queries:", queries); // queries: 2
+```
+
+## Pitfalls
+
+- **On the server, call it before the first `await`** of a component (as `await getProduct(id)` does: the call happens first). A call made after an `await`, or in code that runs outside a render, is not cached.
+- Object arguments match only the same object: `getUsers({ page: 1 })` twice is two entries.
+- In the browser, results are kept for the life of the page: do not cache data that must refresh (use `useFetch`, or call the function directly).
+- Before 2.6.1 the server cache was shared by every request and never cleared (one user's data could reach another request).
+
+## Related
+
+- react/llms.cache-signal.txt — abort signal for cached work
+- hook/llms.use-fetch.txt — request data with SSR support

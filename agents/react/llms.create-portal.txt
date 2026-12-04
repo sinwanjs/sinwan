@@ -1,0 +1,52 @@
+# sinwan/react — create-portal
+
+> Source: src/react/create-portal.ts · Import: `sinwan/react` · Types: dist/react/create-portal.d.ts
+
+## Purpose
+
+`createPortal(children, container)` renders children into another DOM node (`document.body`, a modal root) while they stay part of the component (context, cleanup on unmount). It is Sinwan's `<Portal>` (control-flow/components/portal/llms.portal.txt) as a function.
+
+## API
+
+### `createPortal(children: ReactNode, container: Node, _key?: string | null): SinwanElement` — public
+
+Returns `Portal({ mount: container, children })`. `key` is ignored. On the server a portal renders nothing.
+
+## How it works
+
+The core Portal mounts its children into `container` when rendered and removes them on unmount.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createPortal, createRoot } from "sinwan/react";
+
+const modalRoot = document.body.appendChild(document.createElement("div"));
+modalRoot.id = "modals";
+
+function Page() {
+  return (
+    <main>
+      <p>Page</p>
+      {createPortal(<dialog open>Saved</dialog>, modalRoot)}
+    </main>
+  );
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+const root = createRoot(el);
+root.render(<Page />);
+console.log(el.querySelector("dialog"), modalRoot.textContent); // null Saved
+root.unmount();
+console.log(modalRoot.textContent === ""); // true
+```
+
+## Pitfalls
+
+- `createPortal(…)` inside `{cond ? createPortal(…) : null}` evaluates `cond` once unless the expression is reactive (read a signal or state getter in it).
+- Server HTML has nothing in its place; the content appears after hydration.
+
+## Related
+
+- control-flow/components/portal/llms.portal.txt — `<Portal mount>`

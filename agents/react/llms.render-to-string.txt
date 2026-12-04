@@ -1,0 +1,53 @@
+# sinwan/react — render-to-string
+
+> Source: src/react/render-to-string.ts · Import: `sinwan/react` · Types: dist/react/render-to-string.d.ts
+
+## Purpose
+
+`renderToString(<App />)` renders a tree to **hydratable** HTML on the server (with Sinwan's hydration markers), for `hydrateRoot` in the browser. Unlike React's, it returns a promise: async components and `useFetch` are awaited.
+
+## API
+
+### `renderToString(node: ReactNode, options?: { identifierPrefix?: string }): Promise<string>` — public
+
+- `node`: JSX (`<App />`) or any node.
+- Resolves to HTML with markers (`<!--sinwan-t:0-->…`, `<!--sinwan-a-->` around async output); `useId` uses tree positions.
+- Rejects when a component throws and nothing catches it (`onError`, `ErrorBoundary`).
+
+## How it works
+
+`renderNodeToHydratableString` from the server renderer (server/llms.hydration-markers.txt): the tree gets a hidden root instance, so `provide`/`inject`, `useId` and lifecycle registration work; the render is torn down when it ends.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { renderToString, useId, useState } from "sinwan/react";
+
+function Newsletter() {
+  const [count] = useState(3);
+  const id = useId();
+  return (
+    <form>
+      <label htmlFor={id}>Email ({count} lists)</label>
+      <input id={id} />
+    </form>
+  );
+}
+
+console.log(await renderToString(<Newsletter />));
+// <form><label for=":t0.0-0:">Email (<!--sinwan-t:0-->3<!--/sinwan-t--> lists)</label><input id=":t0.0-0:" /></form>
+```
+
+## Pitfalls
+
+- **Await it**: `const html = await renderToString(…)`.
+- `lazy` and `use(promise)` are awaited (component/llms.suspend.txt); their HTML is marked so hydration can wait for the browser's copy.
+- `useEffect`, `useLayoutEffect`, refs and event handlers do nothing on the server; `useSyncExternalStore` needs `getServerSnapshot`.
+- For a whole document with the `useFetch` data embedded and the boot script, use `renderShell` (react/llms._server.txt, server/llms.shell.txt).
+
+## Related
+
+- react/llms.render-to-static-markup.txt — without markers
+- react/llms.hydrate-root.txt — the browser side
+- server/llms.index.txt — the native server API

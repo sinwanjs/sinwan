@@ -1,0 +1,71 @@
+# sinwan/control-flow — Match
+
+> Source: src/control-flow/components/match/ (client.ts, hydrate.ts, index.ts, ssr.ts) · Import: `sinwan/control-flow` · Types: dist/control-flow/components/match/*.d.ts
+
+## Purpose
+
+One branch of a `<Switch>`: renders its children when it is the first `Match` whose `when` is truthy. Outside a `Switch` it behaves like a `Show` without fallback.
+
+## API
+
+### `Match<T>(props: MatchProps<T>): SinwanElement` — public
+
+### `interface MatchProps<T>` — public
+
+- `when: Reactive<T | false | null | undefined>` — `when={status.value === "ready"}`.
+- `children?: SinwanNode | ((value: NonNullable<T>) => SinwanNode)` — a function with one parameter receives the truthy value.
+
+### `isMatchElement(element)`, `MATCH_TYPE` — internal
+
+### `resolveMatchChildren(element, value): SinwanNode` — internal (client.ts)
+
+The content for a truthy value (calls a render prop with it).
+
+### `resolveMatchRenderNode(element)` — internal (ssr.ts); `hydrateMatch(element, cursor)` — internal (hydrate.ts, a standalone Match)
+
+## How it works
+
+`Match` has no client renderer of its own: `Switch` reads its `when` and builds its children (llms.switch.txt). A standalone `Match` is rendered like a `Show`. On the server, a truthy `when` renders the children, a falsy one renders nothing.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { Switch, Match } from "sinwan/control-flow";
+import { signal } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+type Load = { state: "loading" } | { state: "ready"; name: string };
+const load = signal<Load>({ state: "ready", name: "Ada" });
+
+// A wrapper component that returns a Match still counts as a branch.
+const Ready = cc(() => (
+  <Match when={load.value.state === "ready" ? load.value : null}>
+    {(ready) => <p>Hello {ready.name}</p>}
+  </Match>
+));
+
+const App = cc(() => (
+  <Switch fallback={<p>…</p>}>
+    <Match when={load.value.state === "loading"}>
+      <p>Loading</p>
+    </Match>
+    <Ready />
+  </Switch>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+console.log(root.textContent); // "Hello Ada"
+```
+
+## Pitfalls
+
+- A wrapper component may return `<Match>` (JSX) or `Match({...})`; both count as a branch (before 2.6.1 the JSX form rendered nothing in a client `Switch`, and a false one rendered nothing instead of the fallback on the server). In the call form the compiler does not wrap reads, so `when` must be a getter there.
+- The render prop needs a parameter (`{(value) => …}`); `{() => …}` is a getter and receives nothing.
+- A `when` that returns a new object on each run (the narrowed `load.value` above, after a refetch) rebuilds the branch each time it changes: fine when the content uses the value, avoidable otherwise (SW201).
+
+## Related
+
+- control-flow/components/switch/llms.switch.txt — how branches are selected
+- control-flow/components/show/llms.show.txt

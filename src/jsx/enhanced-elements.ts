@@ -24,17 +24,45 @@ import { effect } from "../reactivity/index.ts";
 import { isReactive, resolve } from "../reactivity/index.ts";
 import { isServer } from "../react/_internal/is-server.ts";
 import { _setFormStatus } from "../react/use-form-status.ts";
+import { runAction } from "../react/_internal/scheduler.ts";
+import { getSSRContext } from "../event/ssr-context.ts";
+import { HEAD_ELEMENT_PROP, SELECT_VALUE_PROP } from "../common/element-markers.ts";
 
 // ─── Shared helpers ────────────────────────────────────────
 
+/** Call the element's own `ref` (a callback or a `{ current }` object). */
+function callRef(userRef: unknown, el: Element | null): void {
+  if (typeof userRef === "function") userRef(el);
+  else if (userRef && typeof userRef === "object" && "current" in userRef) {
+    Reflect.set(userRef, "current", el);
+  }
+}
+
 function composeRef(
-  userRef: ((el: Element | null) => void) | undefined,
+  userRef: unknown,
   refs: Array<(el: Element | null) => void>,
 ): (el: Element | null) => void {
   return (el) => {
-    if (userRef) userRef(el);
+    callRef(userRef, el);
     for (const fn of refs) fn(el);
   };
+}
+
+
+/**
+ * The "already inserted" set for stylesheets/scripts: one per page in the
+ * browser, one per request on the server (`null` outside a server render:
+ * no de-duplication), so every server response gets its stylesheets.
+ */
+function insertedSet(pageSet: Set<string>, key: string): Set<string> | null {
+  if (!isServer()) return pageSet;
+  const context = getSSRContext();
+  if (!context) return null;
+  const existing = context.state.get(key);
+  if (existing instanceof Set) return existing;
+  const created = new Set<string>();
+  context.state.set(key, created);
+  return created;
 }
 
 // ─── formAction registry (used by <input> and <button>) ───
@@ -112,13 +140,12 @@ function enhanceTextarea(
       textareaProps.children = String(resolve(value) ?? "");
     }
   } else if (defaultValue != null) {
-    textareaProps.children = defaultValue;
+    // The initial value, as text (a dynamic defaultValue is read once).
+    textareaProps.children = String(resolve(defaultValue) ?? "");
   }
 
   if (refs.length > 0) {
-    const userRef = textareaProps.ref as
-      | ((el: Element | null) => void)
-      | undefined;
+    const userRef: unknown = textareaProps.ref;
     textareaProps.ref = composeRef(userRef, refs);
   }
 
@@ -181,14 +208,16 @@ function enhanceLink(
   const linkProps: Record<string, unknown> = { ...rest, rel, href };
   if (precedence !== undefined) linkProps.precedence = precedence;
 
-  const userRef = linkProps.ref as ((el: Element | null) => void) | undefined;
+  const userRef: unknown = linkProps.ref;
 
   if (isStylesheet) {
     const hrefKey = String(resolvedHref);
-    if (INSERTED_STYLESHEET_HREFS.has(hrefKey)) {
+    const inserted = insertedSet(INSERTED_STYLESHEET_HREFS, "sinwan:stylesheets");
+    if (inserted?.has(hrefKey)) {
       return { tag: "", props: {}, children: [] };
     }
-    INSERTED_STYLESHEET_HREFS.add(hrefKey);
+    inserted?.add(hrefKey);
+    linkProps[HEAD_ELEMENT_PROP] = true;
 
     const precStr = resolvedPrecedence as string | undefined;
     if (precStr !== undefined && !PRECEDENCE_ORDER.includes(precStr)) {
@@ -197,9 +226,9 @@ function enhanceLink(
     const precedenceIndex =
       precStr !== undefined ? PRECEDENCE_ORDER.indexOf(precStr) : -1;
 
-    linkProps.ref = ((userRefValue: typeof userRef) => {
+    linkProps.ref = ((userRefValue: unknown) => {
       return (el: Element | null) => {
-        if (userRefValue) userRefValue(el);
+        callRef(userRefValue, el);
         if (isServer() || !el) return;
         (el as HTMLElement).setAttribute("data-sinwan-precedence", precStr!);
         const existingLinks = Array.from(
@@ -229,10 +258,11 @@ function enhanceLink(
     return linkProps;
   }
 
+  linkProps[HEAD_ELEMENT_PROP] = true;
   linkProps.ref = (() => {
     let currentEl: Element | null = null;
     return (el: Element | null) => {
-      if (userRef) userRef(el);
+      callRef(userRef, el);
       if (isServer()) return;
       if (el) {
         currentEl = el;
@@ -258,13 +288,13 @@ function enhanceMeta(props: Record<string, unknown>): Record<string, unknown> {
     return { itemProp, ...rest };
   }
 
-  const metaProps: Record<string, unknown> = { ...rest };
-  const userRef = metaProps.ref as ((el: Element | null) => void) | undefined;
+  const metaProps: Record<string, unknown> = { ...rest, [HEAD_ELEMENT_PROP]: true };
+  const userRef: unknown = metaProps.ref;
 
   metaProps.ref = (() => {
     let currentEl: Element | null = null;
     return (el: Element | null) => {
-      if (userRef) userRef(el);
+      callRef(userRef, el);
       if (isServer()) return;
       if (el) {
         currentEl = el;
@@ -316,21 +346,23 @@ function enhanceScript(
   }
 
   const srcKey = String(resolvedSrc);
-  if (INSERTED_SRCS.has(srcKey)) {
+  const inserted = insertedSet(INSERTED_SRCS, "sinwan:scripts");
+  if (inserted?.has(srcKey)) {
     return { tag: "", props: {}, children: [] };
   }
-  INSERTED_SRCS.add(srcKey);
+  inserted?.add(srcKey);
 
   const scriptProps: Record<string, unknown> = {
     ...rest,
     src: resolvedSrc,
     async: true,
+    [HEAD_ELEMENT_PROP]: true,
   };
-  const userRef = scriptProps.ref as ((el: Element | null) => void) | undefined;
+  const userRef: unknown = scriptProps.ref;
 
   scriptProps.ref = (() => {
     return (el: Element | null) => {
-      if (userRef) userRef(el);
+      callRef(userRef, el);
       if (isServer()) return;
       if (el) {
         document.head.appendChild(el);
@@ -370,10 +402,11 @@ function enhanceStyle(
   }
 
   const hrefKey = String(resolvedHref);
-  if (INSERTED_STYLE_HREFS.has(hrefKey)) {
+  const inserted = insertedSet(INSERTED_STYLE_HREFS, "sinwan:styles");
+  if (inserted?.has(hrefKey)) {
     return { tag: "", props: {}, children: [] };
   }
-  INSERTED_STYLE_HREFS.add(hrefKey);
+  inserted?.add(hrefKey);
 
   const precStr = resolvedPrecedence as string | undefined;
   if (precStr !== undefined && !PRECEDENCE_ORDER.includes(precStr)) {
@@ -385,18 +418,17 @@ function enhanceStyle(
   const styleProps: Record<string, unknown> = {
     children,
     "data-sinwan-href": resolvedHref,
+    [HEAD_ELEMENT_PROP]: true,
   };
   if (media !== undefined) styleProps.media = media;
   if (nonce !== undefined) styleProps.nonce = nonce;
   if (title !== undefined) styleProps.title = title;
 
-  const userRef = (rest as any).ref as
-    | ((el: Element | null) => void)
-    | undefined;
+  const userRef: unknown = Reflect.get(rest, "ref");
 
-  styleProps.ref = ((userRefValue: typeof userRef) => {
+  styleProps.ref = ((userRefValue: unknown) => {
     return (el: Element | null) => {
-      if (userRefValue) userRefValue(el);
+      callRef(userRefValue, el);
       if (isServer() || !el) return;
       (el as HTMLElement).setAttribute("data-sinwan-precedence", precStr!);
       const existingStyles = Array.from(
@@ -428,6 +460,16 @@ function enhanceStyle(
 
 // ─── Title ─────────────────────────────────────────────────
 
+/** A `<title>` child is text (a string, number, reactive value, …), not an element. */
+function isTitleText(child: unknown): boolean {
+  return !(child && typeof child === "object" && "tag" in child);
+}
+
+function titleTextOf(child: unknown): string {
+  const value = resolve(child);
+  return value == null || typeof value === "boolean" ? "" : String(value);
+}
+
 function enhanceTitle(props: Record<string, unknown>): Record<string, unknown> {
   const { itemProp, children, ...rest } = props;
 
@@ -438,36 +480,28 @@ function enhanceTitle(props: Record<string, unknown>): Record<string, unknown> {
   // Enhancers receive `normalizeChildren` output already; normalizing again
   // keeps direct calls (with raw children) consistent.
   const normalized = normalizeChildren(children);
-
-  if (normalized.length > 1) {
+  if (!normalized.every(isTitleText)) {
     throw new Error(
-      "[sinwan] <title> must only contain a single string of text. " +
-        "Use string interpolation to pass variables.",
+      "[sinwan] <title> must only contain text (strings, numbers, reactive values), not elements.",
     );
   }
 
-  const child = normalized[0];
-  const textContent =
-    child == null
-      ? ""
-      : typeof child === "string"
-        ? child
-        : typeof child === "number"
-          ? String(child)
-          : typeof child === "function" && (child as any).length === 0
-            ? String(resolve(child))
-            : String(child);
+  // Several parts (`<title>{page.value} · Shop</title>`) become one text,
+  // kept up to date when a reactive part changes.
+  const titleChildren =
+    normalized.length <= 1 ? normalized : () => normalized.map(titleTextOf).join("");
 
   const titleProps: Record<string, unknown> = {
     ...rest,
-    children: textContent,
+    children: titleChildren,
+    [HEAD_ELEMENT_PROP]: true,
   };
-  const userRef = titleProps.ref as ((el: Element | null) => void) | undefined;
+  const userRef: unknown = titleProps.ref;
 
   titleProps.ref = (() => {
     let currentEl: Element | null = null;
     return (el: Element | null) => {
-      if (userRef) userRef(el);
+      callRef(userRef, el);
       if (isServer()) return;
       if (el) {
         currentEl = el;
@@ -492,14 +526,19 @@ function enhanceProgress(
   const { value, ...rest } = props;
   const progressProps: Record<string, unknown> = { ...rest };
 
+  // The server HTML carries the current value (the ref only runs in the browser).
+  if (value !== undefined && isServer()) {
+    const current = resolve(value);
+    if (current != null) progressProps.value = current;
+    return progressProps;
+  }
+
   if (value !== undefined) {
     let effectCleanup: (() => void) | undefined;
-    const userRef = progressProps.ref as
-      | ((el: Element | null) => void)
-      | undefined;
+    const userRef: unknown = progressProps.ref;
 
     progressProps.ref = (el: Element | null) => {
-      if (userRef) userRef(el);
+      callRef(userRef, el);
       if (!el) {
         effectCleanup?.();
         return;
@@ -557,6 +596,16 @@ function enhanceSelect(
   const selectProps: Record<string, unknown> = { ...rest };
   const refs: Array<(el: Element | null) => void> = [];
 
+  // The server renderers mark the matching options `selected` (the refs
+  // below only run in the browser).
+  if (isServer()) {
+    const current = value !== undefined ? resolve(value) : defaultValue;
+    if (current != null) {
+      selectProps[SELECT_VALUE_PROP] = (Array.isArray(current) ? current : [current]).map(String);
+    }
+    return selectProps;
+  }
+
   if (defaultValue !== undefined) {
     refs.push((el) => {
       if (!el) return;
@@ -597,9 +646,7 @@ function enhanceSelect(
   }
 
   if (refs.length > 0) {
-    const userRef = selectProps.ref as
-      | ((el: Element | null) => void)
-      | undefined;
+    const userRef: unknown = selectProps.ref;
     selectProps.ref = composeRef(userRef, refs);
   }
 
@@ -647,12 +694,14 @@ function enhanceInput(props: Record<string, unknown>): Record<string, unknown> {
   if (readOnly != null) inputProps.readOnly = readOnly;
 
   if (typeof formAction === "function") {
+    const action = formAction as (formData: FormData) => void | Promise<void>;
     return {
       ...inputProps,
       [FORM_ACTION_MARKER]: "",
-      ref: (el: Element | null) => {
-        if (el) registerFormAction(el, formAction as any);
-      },
+      // Keep the element's own ref as well.
+      ref: composeRef(inputProps.ref, [(el) => {
+        if (el) registerFormAction(el, action);
+      }]),
     };
   }
 
@@ -667,12 +716,14 @@ function enhanceButton(
   const { formAction, ...rest } = props;
 
   if (typeof formAction === "function") {
+    const action = formAction as (formData: FormData) => void | Promise<void>;
     return {
       ...rest,
       [FORM_ACTION_MARKER]: "",
-      ref: (el: Element | null) => {
-        if (el) registerFormAction(el, formAction as any);
-      },
+      // Keep the element's own ref as well.
+      ref: composeRef(rest.ref, [(el) => {
+        if (el) registerFormAction(el, action);
+      }]),
     };
   }
 
@@ -700,22 +751,31 @@ function enhanceForm(props: Record<string, unknown>): Record<string, unknown> {
     const submitterAction = _resolveFormAction(submitter);
     const activeAction = submitterAction ?? (action as any);
 
-    _setFormStatus({
+    _setFormStatus(formEl, {
       pending: true,
       data: formData,
       method: "post",
       action: activeAction,
     });
-    Promise.resolve(activeAction(formData))
-      .then(() => formEl.reset())
-      .finally(() => {
-        _setFormStatus({
-          pending: false,
-          data: null,
-          method: null,
-          action: null,
-        });
+    const finish = () =>
+      _setFormStatus(formEl, {
+        pending: false,
+        data: null,
+        method: null,
+        action: null,
       });
+    // Run as an action (batched, a transition, tracked until its promise
+    // settles), as React does for form actions.
+    let result: unknown;
+    try {
+      result = runAction(() => activeAction(formData));
+    } catch (error) {
+      finish();
+      throw error;
+    }
+    Promise.resolve(result)
+      .then(() => formEl.reset())
+      .finally(finish);
   };
 
   return { ...rest, method: "post", onSubmit: handleSubmit };

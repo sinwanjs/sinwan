@@ -1,0 +1,42 @@
+# sinwan/common — style-value
+
+> Source: src/common/style-value.ts · Import: internal (the client renderer, the server, `<Img>`) · Types: dist/common/style-value.d.ts
+
+## Purpose
+
+How a number in a `style` object is written, as in React: `px` is added, except for unitless properties (`opacity`, `zIndex`, `flex`, `lineHeight`, `fontWeight`, …), `0`, and custom properties (`--gap`). sinwan-compiler applies the same rule to static style objects (its own copy, `src/style-units.ts`).
+
+## API
+
+### `isUnitlessStyleProperty(property: string): boolean` — internal
+
+Whether a number for `property` (camelCase or kebab-case, vendor prefixes ignored: `WebkitLineClamp`, `-webkit-line-clamp`) is written without a unit; custom properties (`--x`) always are.
+
+### `styleValueToString(property: string, value: unknown): string` — internal
+
+`${value}px` for a finite non-zero number of a property that takes a unit; otherwise `String(value)`.
+
+## How it works
+
+React's list of unitless properties (camelCase) and a camelCase conversion.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { renderToString } from "sinwan/server";
+
+const card = { padding: 12, marginTop: 0, opacity: 0.8, zIndex: 2, lineHeight: 1.4, "--gap": 4, width: "50%" };
+console.log(await renderToString(<div style={card}>card</div>));
+// <div style="padding:12px;margin-top:0;opacity:0.8;z-index:2;line-height:1.4;--gap:4;width:50%">card</div>
+```
+
+## Pitfalls
+
+- `lineHeight: 2` means twice the font size, not `2px`: use `"2px"` for pixels.
+- A unitless custom property (`"--gap": 4`) stays `4`; write `"--gap": "4px"` if the CSS uses it as a length.
+
+## Related
+
+- renderer/llms.set-attribute.txt — `style` on the client
+- server/llms.attribute-utils.txt — `style` on the server

@@ -1,8 +1,11 @@
-import { signal } from "../reactivity/signal.ts";
+import { signal, type Signal } from "../reactivity/signal.ts";
 import { computed } from "../reactivity/computed.ts";
 import { useSlot, createStateGetter } from "./_internal/bridge.ts";
 import { isServer } from "./_internal/is-server.ts";
-import type { FormStatus } from "./_types/hooks.ts";
+import { onMounted } from "../component/lifecycle.ts";
+import { getCurrentInstance, type ComponentInstance } from "../component/instance.ts";
+import { getMountedDomNodes } from "../renderer/unmount.ts";
+import type { FormStatus, FormStatusGetters } from "./_types/hooks.ts";
 
 const NOT_PENDING: FormStatus = {
   pending: false,
@@ -11,24 +14,67 @@ const NOT_PENDING: FormStatus = {
   action: null,
 };
 
-const formStatus = signal<FormStatus>(NOT_PENDING);
+interface FormState {
+  status: Signal<FormStatus>;
+  /** Submissions of this form still running. */
+  running: number;
+}
 
-/** Internal — used by the `<Form>` wrapper to mark a submission. */
-export function _setFormStatus(next: FormStatus): void {
-  formStatus.value = next;
+/** Status per `<form>` element. */
+const forms = new WeakMap<Element, FormState>();
+
+function stateOf(form: Element): FormState {
+  let state = forms.get(form);
+  if (!state) {
+    state = { status: signal<FormStatus>(NOT_PENDING), running: 0 };
+    forms.set(form, state);
+  }
+  return state;
+}
+
+/**
+ * Internal — used by the `<form action={fn}>` enhancer: a submission of
+ * `form` starts (`next.pending`) or ends. The form stays pending until all
+ * its running submissions have ended; the latest one's data is shown.
+ */
+export function _setFormStatus(form: Element, next: FormStatus): void {
+  const state = stateOf(form);
+  if (next.pending) {
+    state.running++;
+    state.status.value = next;
+    return;
+  }
+  state.running = Math.max(0, state.running - 1);
+  if (state.running === 0) state.status.value = NOT_PENDING;
+}
+
+/**
+ * The `<form>` element around the component's DOM, if any. The search starts
+ * at the parent of the component's nodes: a form the component renders
+ * itself is not its form (as in React).
+ */
+function enclosingForm(instance: ComponentInstance | null): Element | null {
+  if (!instance?.element) return null;
+  for (const node of getMountedDomNodes(instance.element)) {
+    // Walked by hand: `closest()` returns another object in some DOMs.
+    for (let element = node.parentElement; element; element = element.parentElement) {
+      if (element.localName === "form") return element;
+    }
+  }
+  return null;
 }
 
 /**
  * React-compatible `useFormStatus()` — `[CLIENT]`.
  *
- * Reads the status of the nearest enclosing `<Form>` action context. Sinwan
- * tracks form-action state in a request-scoped global signal that the
- * `<Form>` element wrapper updates while a submission is in flight.
+ * The status of the `<form>` around the component (a form whose `action`
+ * is a function): `pending`, the submitted `data`, `method` and `action`.
+ * Each field is a state getter: pass it whole to JSX
+ * (`disabled={pending}`) or call it (`pending() ? "Sending…" : "Send"`).
+ * Outside a form, or before mount, it is not pending. Other forms on the
+ * page do not affect it.
  *
- * SSR: safe — always returns the not-pending sentinel.
- * Reactivity: bridge — each property on the returned object is a reactive
- * getter backed by the module-scope signal. Use directly in JSX props
- * (e.g. `disabled={pending}`) so the renderer can track changes.
+ * SSR: the not-pending status.
  *
  * @example
  * ```tsx
@@ -36,24 +82,31 @@ export function _setFormStatus(next: FormStatus): void {
  *
  * const SubmitButton = () => {
  *   const { pending } = useFormStatus();
- *   return <button type="submit" disabled={pending}>Send</button>;
+ *   return <button type="submit" disabled={pending}>{pending() ? "Sending…" : "Send"}</button>;
  * };
  * ```
  */
-export function useFormStatus(): FormStatus {
-  const slot = useSlot<FormStatus>(() => {
-    if (isServer()) return { ...NOT_PENDING };
-
-    return {
-      pending: createStateGetter(
-        computed(() => formStatus.value.pending),
-      ) as any,
-      data: createStateGetter(computed(() => formStatus.value.data)) as any,
-      method: createStateGetter(computed(() => formStatus.value.method)) as any,
-      action: createStateGetter(computed(() => formStatus.value.action)) as any,
-    } as FormStatus;
+export function useFormStatus(): FormStatusGetters {
+  const slot = useSlot(() => {
+    const form = signal<Element | null>(null);
+    const status = computed(() => {
+      const current = form.value;
+      return current ? stateOf(current).status.value : NOT_PENDING;
+    });
+    const getters: FormStatusGetters = {
+      pending: createStateGetter(computed(() => status.value.pending)),
+      data: createStateGetter(computed(() => status.value.data)),
+      method: createStateGetter(computed(() => status.value.method)),
+      action: createStateGetter(computed(() => status.value.action)),
+    };
+    return { form, getters };
   });
 
-  if (isServer()) return NOT_PENDING;
-  return slot;
+  if (!isServer()) {
+    const instance = getCurrentInstance();
+    onMounted(() => {
+      slot.form.value = enclosingForm(instance);
+    });
+  }
+  return slot.getters;
 }

@@ -1,0 +1,56 @@
+# sinwan/control-flow — shared helpers
+
+> Source: src/control-flow/shared/ (appendHiddenDisplay.ts, clearChildren.ts, clearMountedBetweenAnchors.ts, createActivityWrapperElement.ts, createViewTransitionWrapperElement.ts, fireMountedAndQueueUpdated.ts, fireMountedForSubtree.ts, hostOf.ts, index.ts, insertNode.ts, isElementLike.ts, isValueRenderProp.ts, normalizeContent.ts, renderBlockContent.ts, resolveFallbackDelay.ts, softHideMountedTree.ts, softShowMountedTree.ts, warnObjectWhenRebuild.ts, withOptionalInstance.ts) · Import: none (internal) · Types: dist/control-flow/shared/*.d.ts
+
+## Purpose
+
+Small internal helpers shared by the control-flow renderers (client, server and hydration). Application code never imports them; they are documented so that changes to one primitive keep the shared rules in mind.
+
+## API
+
+All internal.
+
+- `hostOf(parent, anchor): Node` — the live parent for an insert before `anchor` (the anchor's parent once a fragment has been attached).
+- `insertNode(parent, child, anchor)` — insert before `anchor`, or append.
+- `clearChildren(block)` — unmount a reactive block's children and reset `block.children`.
+- `clearMountedBetweenAnchors(block, children)` — unmount children between a block's anchors: one by one for up to 4, with a DOM `Range` for more.
+- `renderBlockContent(content, parent, anchor, namespace, owner): MountedNode[]` — mount a node or an array of nodes under the owner component.
+- `withOptionalInstance(owner, fn)` — run `fn` with `owner` as the current instance when there is one.
+- `fireMountedAndQueueUpdated(owner)` — `onMounted` for new content, then queue the owner's `onUpdated`.
+- `fireMountedForSubtree(node)` — `onMounted` for every component in a mounted subtree.
+- `softHideMountedTree(node)`, `softShowMountedTree(node)` — soft-hide / soft-show every component instance in a mounted subtree (`Activity`, `Key cache`; component/llms.instance.txt).
+- `normalizeContent(content): SinwanNode[]` — a children prop as an array (`null`, `undefined`, booleans → `[]`).
+- `isElementLike(value)` — `{ tag, … }`.
+- `isValueRenderProp(children)` — a function with at least one parameter: a render prop that receives a value (`Show`, `Match`, `Key`). A zero-parameter function is a getter, not a render prop.
+- `resolveFallbackDelay(value): number` — a `fallbackDelay` in ms: positive and finite, else 0; read untracked, so changing it never re-renders.
+- `createActivityWrapperElement(element)`, `isActivityHidden(element)` — the `Activity` wrapper element (`data-sinwan-activity`, `hidden`) and whether `mode` is `"hidden"` (SW205 for other values).
+- `createViewTransitionWrapperElement(element)` — the `ViewTransition` wrapper with `style.viewTransitionName`, or `null` without a name.
+- `appendHiddenDisplay(style)` — add `display:none` to a CSS string (`Visible`).
+- `warnObjectWhenRebuild(tag, previous, next, childrenUseValue, owner)` — SW201: a `when` changed from one object to another and the rebuild was avoidable. Development only.
+
+`index.ts` re-exports all of them.
+
+## How it works
+
+Every block renderer (`Show`, `For`, `Switch`, …) owns a `MountedReactiveBlock` with two comment anchors; its content lives between them. These helpers do the common steps: clear the old content, mount the new one before the end anchor under the owner, fire hooks. Rendering under the owner keeps `inject`, `onError` and the component tree right for content created later by an effect.
+
+## Examples
+
+```ts
+import { Show } from "sinwan/control-flow";
+
+// The shared rule behind render props: one parameter means "receives the value".
+const withValue = Show({ when: () => "Ada", children: (name: string) => `hi ${name}` });
+const getter = Show({ when: () => "Ada", children: () => "static" });
+console.log(typeof withValue.props.children, typeof getter.props.children); // "function" "function"
+```
+
+## Pitfalls
+
+- A render prop must declare its parameter; `() => …` is a getter (`isValueRenderProp`).
+- Content mounted outside `renderBlockContent` (without the owner) loses its component parent: `inject` and `onError` stop working inside it.
+
+## Related
+
+- control-flow/llms.index.txt
+- component/llms.instance.txt — soft-hide / soft-show

@@ -1,0 +1,64 @@
+# sinwan/renderer — unmount
+
+> Source: src/renderer/unmount.ts · Import: `sinwan/renderer` (`unmountNode`) · Types: dist/renderer/unmount.d.ts
+
+## Purpose
+
+Tears down mounted trees: disposes reactive bindings, removes event handlers and refs, fires component unmount hooks, and removes DOM nodes. Used by `AppInstance.unmount()`, control flow (rows, branches) and reactive blocks.
+
+## API
+
+### `unmountNode(node: MountedNode): void` — public
+
+Recursively cleans `node` without removing its DOM nodes: reactive text and block effects are disposed; elements lose their attribute effects, event handlers and refs (the ref cleanup runs); components fire `fireUnmountedHooks` (`onUnmounted` if mounted, `onDispose`, effects disposed) and their template disposers; an async node is marked disposed so a late resolution inserts nothing; a portal disposes its effect and unmounts its children.
+
+### `removeMountedNode(node: MountedNode): void` — internal
+
+`unmountNode`, then removes every DOM node the tree owns.
+
+### `getMountedDomNodes(node): Node[]` — internal
+
+The DOM nodes a mounted tree owns, in document order (anchors included).
+
+### `getMountedDomRoot(node): Node | null` — internal
+
+The single movable DOM root of a tree (an element, a text, a one-node template), or `null` for multi-root trees; used to move list rows quickly.
+
+## How it works
+
+Every mounted record (llms.types.txt) keeps what it must undo: disposers, event cleanups, ref cleanup, component instance. Unmounting walks children first. DOM removal is separate, so a parent removed in one go (`Range.deleteContents` for large lists) does not remove its descendants one by one.
+
+## Examples
+
+```tsx
+import { cc, onUnmounted } from "sinwan/component";
+import { signal, effect } from "sinwan/reactivity";
+import { renderNodeToDOM, unmountNode } from "sinwan/renderer";
+
+const log: string[] = [];
+const count = signal(0);
+const Row = cc(() => {
+  onUnmounted(() => log.push("row unmounted"));
+  effect(() => {
+    log.push(`effect ${count.value}`);
+  });
+  return <li>{count.value}</li>;
+});
+
+const list = document.body.appendChild(document.createElement("ul"));
+const mounted = renderNodeToDOM(<Row />, list);
+unmountNode(mounted);
+count.value = 1; // the effect was disposed: nothing logs
+console.log(log, list.children.length); // ["effect 0"] 1: hooks ran only for mounted instances, and the DOM is still there
+```
+
+## Pitfalls
+
+- **`unmountNode` does not remove DOM nodes**; `AppInstance.unmount()` empties the container. Use `mount`/`unmount` instead of these low-level functions.
+- `onUnmounted` runs only for instances that were mounted (`fireMountedHooks`); a tree rendered with `renderNodeToDOM` alone never fired `onMounted`, so its `onUnmounted` does not run either (`onDispose` and effect disposal do).
+
+## Related
+
+- renderer/llms.mount.txt — `AppInstance.unmount`
+- component/llms.lifecycle.txt — unmount order
+- renderer/llms.types.txt — mounted records

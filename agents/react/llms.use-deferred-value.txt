@@ -1,0 +1,56 @@
+# sinwan/react — use-deferred-value
+
+> Source: src/react/use-deferred-value.ts · Import: `sinwan/react` · Types: dist/react/use-deferred-value.d.ts
+
+## Purpose
+
+`useDeferredValue(value)` returns a copy of a value that follows it one tick late, so a slow part of the UI (search results) can lag behind a fast one (the input). Sinwan has no concurrent rendering: the copy is updated in the next microtask, not "when the browser is idle".
+
+## API
+
+### `useDeferredValue<T>(value: T | (() => T), initialValue?: T): StateGetter<T>` — public
+
+- `value`: usually a state getter (`query` from `useState`) or a signal; a plain value is read once.
+- `initialValue`: the first value of the copy (then it catches up on the next tick).
+- Changes are copied with `nextTick`, or immediately inside `startTransition`.
+- Returns a state getter: pass it whole to JSX (`{deferred}`) or call it (`deferred().length`). On the server it reads the input's current value (no lag).
+
+## How it works
+
+A signal in a hook slot holds the copy; an `effect` owned by the component reads `value` (resolving getters and signals) and schedules the copy with `nextTick` when it differs.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useDeferredValue, useState } from "sinwan/react";
+import { flushSync, nextTick } from "sinwan/reactivity";
+
+let setQuery!: (q: string) => void;
+function Search() {
+  const [query, set] = useState("");
+  setQuery = set;
+  const deferred = useDeferredValue(query);
+  return <p>input: {query} · results for: {deferred}</p>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Search />);
+setQuery("tea");
+flushSync();
+console.log(el.textContent); // input: tea · results for:
+await nextTick();
+console.log(el.textContent); // input: tea · results for: tea
+```
+
+## Pitfalls
+
+- **The result is a function**: `deferred().length`, not `deferred.length` (TypeScript reports it).
+- Pass the getter (`useDeferredValue(query)`), not `query()`: a plain value never changes after setup.
+- It delays by one microtask; it does not keep the input responsive during heavy synchronous work.
+- Before 2.6.1 it was typed `T` while returning a getter in the browser, and the plain value on the server.
+
+## Related
+
+- react/llms.use-transition.txt — `startTransition` applies the copy immediately
+- reactivity/llms.scheduler.txt — `nextTick`

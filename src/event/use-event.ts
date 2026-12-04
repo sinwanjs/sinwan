@@ -1,19 +1,31 @@
 /**
- * SinwanJS Event Bus — Component Hook
+ * SinwanJS Event Bus — Component Hooks
  *
- * React-style hook for subscribing to events with automatic cleanup.
- * Integrates with Sinwan's component lifecycle system.
+ * Subscribe to bus events from a component body; the subscription ends when
+ * the component is torn down (unmounted, or disposed without ever mounting,
+ * or at the end of a server render).
  */
 
-import type { Listener } from "./bus.ts";
-import { getCurrentInstance } from "../component/instance.ts";
-import { onUnmounted } from "../component/lifecycle.ts";
-import type { SinwanEventBus } from "./bus.ts";
+import type { EventMap, Listener, NamespaceListener, SinwanEventBus } from "./bus.ts";
 import { globalEventBus } from "./bus.ts";
+import { getCurrentInstance } from "../component/instance.ts";
+import { onDispose } from "../component/lifecycle.ts";
+import { getCurrentEventBus } from "./ssr-context.ts";
+
+/** The bus a hook uses: the one given, else the request's bus on the server, else `globalEventBus`. */
+function hookBus<Events extends EventMap>(
+  name: string,
+  bus: SinwanEventBus<Events> | undefined,
+): SinwanEventBus<EventMap> {
+  if (!getCurrentInstance()) {
+    throw new Error(`${name}() called outside of component setup.`);
+  }
+  return bus ?? getCurrentEventBus(globalEventBus);
+}
 
 /**
  * Subscribe to an event within a component.
- * Automatically unsubscribes when the component unmounts.
+ * Automatically unsubscribes when the component is torn down.
  *
  * @example
  * ```tsx
@@ -26,23 +38,18 @@ import { globalEventBus } from "./bus.ts";
  * });
  * ```
  */
-export function useEvent(
-  event: string,
-  handler: Listener,
-  bus: SinwanEventBus = globalEventBus,
+export function useEvent<Events extends EventMap = EventMap, K extends keyof Events & string = keyof Events & string>(
+  event: K,
+  handler: Listener<Events[K]>,
+  bus?: SinwanEventBus<Events>,
 ): void {
-  const instance = getCurrentInstance();
-  if (!instance) {
-    throw new Error("useEvent() called outside of component setup.");
-  }
-
-  const unsubscribe = bus.on(event, handler);
-  onUnmounted(unsubscribe);
+  const target = hookBus("useEvent", bus);
+  onDispose(target.on(event, handler));
 }
 
 /**
  * Subscribe to a namespace pattern within a component.
- * Automatically unsubscribes when the component unmounts.
+ * Automatically unsubscribes when the component is torn down.
  *
  * @example
  * ```tsx
@@ -55,23 +62,18 @@ export function useEvent(
  * });
  * ```
  */
-export function useEventNamespace(
+export function useEventNamespace<Events extends EventMap = EventMap>(
   pattern: string,
-  handler: Listener,
-  bus: SinwanEventBus = globalEventBus,
+  handler: NamespaceListener,
+  bus?: SinwanEventBus<Events>,
 ): void {
-  const instance = getCurrentInstance();
-  if (!instance) {
-    throw new Error("useEventNamespace() called outside of component setup.");
-  }
-
-  const unsubscribe = bus.onNamespace(pattern, handler);
-  onUnmounted(unsubscribe);
+  const target = hookBus("useEventNamespace", bus);
+  onDispose(target.onNamespace(pattern, handler));
 }
 
 /**
  * Subscribe to an event that fires only once within a component.
- * Automatically unsubscribes when the component unmounts.
+ * Automatically unsubscribes when the component is torn down.
  *
  * @example
  * ```tsx
@@ -84,16 +86,11 @@ export function useEventNamespace(
  * });
  * ```
  */
-export function useEventOnce(
-  event: string,
-  handler: Listener,
-  bus: SinwanEventBus = globalEventBus,
+export function useEventOnce<Events extends EventMap = EventMap, K extends keyof Events & string = keyof Events & string>(
+  event: K,
+  handler: Listener<Events[K]>,
+  bus?: SinwanEventBus<Events>,
 ): void {
-  const instance = getCurrentInstance();
-  if (!instance) {
-    throw new Error("useEventOnce() called outside of component setup.");
-  }
-
-  const unsubscribe = bus.once(event, handler);
-  onUnmounted(unsubscribe);
+  const target = hookBus("useEventOnce", bus);
+  onDispose(target.once(event, handler));
 }

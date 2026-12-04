@@ -8,7 +8,9 @@
 export {
   SinwanEventBus,
   globalEventBus,
+  type EventMap,
   type Listener,
+  type NamespaceListener,
 } from "./bus.ts";
 
 // Component hooks

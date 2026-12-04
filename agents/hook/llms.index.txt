@@ -1,0 +1,56 @@
+# sinwan/hook — index
+
+> Source: src/hook/index.ts · Import: `sinwan/hook` · Types: dist/hook/index.d.ts (re-exported by dist/hook.d.ts)
+
+## Purpose
+
+The public entry of `sinwan/hook`: HTTP requests, WebSockets, WebRTC calls, camera/microphone and recording, each exposed as signals that JSX reads directly. Call them in a component's setup (the body), where they clean up when the component unmounts.
+
+## API
+
+| Export | Doc |
+| --- | --- |
+| `useFetch`, `createFetch`, `UseFetchOptions`, `UseFetchReturn`, `CreateFetchOptions`, `BeforeFetchContext`, `AfterFetchContext`, `OnFetchErrorContext`, `MaybeReactive`, `Stoppable` | llms.use-fetch.txt |
+| `useWebSocket`, `defaultReconnectDelay`, `UseWebSocketOptions`, `UseWebSocketReturn`, `WebSocketStatus`, `WebSocketMessage`, `WebSocketReconnectOptions`, `WebSocketHeartbeatOptions` | llms.use-web-socket.txt |
+| `useWebRTC`, `webSocketSignaling`, `isRTCSignal`, `UseWebRTCOptions`, `UseWebRTCReturn`, `CallState`, `RTCSignal`, `SignalingChannel`, `DataChannelMessage`, `WebSocketSignalingOptions` | llms.use-web-rtc.txt |
+| `useUserMedia`, `stopStream`, `UseUserMediaOptions`, `UseUserMediaReturn` | llms.use-user-media.txt |
+| `useMediaRecorder`, `pickMimeType`, `UseMediaRecorderOptions`, `UseMediaRecorderReturn` | llms.use-media-recorder.txt |
+| `FileTransfer`, `FileMeta`, `FileTransferOptions`, `TransferDirection`, `TransferStatus` | llms.transfer.txt |
+| `EventHookOn`, `Fn` | llms.shared.txt |
+
+## How it works
+
+Every hook returns signals plus actions and `onX` event subscriptions. Called in a component setup, their effects belong to the component and their connections close on unmount (`autoClose`, `autoStop`). They do nothing during server rendering, except `useFetch`, which fetches on the server for `renderToHydratableString`.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { useFetch } from "sinwan/hook";
+import { mount } from "sinwan/renderer";
+
+const Name = cc(() => {
+  const { data } = useFetch("http://localhost:8787/api/users/3").json<{ name: string }>();
+  return <p>{data.value?.name ?? "…"}</p>; // read signals in JSX, not in the body
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(Name, root);
+await new Promise((resolve) => setTimeout(resolve, 40));
+console.log(root.textContent); // "Linus"
+```
+
+## Pitfalls
+
+The mistakes that matter most, each explained in its doc:
+
+- Do not read `.value` of a returned signal in the component body: it runs once (component/llms.create.txt).
+- `useFetch` parses text by default (`.json()`), and a reactive URL refetches only with `refetch: true` (llms.use-fetch.txt).
+- `useWebSocket` messages are raw: give `parse` (llms.use-web-socket.txt).
+- `useWebRTC`: exactly one side `polite`; add STUN/TURN servers (llms.use-web-rtc.txt).
+- Outside a component, close connections and stop streams yourself.
+
+## Related
+
+- llms.txt (package root) — how Sinwan works overall, and the index of every doc
+- reactivity/llms.signal.txt — the returned signals

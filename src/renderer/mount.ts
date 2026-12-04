@@ -21,6 +21,7 @@ import {
   handleComponentError,
   runComponentSetup,
   restoreEffectScope,
+  type RootErrorHandlers,
 } from "../component/instance.ts";
 import type { EffectScope } from "../reactivity/effect.ts";
 
@@ -43,7 +44,7 @@ export function mount(
   component: SinwanComponent<any>,
   container: Element,
   props?: Record<string, unknown>,
-  options?: { identifierPrefix?: string },
+  options?: { identifierPrefix?: string; errors?: RootErrorHandlers },
 ): AppInstance {
   const appContainer = container as AppContainer;
 
@@ -62,6 +63,8 @@ export function mount(
   if (options?.identifierPrefix) {
     instance.identifierPrefix = options.identifierPrefix;
   }
+  // Error callbacks of the root (`createRoot` from `sinwan/react`).
+  if (options?.errors) instance._rootErrors = options.errors;
 
   let result: any;
   let root: MountedNode;
@@ -202,12 +205,25 @@ export function render(node: SinwanNode, container: Element): AppInstance {
   }
   container.innerHTML = "";
 
-  const root = renderNodeToDOM(node, container);
+  // A root instance, as `mount` has: every component in the tree gets a
+  // parent, so `onMounted` runs after insertion and `onUnmounted` on
+  // `unmount()` (also for components inside compiled templates).
+  const instance = createComponentInstance(RenderRoot, {}, null);
+  const prevInstance = setCurrentInstance(instance);
+  let root: MountedNode;
+  try {
+    root = renderNodeToDOM(node, container);
+  } finally {
+    setCurrentInstance(prevInstance);
+  }
+  instance.element = root;
+  fireMountedHooks(instance);
 
   const app: AppInstance = {
     root,
     unmount() {
       const isCurrent = appContainer.__sinwan_app__ === app;
+      fireUnmountedHooks(instance);
       unmountNode(root);
       if (isCurrent) {
         container.innerHTML = "";
@@ -218,5 +234,8 @@ export function render(node: SinwanNode, container: Element): AppInstance {
   appContainer.__sinwan_app__ = app;
   return app;
 }
+
+/** The root of a `render()` tree: renders nothing itself. */
+const RenderRoot: SinwanComponent = () => null;
 
 export { unmountNode } from "./unmount.ts";

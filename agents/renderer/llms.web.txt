@@ -1,0 +1,40 @@
+# sinwan/renderer — web
+
+> Source: src/renderer/web.ts · Import: `sinwan/renderer/web` · Types: dist/renderer/web.d.ts
+
+## Purpose
+
+The entry compiled code imports: `import { _$createTemplate } from "sinwan/renderer/web"`. It holds only the template runtime and its protocol, separate from `mount` and the rest of `sinwan/renderer`, so bundles pay for what they use.
+
+## API
+
+Everything here is re-exported; see the doc of each:
+
+| Export | Doc |
+| --- | --- |
+| `_$createTemplate`, `setHydrationMode`, `isHydrationMode` | llms.template.txt |
+| `SINWAN_TEMPLATE`, `SINWAN_SERVER_TEMPLATE`, `isTemplateResult`, `isServerTemplateResult`, `SinwanTemplateResult`, `SinwanServerTemplateResult` | llms.template-identity.txt |
+| `_$bindText`, `_$bindAttr`, `_$bindStyle`, `_$bindClass`, `isBindingDescriptor` | llms.template-identity.txt |
+| `DEFAULT_TEMPLATE_SLOT_PROTOCOL`, `TemplateSlot`, `TemplateDef`, `TemplateSlotProtocol` | llms.template-protocol.txt |
+
+## How it works
+
+`sinwan/renderer` (llms.index.txt) re-exports all of this too; the compiler imports from `sinwan/renderer/web` to keep its output's dependencies small.
+
+## Examples
+
+```ts
+import { _$createTemplate, isTemplateResult } from "sinwan/renderer/web";
+
+const result = _$createTemplate({ html: "<hr>", slots: [] }, []);
+console.log(isTemplateResult(result)); // true (in a browser; false on the server, which gets a server result)
+```
+
+## Pitfalls
+
+- Application code never needs this entry: write JSX and let the compiler emit these calls.
+
+## Related
+
+- renderer/llms.template.txt
+- renderer/llms.index.txt

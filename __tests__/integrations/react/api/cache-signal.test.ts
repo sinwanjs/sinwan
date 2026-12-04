@@ -1,166 +1,97 @@
 /**
- * Comprehensive tests for `cacheSignal`.
- *
- * Tests are organised to mirror the React documentation sections.
+ * `cacheSignal`: the abort signal of the current server render, per request
+ * (it lives in the render's request context, 2.6.1).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import {
-  cacheSignal,
-  setRequestAbortSignal,
-} from "../../../../src/react/cache-signal.ts";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { cacheSignal } from "../../../../src/react/cache-signal.ts";
+import { renderToReadableStream } from "../../../../src/react/render-to-readable-stream.ts";
+import { prerender } from "../../../../src/react/prerender.ts";
+import { renderToString } from "../../../../src/server/renderer.ts";
+import { createSSRContext, withSSRContext } from "../../../../src/event/ssr-context.ts";
+import { jsx } from "../../../../src/jsx/jsx-runtime.ts";
 
-describe("cacheSignal — Reference", () => {
+const DOM_KEYS = ["window", "document"] as const;
+let saved: Record<string, unknown> = {};
+
+function serverSide(): void {
+  saved = {};
+  for (const key of DOM_KEYS) {
+    saved[key] = Reflect.get(globalThis, key);
+    Reflect.deleteProperty(globalThis, key);
+  }
+}
+
+function restore(): void {
+  for (const key of DOM_KEYS) {
+    if (saved[key] !== undefined) Reflect.set(globalThis, key, saved[key]);
+  }
+}
+
+const text = (stream: ReadableStream<Uint8Array>) => new Response(stream).text();
+const strip = (html: string) => html.replace(/<!--[^>]*-->/g, "").replace(/ data-sinwan-id="c\d+"/g, "");
+
+describe("cacheSignal — browser", () => {
   it("returns null on the client", () => {
-    const sig = cacheSignal();
-    expect(sig).toBeNull();
-  });
-
-  it("returns null outside of rendering on the server", () => {
-    // Simulate server environment
-    const originalWindow = globalThis.window;
-    const originalDocument = globalThis.document;
-    // @ts-expect-error
-    globalThis.window = undefined;
-    // @ts-expect-error
-    globalThis.document = undefined;
-
-    try {
-      // Ensure no request signal is set
-      setRequestAbortSignal(null);
-      const sig = cacheSignal();
-      expect(sig).toBeNull();
-    } finally {
-      globalThis.window = originalWindow;
-      globalThis.document = originalDocument;
-      setRequestAbortSignal(null);
-    }
-  });
-
-  it("returns an AbortSignal when called during server rendering", () => {
-    const originalWindow = globalThis.window;
-    const originalDocument = globalThis.document;
-    // @ts-expect-error
-    globalThis.window = undefined;
-    // @ts-expect-error
-    globalThis.document = undefined;
-
-    try {
-      const controller = new AbortController();
-      setRequestAbortSignal(controller.signal);
-      const sig = cacheSignal();
-      expect(sig).toBe(controller.signal);
-    } finally {
-      globalThis.window = originalWindow;
-      globalThis.document = originalDocument;
-      setRequestAbortSignal(null);
-    }
+    expect(cacheSignal()).toBeNull();
   });
 });
 
-describe("cacheSignal — Usage / Cancel in-flight requests", () => {
-  it("provides a signal that can be passed to fetch on the server", () => {
-    const originalWindow = globalThis.window;
-    const originalDocument = globalThis.document;
-    // @ts-expect-error
-    globalThis.window = undefined;
-    // @ts-expect-error
-    globalThis.document = undefined;
+describe("cacheSignal — server", () => {
+  beforeEach(serverSide);
+  afterEach(restore);
 
-    try {
-      const controller = new AbortController();
-      setRequestAbortSignal(controller.signal);
+  it("returns null outside a render", () => {
+    expect(cacheSignal()).toBeNull();
+  });
+
+  it("returns the request context's signal, else null", () => {
+    const controller = new AbortController();
+    const context = createSSRContext();
+    context.signal = controller.signal;
+    expect(withSSRContext(context, () => cacheSignal())).toBe(controller.signal);
+    expect(withSSRContext(createSSRContext(), () => cacheSignal())).toBeNull();
+  });
+
+  it("is the signal given to renderToReadableStream, during setup", async () => {
+    const controller = new AbortController();
+    const seen: { signal: AbortSignal | null } = { signal: null };
+    const Probe = () => {
+      seen.signal = cacheSignal();
+      return jsx("p", { children: "x" });
+    };
+    await text(await renderToReadableStream(jsx(Probe, {}), { signal: controller.signal }));
+    expect(seen.signal).toBe(controller.signal);
+  });
+
+  it("is the signal given to prerender, and to the native renderers' option", async () => {
+    const controller = new AbortController();
+    const seen: Array<AbortSignal | null> = [];
+    const Probe = () => {
+      seen.push(cacheSignal());
+      return jsx("p", { children: "x" });
+    };
+    await prerender(jsx(Probe, {}), { signal: controller.signal });
+    await renderToString(jsx(Probe, {}), { signal: controller.signal });
+    await renderToString(jsx(Probe, {}));
+    expect(seen).toEqual([controller.signal, controller.signal, null]);
+  });
+
+  it("never mixes up renders that run at the same time", async () => {
+    const first = new AbortController();
+    const second = new AbortController();
+    const Slow = async (props: { label: string; delay: number }) => {
+      // Read in the body, before the first await (the render's context).
       const signal = cacheSignal();
-      expect(signal).toBeInstanceOf(AbortSignal);
-      expect(signal?.aborted).toBe(false);
-
-      controller.abort();
-      expect(signal?.aborted).toBe(true);
-    } finally {
-      globalThis.window = originalWindow;
-      globalThis.document = originalDocument;
-      setRequestAbortSignal(null);
-    }
-  });
-
-  it("returns null on client so callers must guard before using", () => {
-    const signal = cacheSignal();
-    expect(signal).toBeNull();
-  });
-});
-
-describe("cacheSignal — Caveats", () => {
-  it("always returns null on the client (current React behaviour)", () => {
-    const sig1 = cacheSignal();
-    const sig2 = cacheSignal();
-    expect(sig1).toBeNull();
-    expect(sig2).toBeNull();
-  });
-
-  it("returns null on server when no render is active", () => {
-    const originalWindow = globalThis.window;
-    const originalDocument = globalThis.document;
-    // @ts-expect-error
-    globalThis.window = undefined;
-    // @ts-expect-error
-    globalThis.document = undefined;
-
-    try {
-      setRequestAbortSignal(null);
-      const sig = cacheSignal();
-      expect(sig).toBeNull();
-    } finally {
-      globalThis.window = originalWindow;
-      globalThis.document = originalDocument;
-      setRequestAbortSignal(null);
-    }
-  });
-});
-
-describe("cacheSignal — Edge cases", () => {
-  it("reflects the latest signal when setRequestAbortSignal is updated", () => {
-    const originalWindow = globalThis.window;
-    const originalDocument = globalThis.document;
-    // @ts-expect-error
-    globalThis.window = undefined;
-    // @ts-expect-error
-    globalThis.document = undefined;
-
-    try {
-      const ctrl1 = new AbortController();
-      const ctrl2 = new AbortController();
-
-      setRequestAbortSignal(ctrl1.signal);
-      expect(cacheSignal()).toBe(ctrl1.signal);
-
-      setRequestAbortSignal(ctrl2.signal);
-      expect(cacheSignal()).toBe(ctrl2.signal);
-    } finally {
-      globalThis.window = originalWindow;
-      globalThis.document = originalDocument;
-      setRequestAbortSignal(null);
-    }
-  });
-
-  it("reflects null after setRequestAbortSignal(null)", () => {
-    const originalWindow = globalThis.window;
-    const originalDocument = globalThis.document;
-    // @ts-expect-error
-    globalThis.window = undefined;
-    // @ts-expect-error
-    globalThis.document = undefined;
-
-    try {
-      const controller = new AbortController();
-      setRequestAbortSignal(controller.signal);
-      expect(cacheSignal()).toBe(controller.signal);
-
-      setRequestAbortSignal(null);
-      expect(cacheSignal()).toBeNull();
-    } finally {
-      globalThis.window = originalWindow;
-      globalThis.document = originalDocument;
-      setRequestAbortSignal(null);
-    }
+      await new Promise((resolve) => setTimeout(resolve, props.delay));
+      const owner = signal === first.signal ? "first" : signal === second.signal ? "second" : "none";
+      return jsx("p", { children: `${props.label}:${owner}` });
+    };
+    const [a, b] = await Promise.all([
+      renderToReadableStream(jsx(Slow, { label: "a", delay: 20 }), { signal: first.signal }),
+      renderToReadableStream(jsx(Slow, { label: "b", delay: 5 }), { signal: second.signal }),
+    ]);
+    expect(strip(await text(a))).toBe("<p>a:first</p>");
+    expect(strip(await text(b))).toBe("<p>b:second</p>");
   });
 });

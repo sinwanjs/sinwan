@@ -1,0 +1,79 @@
+# sinwan/react — internal helpers
+
+> Source: src/react/_internal/ (bridge.ts, is-server.ts, scheduler.ts, shell.ts, symbols.ts) · Import: internal (`STATE_GETTER_MARKER` and `StateGetter` are public through `sinwan/react`) · Types: dist/react/_internal/*.d.ts
+
+## Purpose
+
+The machinery under the React-style hooks: hook slots on the component instance, the signal-backed state getter, dependency resolution, the server check, the transition marker and running actions, the stream renderers' shell and bootstrap tags, and the `$$typeof` symbols. Read this to understand why hook values are functions.
+
+## API
+
+### bridge.ts — hook slots and state getters (internal)
+
+- `useSlot<T>(init: () => T): T` — the slot at the current hook position of the current instance, created by `init()` on first use. Throws `[sinwan/react] Hook called outside of a component setup function. Hooks may only be invoked at the top level of a component.` without an instance (development builds first `console.warn` "Invalid hook call…").
+- `useSignalSlot<T>(initial: () => T): Signal<T>` — a slot holding a signal owned by the instance. The signal is created outside Sinwan's setup signal registration, so mixing `useState` and `signal()` in one component keeps both slot orders (HMR, `Activity` replays).
+- `resetHookCursor(instance)` — back to slot 0 (used before running a component body again).
+- `applyUpdate<T>(prev, action)` — `action(prev)` for a function, else `action`.
+- `createStateGetter<T>(sig: Signal<T> | Computed<T>): StateGetter<T>` — a function returning `sig.value`, marked with `STATE_GETTER_MARKER`, carrying `__signal__`, `valueOf`, `toString` and `Symbol.toPrimitive` (string hint → `String(value)`, else `Number(value)`).
+- `resolveDeps(deps)` — copies a dependency list, calling each state getter (so an effect reading the list tracks them).
+- Re-exports `STATE_GETTER_MARKER` and `StateGetter` (public, _types/llms._types.txt).
+
+### is-server.ts (internal)
+
+- `isServer(): boolean` — `true` when `window` or `document` is missing.
+- `assertClient(api: string): void` — throws `[sinwan/react] <api> cannot run on the server. Wrap usage in a client-only component or guard with isServer().`
+
+### scheduler.ts (internal)
+
+- `runInBatch<T>(fn: () => T): T` — `fn` inside `batch` (reactivity/llms.batch.txt), returning its result.
+- `deferToNextTick(fn)` — `nextTick(fn)`.
+- `inTransition(): boolean`, `withTransition<T>(fn: () => T): T` — a depth counter marking the synchronous part of a `startTransition` callback.
+- **Running actions** (2.6.1): transitions, `useActionState` actions and form actions count as running, sync part and returned promise, so `useOptimistic` can drop its optimistic updates when they have all finished.
+  - `runAction<T>(fn: () => T): T` — runs `fn` in a batch and the transition marker, counted as running until it returns or its returned promise settles (a synchronous throw ends it and is rethrown).
+  - `beginAction(): () => void` — counts an action as running from now (a queued `useActionState` dispatch); returns its end function (idempotent).
+  - `isActionPending(): boolean` — whether one is running.
+  - `whenActionsSettle(listener): () => void` — calls `listener` once, the next time none is running (call it while one runs); returns a cancel function.
+
+### shell.ts — the stream renderers' shell (internal)
+
+- `startShellStream(node, { identifierPrefix?, signal? }): ShellStream` — starts a hydratable render of `node` now (server/llms.stream.txt) and keeps its chunks until read. `interface ShellStream`: `shell` (fulfils when the stream reaches its first `<Suspense>` boundary or ends; rejects with the render's error if it fails first), `shellReady()`, `done` (fulfils when everything is rendered; rejects with a later error), `next()` (the next chunk, `null` at the end; throws the render's error), `cancel(reason?)`. Used by `renderToReadableStream` and `renderToPipeableStream`.
+- `bootstrapHtml({ bootstrapScriptContent?, bootstrapScripts?, bootstrapModules?, nonce? }): string` — the tags written after the content: the inline script, `<script src async>` per script, `<script src type="module">` per module (a string or `{ src, integrity?, crossOrigin? }`), with `nonce`. Attribute values are HTML-escaped; the inline content goes through `escapeScriptContent`. Used by the two stream renderers and `prerender`.
+- `escapeScriptContent(content): string` — writes the `s` of `<script` and `</script` (any case) as `\u0073` (`\u0053`), as React does, so the content cannot end its tag (the JavaScript string values are unchanged).
+
+### symbols.ts (internal)
+
+`Symbol.for("sinwan.react.*")` tags set as `$$typeof` on the matching objects (never React's `react.*` symbols, so a real React on the page never mistakes them): `REACT_ELEMENT_TYPE`, `REACT_FRAGMENT_TYPE`, `REACT_PORTAL_TYPE`, `REACT_PROFILER_TYPE`, `REACT_STRICT_MODE_TYPE`, `REACT_SUSPENSE_TYPE`, `REACT_SUSPENSE_LIST_TYPE`, `REACT_CONTEXT_TYPE`, `REACT_PROVIDER_TYPE`, `REACT_CONSUMER_TYPE`, `REACT_FORWARD_REF_TYPE`, `REACT_MEMO_TYPE`, `REACT_LAZY_TYPE`, `REACT_ACTIVITY_TYPE`, `REACT_VIEW_TRANSITION_TYPE`, `REACT_USE_REF_TYPE`. Only the context tag changes behaviour (`use` checks it); the others are labels.
+
+## How it works
+
+A component instance carries `{ cursor, slots, signals }` under `Symbol.for("sinwan.react.hook_slots")`. Each hook call takes the next slot; since a body runs once, each slot is created once. Fast Refresh resets the cursor and runs the new body against the same slots, which is how state survives a hot update (react/llms.create-root.txt).
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useState, STATE_GETTER_MARKER, type StateGetter } from "sinwan/react";
+
+function isStateGetter(value: unknown): value is StateGetter {
+  return typeof value === "function" && STATE_GETTER_MARKER in value;
+}
+
+let seen = "";
+function Probe() {
+  const [count] = useState(41);
+  seen = `${isStateGetter(count)} ${count()} ${String(count)} ${`${count}`}`;
+  return <p>{count}</p>;
+}
+
+createRoot(document.body.appendChild(document.createElement("div"))).render(<Probe />);
+console.log(seen); // true 41 41 41
+```
+
+## Pitfalls
+
+- `valueOf` makes `count + 1` and `` `${count}` `` work at runtime, which hides mistakes; `count === 41` is still `false`. Always call the getter in code.
+
+## Related
+
+- react/llms.use-state.txt
+- react/_types/llms._types.txt — `StateGetter`, `STATE_GETTER_MARKER`

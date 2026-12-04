@@ -1,0 +1,83 @@
+# sinwan/server — component
+
+> Source: src/server/component.ts · Import: internal (`ServerRenderOptions` is the options type of every `sinwan/server` renderer) · Types: dist/server/component.d.ts
+
+## Purpose
+
+How every server renderer runs components (2.6.1): one render context per call, components set up under instances with an explicit parent, `useFetch` requests awaited per component, and the tree torn down when the render ends. Read this to know what a component can rely on during a server render, and what the shared renderer options mean.
+
+## API
+
+### `interface ServerRenderOptions` — public (type)
+
+The options of `renderToString`, `renderPage`, `renderToHydratablePage`, `renderToHydratableString`, `renderNodeToHydratableString`, `streamPage`, `streamHydratablePage`, `streamHydratableNode` (and, under the same names, `renderShell`/`streamShell`):
+
+- `identifierPrefix?: string` — prefix for `useId` values (pass the same to `hydrate`).
+- `baseUrl?: string` — origin for relative `useFetch` URLs on the server (`"http://localhost:3000"`). Without it a relative URL fails on the server and renders as not loaded.
+- `out?: { fetchData?: Record<string, unknown>; head?: string }` — when the render ends, `out.fetchData` holds every `useFetch` result, keyed `"METHOD:url"` (the URL as written in the component), each `{ data, statusCode, error }` (`FetchCacheEntry`); not set when nothing was fetched. Streams fill it when the stream ends. With `hoistHead`, `out.head` holds the head elements' HTML.
+- `hoistHead?: boolean` — move `<title>`, `<meta>`, stylesheet `<link precedence>`, async `<script>` and `<style precedence>` out of the body into `out.head` (marked `data-sinwan-head=""`, which hydration looks for in `document.head`). `out.head` also starts with the resource hints components called (`preload`, `preconnect`… from `sinwan/react`, marked `data-sinwan-hint=""`). `renderShell` turns it on; write `out.head` into your document's `<head>` when you build the document yourself.
+- `signal?: AbortSignal` — the request's abort signal: `cacheSignal()` (`sinwan/react`) returns it while components set up (2.6.1).
+
+### `interface ServerRender` — internal (type)
+
+One render: `ssr` (its `SSRContext`: fetch cache, pending requests, `baseUrl`, and per-request state such as the stylesheets already written), `identifierPrefix`, `out`, `roots` (instances torn down at the end), `head` (collected head elements with `hoistHead`, else `null`).
+
+### `createServerRender(options?): ServerRender`, `createServerHost(render): ComponentInstance`, `finishServerRender(render): void` — internal
+
+Start a render; give a node-tree render a hidden root instance (tree position `"0"`); end it (fill `out.fetchData`, then `fireUnmountedHooks` on the roots: effects stop and `onDispose` runs, `onUnmounted` does not since nothing was mounted).
+
+### `placeElement(render, props, tag, attrs, inner): string` — internal
+
+The HTML of a rendered intrinsic element, or `""` after moving it to the render's head list (a head element during a `hoistHead` render). Used by every server renderer.
+
+### `runServerComponent(component, props, owner, render, options?): Promise<{ instance, result, suspended }>` — internal
+
+Creates the component's instance under `owner` (`null`: the render's root component, tree position `"0"`), runs its setup with the instance current, as effect scope, and with the render's request context installed (only while the setup runs, synchronously), and returns what it returned. If the setup started `useFetch` requests, they are awaited, the pass is discarded (its instance disposed) and the setup runs again with the results in the cache; this repeats while new requests start, at most 5 passes. A setup that throws a promise (it suspended: `lazy`, `use(promise)`) is set up again once the promise settles (up to 50 times, then the promise is thrown); `suspended: true` then tells the hydratable renderers to wrap its HTML in suspended markers (component/llms.suspend.txt, hydration/llms.markers.txt). `options.isolated`: the instance does not inherit `provide` values (islands).
+
+## How it works
+
+1. A renderer call creates a `ServerRender`. Nothing request-scoped stays in a global across an `await`: the current instance and the request context are set around each setup and restored right after, and each component's parent is passed down the render instead of read from the current instance. Two renders running at the same time (concurrent requests) never see each other's `provide` values or fetch data; siblings rendered in parallel get the right parent.
+2. Components run their setup once per pass with the current props; `onServer` hooks run, `onMounted`/`onHydrated` never do. An `effect` created in setup runs once at once, and is disposed when the render ends.
+3. `useFetch` without `window` starts its request at once and registers it in the request context. The runner sees which requests a setup started, waits for them, and sets the component up again: `useFetch` now finds its result in the cache and returns it as initial `data`. Components before it in the page are not affected, and in a stream their bytes are already sent.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`; an API answers on localhost:8787
+import { cc, onDispose } from "sinwan/component";
+import { useFetch } from "sinwan/hook";
+import { effect, signal } from "sinwan/reactivity";
+import { renderToString } from "sinwan/server";
+
+const online = signal(true); // module-level state shared by every request
+let passes = 0;
+const User = cc<{ id: string }>((props) => {
+  passes++;
+  const { data } = useFetch(`/api/users/${props.id}`).json<{ name: string }>();
+  effect(() => console.log("online:", online.value));
+  onDispose(() => console.log("disposed"));
+  return <li>{data.value?.name ?? "loading"}</li>;
+});
+
+const out: { fetchData?: Record<string, unknown> } = {};
+const html = await renderToString(<ul><User id="2" /><User id="3" /></ul>, { baseUrl: "http://localhost:8787", out });
+console.log(html); // <ul><li>Grace</li><li>Linus</li></ul>
+console.log(passes, Object.keys(out.fetchData!)); // 4 ["GET:/api/users/2", "GET:/api/users/3"]
+online.value = false; // the render is over: its effects do not run again
+// logged during the render: "online: true" ×4 and "disposed" ×4 (2 discarded passes + 2 at the end)
+```
+
+## Pitfalls
+
+- **Call `useFetch` before the first `await`** of an async component: the request context is installed only while the setup runs synchronously, so a request started after an `await` is not awaited and not in `out.fetchData`.
+- **A component that fetches is set up twice** (or more for a waterfall): side effects in its body (logging, counters, writes to shared state) repeat; `onServer` hooks too. The discarded pass is disposed (`onDispose` runs).
+- **More than 5 passes** (a request whose URL changes every pass, such as one built from `Date.now()`) stops waiting: the last pass renders as it is.
+- `onUnmounted` never runs on the server; put server cleanup in `onDispose`.
+
+## Related
+
+- server/llms.index.txt — which renderer to use
+- server/llms.hydration-markers.txt — the hydratable renderer, the `__SINWAN_DATA__` handoff
+- hook/llms.use-fetch.txt — `useFetch`
+- component/llms.instance.txt — instances, tree positions for `useId`
+- event/llms.ssr-context.txt — the request context (`getSSRContext`)

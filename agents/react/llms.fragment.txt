@@ -1,0 +1,48 @@
+# sinwan/react — fragment
+
+> Source: src/react/fragment.ts · Import: `sinwan/react` · Types: dist/react/fragment.d.ts
+
+## Purpose
+
+`Fragment` groups children without a wrapper element: `<Fragment>…</Fragment>` is the same as `<>…</>`. It is the JSX runtime's `Fragment`, re-exported for code that imports it from React.
+
+## API
+
+### `Fragment` — public
+
+The JSX runtime's fragment (jsx/llms.jsx-runtime.txt). Accepts `children` (and `key`, ignored).
+
+## How it works
+
+Re-export of `Fragment` from `src/jsx/jsx-runtime.ts`; elements with it as tag render their children in place.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, Fragment } from "sinwan/react";
+
+const Terms = () => (
+  <dl>
+    {["Signal", "Effect"].map((term) => (
+      <Fragment>
+        <dt>{term}</dt>
+        <dd>…</dd>
+      </Fragment>
+    ))}
+  </dl>
+);
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Terms />);
+console.log(el.querySelector("dl")!.children.length); // 4
+```
+
+## Pitfalls
+
+- Before 2.6.1, `<Fragment>…</Fragment>` written as an element was a TypeScript error (TS2604); it is typed as a JSX tag now (`FragmentTag`, jsx/llms.jsx-runtime.txt).
+- `key` on a fragment does nothing; Sinwan lists are keyed with `<For by>` (control-flow/components/for/llms.for.txt).
+
+## Related
+
+- jsx/llms.jsx-runtime.txt — `Fragment`, `jsx`

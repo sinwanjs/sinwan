@@ -4,36 +4,61 @@ import {
   createStateGetter,
   applyUpdate,
 } from "./_internal/bridge.ts";
-import type { OptimisticReducer } from "./_types/hooks.ts";
+import { isActionPending, whenActionsSettle } from "./_internal/scheduler.ts";
+import { computed, type Computed } from "../reactivity/computed.ts";
+import { effect, untrack } from "../reactivity/effect.ts";
+import { onDispose } from "../component/lifecycle.ts";
+import type { OptimisticReducer, StateGetter } from "./_types/hooks.ts";
+
+interface OptimisticSlot<S, A> {
+  /** Reads the confirmed state (the latest `passthrough` given). */
+  read: () => S;
+  /** The confirmed state when the hook was last called. */
+  last: S;
+  /** Optimistic actions not yet confirmed, applied in order on the confirmed state. */
+  actions: A[];
+  /** Cancels the wait for running actions to settle. */
+  cancelSettle: (() => void) | null;
+  state: Computed<S> | null;
+}
 
 /**
  * React-compatible `useOptimistic` — `[CLIENT]`.
  *
- * Returns `[optimisticState, addOptimistic]`. `addOptimistic(action)`
- * applies the reducer immediately so the UI reflects the optimistic update
- * before the server response settles. The optimistic state automatically
- * resets to `passthrough` whenever the input changes.
+ * Returns `[optimisticState, addOptimistic]`. `addOptimistic(action)` shows
+ * `reducer(state, action)` at once. The optimistic state is the confirmed
+ * state (`passthrough`) with the pending optimistic actions applied on top:
  *
- * SSR: safe — initial render returns `passthrough`.
- * Reactivity: bridge — backed by a signal owned by the component.
+ * - inside an action (a transition, a `useActionState` action, a form
+ *   action), the optimistic actions are dropped when every running action
+ *   has finished, so the UI shows the confirmed state again;
+ * - outside an action, they are dropped when the confirmed state changes.
+ *
+ * Pass the confirmed state as a getter (`useOptimistic(todos, …)` with
+ * `todos` from `useState`, or a signal) so changes are seen: a plain value
+ * is read once.
+ *
+ * SSR: safe — the state is `passthrough`.
  *
  * @example
  * ```tsx
- * import { useOptimistic } from "sinwan/react";
+ * import { useOptimistic, useState, startTransition } from "sinwan/react";
  *
- * const TodoList = ({ todos }: { todos: Todo[] }) => {
- *   const [optimistic, addOptimistic] = useOptimistic(
- *     todos,
- *     (state, newTodo: Todo) => [...state, newTodo],
- *   );
- *   return <ul>{optimistic.map(t => <li key={t.id}>{t.text}</li>)}</ul>;
+ * const Todos = () => {
+ *   const [todos, setTodos] = useState<string[]>([]);
+ *   const [shown, addOptimistic] = useOptimistic(todos, (list: string[], todo: string) => [...list, todo]);
+ *   const add = (todo: string) => startTransition(async () => {
+ *     addOptimistic(todo);
+ *     setTodos(await save(todo));
+ *   });
+ *   return <ul>{shown().map((t) => <li>{t}</li>)}</ul>;
  * };
  * ```
  */
 export function useOptimistic<S, A = S>(
-  passthrough: S,
+  passthrough: S | (() => S),
   reducer?: OptimisticReducer<S, A>,
-): [() => S, (action: A) => void] {
+): [StateGetter<S>, (action: A) => void] {
   const reduce =
     reducer ??
     (((state, action) =>
@@ -41,19 +66,70 @@ export function useOptimistic<S, A = S>(
         state,
         action as unknown as S | ((prev: S) => S),
       )) as OptimisticReducer<S, A>);
+  const read = (): S =>
+    typeof passthrough === "function" ? (passthrough as () => S)() : passthrough;
 
-  const sig = useSignalSlot<S>(() => passthrough);
-  const tracker = useSlot<{ last: S }>(() => ({ last: passthrough }));
+  const version = useSignalSlot<number>(() => 0);
+  const slot = useSlot<OptimisticSlot<S, A>>(() => ({
+    read,
+    last: untrack(read),
+    actions: [],
+    cancelSettle: null,
+    state: null,
+  }));
 
-  // Reset whenever the upstream value changes.
-  if (!Object.is(tracker.last, passthrough)) {
-    tracker.last = passthrough;
-    sig.value = passthrough;
+  const clear = () => {
+    if (slot.actions.length === 0) return;
+    slot.actions = [];
+    version.value++;
+  };
+
+  // The body ran again (Fast Refresh, tests): take the new `passthrough`;
+  // a different confirmed state replaces the optimistic one.
+  if (slot.state) {
+    slot.read = read;
+    const value = untrack(read);
+    if (!Object.is(value, slot.last)) {
+      slot.last = value;
+      if (!isActionPending()) slot.actions = [];
+      version.value++;
+    }
+  }
+
+  if (!slot.state) {
+    slot.state = computed(() => {
+      void version.value;
+      let state = slot.read();
+      for (const action of slot.actions) state = reduce(state, action);
+      return state;
+    });
+    // A new confirmed state replaces the optimistic one, unless an action
+    // that may still confirm it is running.
+    let first = true;
+    const stop = effect(() => {
+      slot.last = slot.read();
+      if (first) {
+        first = false;
+        return;
+      }
+      if (!isActionPending()) clear();
+    });
+    onDispose(() => {
+      stop();
+      slot.cancelSettle?.();
+    });
   }
 
   const addOptimistic = (action: A) => {
-    sig.value = reduce(sig.peek(), action);
+    slot.actions = [...slot.actions, action];
+    version.value++;
+    if (isActionPending() && !slot.cancelSettle) {
+      slot.cancelSettle = whenActionsSettle(() => {
+        slot.cancelSettle = null;
+        clear();
+      });
+    }
   };
 
-  return [createStateGetter(sig), addOptimistic];
+  return [createStateGetter(slot.state), addOptimistic];
 }

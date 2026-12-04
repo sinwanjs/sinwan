@@ -1,0 +1,76 @@
+# sinwan/react — resource-hints
+
+> Source: src/react/resource-hints.ts · Import: `sinwan/react` (`_resetResourceHints` is internal) · Types: dist/react/resource-hints.d.ts
+
+## Purpose
+
+React DOM's resource hint functions: tell the browser early about connections, files and scripts it will need. Each call adds one tag to the document's `<head>`, once per set of arguments: in the browser to `document.head`; during a server render that writes the `<head>` (`renderShell`, or `hoistHead` with `out.head`), into the server HTML.
+
+## API
+
+All return `void` and skip a call identical to an earlier one (per page in the browser, per render on the server). On the server, during a render that writes the `<head>`, the tag goes into it (before the other head elements) marked `data-sinwan-hint`; in any other server code they do nothing. In the browser, a call whose tag the server already wrote (same attributes) adds nothing.
+
+### `preconnect(href: string, options?: { crossOrigin?: string }): void` — public
+
+`<link rel="preconnect" href crossorigin?>`.
+
+### `prefetchDNS(href: string): void` — public
+
+`<link rel="dns-prefetch" href>`.
+
+### `preload(href: string, options: PreloadOptions): void` — public
+
+`<link rel="preload" href as …>` with `crossorigin`, `referrerpolicy`, `integrity`, `type`, `nonce`, `fetchpriority`, `imagesrcset`, `imagesizes` from the options.
+
+### `interface PreloadOptions` — public (type)
+
+`as` (required: `"audio" | "document" | "embed" | "fetch" | "font" | "image" | "object" | "script" | "style" | "track" | "video" | "worker"`), `crossOrigin`, `referrerPolicy`, `integrity`, `type`, `nonce`, `fetchPriority` (`"high" | "low" | "auto"`), `imageSrcSet`, `imageSizes`.
+
+### `preloadModule(href: string, options?: PreloadModuleOptions): void` — public
+
+`<link rel="modulepreload" href>`. `interface PreloadModuleOptions`: `as?: "script"`, `crossOrigin`, `integrity`, `nonce`.
+
+### `preinit(href: string, options: PreinitOptions): void` — public
+
+Loads and applies now: `as: "style"` → `<link rel="stylesheet" href data-precedence?>`; `as: "script"` → `<script src async>`. `interface PreinitOptions`: `as` (required), `precedence`, `crossOrigin`, `integrity`, `nonce`, `fetchPriority`.
+
+### `preinitModule(href: string, options?: PreinitModuleOptions): void` — public
+
+`<script type="module" src>`. `interface PreinitModuleOptions`: `crossOrigin`, `integrity`, `nonce`.
+
+### `_resetResourceHints(): void` — internal
+
+Forgets the calls already made (tests).
+
+## How it works
+
+A module-level `Set` of keys (`rel|href|options`) and `document.createElement` + `document.head.appendChild` in the browser; on the server, the render's `SSRContext.hints` (event/llms.ssr-context.txt), written into `out.head` when the render ends (server/llms.component.txt).
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { preconnect, preload, preinit } from "sinwan/react";
+
+preconnect("https://cdn.example.com", { crossOrigin: "anonymous" });
+preload("/fonts/inter.woff2", { as: "font", type: "font/woff2", crossOrigin: "anonymous" });
+preload("/fonts/inter.woff2", { as: "font", type: "font/woff2", crossOrigin: "anonymous" }); // ignored: same call
+preinit("/css/theme.css", { as: "style", precedence: "default" });
+
+console.log([...document.head.children].map((tag) => tag.outerHTML).join("\n"));
+// <link rel="preconnect" href="https://cdn.example.com" crossorigin="anonymous">
+// <link rel="preload" href="/fonts/inter.woff2" as="font" crossorigin="anonymous" type="font/woff2">
+// <link rel="stylesheet" href="/css/theme.css" data-precedence="default">
+```
+
+## Pitfalls
+
+- **Only renders that write the `<head>` get the hints**: `renderShell` and `hoistHead` renders write them into `<head>`; `renderToString`, the React streams and `streamShell` (whose `<head>` is sent before the body renders) do not. There, write `<link rel="preload" …>` in JSX: Sinwan hoists it to `<head>` with `renderShell`, or keeps it in place (jsx/llms.enhanced-elements.txt).
+- The de-duplication is per page and per exact options: a different option order or value adds another tag.
+
+- Before 2.6.1 the functions did nothing on the server, so hints called during server rendering appeared only after the client bundle ran.
+
+## Related
+
+- jsx/llms.enhanced-elements.txt — `<link>`, `<script async>`, `<style precedence>` in JSX
+- image/llms.img.txt — `priority` preloads images itself

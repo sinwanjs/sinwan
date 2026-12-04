@@ -1,0 +1,71 @@
+# sinwan/react — use-form-status
+
+> Source: src/react/use-form-status.ts · Import: `sinwan/react` (`_setFormStatus` is internal) · Types: dist/react/use-form-status.d.ts
+
+## Purpose
+
+`useFormStatus()` tells a component inside a `<form>` (a submit button) whether that form's action is running: `pending`, the submitted `data`, `method` and `action`. It covers forms whose `action` is a function (`<form action={save}>`, jsx/llms.enhanced-elements.txt).
+
+## API
+
+### `useFormStatus(): FormStatusGetters` — public
+
+- The status of the `<form>` element around the component's DOM (found when it mounts). A form the component renders itself is not "its" form (as in React). Other forms on the page do not affect it.
+- Each field (`pending`, `data`, `method`, `action`) is a state getter: pass it whole to JSX (`disabled={pending}`) or call it (`pending() ? "Sending…" : "Send"`).
+- Outside a form, before mount, and on the server: not pending (`pending()` is `false`, the others `null`).
+
+### `_setFormStatus(form: Element, next: FormStatus): void` — internal
+
+Called by the `<form>` enhancer: pending with the `FormData`, `"post"` and the action when a submission of `form` starts; not pending when its action settles. With overlapping submissions, the form stays pending until all have ended (the latest one's data is shown).
+
+## How it works
+
+One status signal per form element (a `WeakMap`); each `useFormStatus` call keeps a signal of its form (set in `onMounted` by walking up from the component's DOM nodes) and `computed`s for the four fields. The form enhancer runs the action as an action (react/_internal/llms._internal.txt), so `useOptimistic` waits for it too.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useFormStatus } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+function SubmitButton() {
+  const { pending } = useFormStatus();
+  return <button type="submit" disabled={pending}>{pending() ? "Sending…" : "Send"}</button>;
+}
+
+let finish!: () => void;
+const send = (_data: FormData) => new Promise<void>((resolve) => (finish = resolve));
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(
+  <>
+    <form id="newsletter" action={send}>
+      <input name="email" value="ada@example.com" />
+      <SubmitButton />
+    </form>
+    <form id="search" action={async () => {}}>
+      <SubmitButton />
+    </form>
+  </>,
+);
+const [newsletter, search] = el.querySelectorAll("button");
+el.querySelector("form")!.requestSubmit(newsletter);
+await nextTick();
+console.log(newsletter.disabled, newsletter.textContent, search.disabled); // true Sending… false
+finish();
+await new Promise((resolve) => setTimeout(resolve, 0));
+await nextTick();
+console.log(newsletter.disabled, newsletter.textContent); // false Send
+```
+
+## Pitfalls
+
+- **The fields are functions**: `pending ? … : …` is always the first branch; call `pending()`. TypeScript reports a bare `pending` in a condition.
+- Only function actions set the status; `<form action="/url">` does a normal submission.
+- Before 2.6.1, the status was shared by every form on the page (a button in another form showed pending; overlapping submissions cleared pending early), and the fields were typed as values.
+
+## Related
+
+- jsx/llms.enhanced-elements.txt — `<form action={fn}>`, `formAction`
+- react/llms.use-action-state.txt

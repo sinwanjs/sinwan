@@ -1,0 +1,134 @@
+# sinwan/jsx-runtime — enhanced-elements
+
+> Source: src/jsx/enhanced-elements.ts · Import: none (loaded by `sinwan/jsx-runtime`; the JSX factory applies it to lowercase tags) · Types: dist/jsx/enhanced-elements.d.ts
+
+## Purpose
+
+React-19-style behaviour for some built-in tags, without imports: `<form action={fn}>` runs a function on submit, `<select value>`/`<textarea value>`/`<progress value>` stay in sync with a signal, and `<title>`, `<meta>`, `<link rel="stylesheet" precedence>`, `<script async src>`, `<style href precedence>` move themselves into `document.head` (stylesheets and scripts once per `href`/`src`). The JSX factory passes these tags' props through an "enhancer" before building the element.
+
+## API
+
+The enhanced tags (enhancers run in `jsx()`, llms.jsx-runtime.txt; compiled JSX calls `jsx()` for these tags when they carry the prop that needs it):
+
+| Tag | Enhanced props | Behaviour |
+| --- | --- | --- |
+| `form` | `action={fn}` (a function) | Adds `method="post"` and a submit handler: `preventDefault()`, then an `onSubmit` prop (camelCase) if given, then `fn(new FormData(form))` run as an action (batched, a transition, tracked until it settles; `useOptimistic` waits for it); `useFormStatus()` (sinwan/react) in components inside **this** form is pending meanwhile; the form is `reset()` when `fn` resolves. A string `action` is a normal attribute. |
+| `input`, `button` | `formAction={fn}` | The function replaces the form's `action` when the form is submitted with this button (the submitter). The element's own `ref` still runs. |
+| `input` | `value`/`defaultValue`, `checked`/`defaultChecked` | Passed through as `value`/`checked`; throws if both forms are given ("must be either controlled or uncontrolled"). |
+| `select` | `value` (reactive), `defaultValue` (`string \| string[]` for `multiple`) | Selects the matching options when the element is created, and again on each change of a reactive `value`. On the server, the matching `<option>`s (by `value` attribute, else by text) get `selected`. Throws if both are given. |
+| `textarea` | `value` (reactive), `defaultValue` | Sets the textarea's value (and keeps it in sync with a reactive `value`); on the server the value is the textarea's text. A dynamic `defaultValue` is read once (it is the initial value). Children throw ("does not accept children"); both props throw. |
+| `option` | `selected` | Throws: use the select's `value`/`defaultValue`. |
+| `progress` | `value` (reactive, `null` = indeterminate) | Sets the `value` attribute and property, in sync; on the server, the `value` attribute. |
+| `title` | its text | Moves the element into `document.head` while mounted (removed on unmount). Several parts (`<title>{page.value} · Shop</title>`) are joined into one text that follows the reactive parts; element children throw ("must only contain text"). On the server the text is written without hydration markers. |
+| `meta` | (any, without `itemProp`) | Moves into `document.head` while mounted. |
+| `link` | `rel="stylesheet"` + `href` + `precedence` | Inserted in `document.head`, ordered by precedence (in the order each `precedence` value first appeared), once per `href` (a second one renders nothing; on the server, once per request); stays in the head after unmount. Other `link`s without `onLoad`/`onError`/`disabled`/`itemProp` move into the head while mounted. A stylesheet without `precedence` is a normal element. |
+| `script` | `async` + `src`, no children, no `onLoad`/`onError` | Moved into `document.head` once per `src` (on the server, once per request). |
+| `style` | `href` + `precedence` | Like the stylesheet `link`: in the head, ordered, once per `href`. |
+
+**Head elements on the server.** `title`, `meta`, the moving `link`s, async `script`s and `style precedence` are written where they appear, unless the render collects them: `renderShell` (and `renderToHydratableString(…, { hoistHead: true, out })`, server/llms.component.txt) writes them into `<head>`, marked `data-sinwan-head`, and hydration adopts those copies (llms.walk.txt). Streams keep them in place.
+
+An element with `itemProp` (`link`, `meta`, `title`) is left as a normal element (microdata in the body).
+
+### `interface TextareaProps` — internal (type)
+
+`{ value?: string | (() => string); defaultValue?: string; children?: … }`, the textarea enhancer's input.
+
+### `_resolveFormAction(submitter)`, `_resetLinkRegistry()`, `_resetScriptRegistry()`, `_resetStyleRegistry()` — internal
+
+The function `formAction` registered for a submit button; resets of the process-wide "already inserted" sets (tests only).
+
+## How it works
+
+`registerEnhancedElements` maps each tag to its enhancer. When `jsx()` builds one of these tags, the enhancer returns new props (usually with a `ref` callback that does the DOM work when the element is created, composed with the element's own `ref`, and an effect for reactive values), possibly new content, or a replacement element (an empty fragment for a duplicate stylesheet or script). Head elements are moved by their `ref` on the client. On the server the refs do nothing: the enhancers give the value as content (`textarea`), as an attribute (`progress`), or as markers the server renderers read and never write (`__sinwanHead` for head elements, `__sinwanSelectValue` for a select's value; src/common/element-markers.ts). The "already inserted" sets live for the page in the browser, and per request (in the server render's context) on the server.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { cc } from "sinwan/component";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const page = signal("Home");
+const saved: string[] = [];
+const App = cc(() => (
+  <main>
+    <title>{page.value} · Shop</title>
+    <meta name="description" content="A small shop" />
+    <link rel="stylesheet" href="/theme.css" precedence="theme" />
+    <link rel="stylesheet" href="/base.css" precedence="base" />
+    <link rel="stylesheet" href="/base.css" precedence="base" />
+    <select value={page.value} onchange={(e) => (page.value = e.currentTarget.value)}>
+      <option value="Home">Home</option>
+      <option value="Cart">Cart</option>
+    </select>
+    <textarea value={page.value}></textarea>
+    <progress value={0.4} max={1}></progress>
+    <form action={async () => { saved.push(page.value); }}>
+      <button>Save</button>
+    </form>
+  </main>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+const app = mount(App, root);
+console.log(document.title, document.head.querySelector('meta[name="description"]') !== null); // "Home · Shop" true
+console.log([...document.head.querySelectorAll("link")].map((l) => l.getAttribute("href"))); // ["/theme.css", "/base.css"]
+
+page.value = "Cart";
+await nextTick();
+console.log(document.title, root.querySelector("select")!.value, root.querySelector("textarea")!.value); // "Cart · Shop" "Cart" "Cart"
+console.log(root.querySelector("progress")!.getAttribute("value"), root.querySelector("form")!.getAttribute("method")); // "0.4" "post"
+
+root.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+await new Promise((r) => setTimeout(r, 0));
+console.log(saved); // ["Cart"]
+app.unmount();
+console.log(document.head.querySelector("title")); // null: removed with its component
+```
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cc } from "sinwan/component";
+import { signal } from "sinwan/reactivity";
+import { renderToString, renderShell } from "sinwan/server";
+
+const choice = signal("b");
+const Page = cc(() => (
+  <main>
+    <title>{choice.value} · Shop</title>
+    <link rel="stylesheet" href="/app.css" precedence="default" />
+    <select value={choice.value}>
+      <option value="a">A</option>
+      <option value="b">B</option>
+    </select>
+    <textarea value={`note ${choice.value}`}></textarea>
+    <progress value={0.5} max={1}></progress>
+  </main>
+));
+
+const first = await renderToString(<Page />);
+console.log(first === (await renderToString(<Page />))); // true: every request gets its stylesheet
+console.log(first);
+// <main><title>b · Shop</title><link rel="stylesheet" href="/app.css" precedence="default"><select><option value="a">A</option><option value="b" selected>B</option></select><textarea>note b</textarea><progress max="1" value="0.5"></progress></main>
+
+const html = await renderShell({ component: Page, bootScript: false });
+console.log(html.slice(html.indexOf("<title"), html.indexOf("</head>")));
+// <title data-sinwan-head="">b · Shop</title><link rel="stylesheet" href="/app.css" precedence="default" data-sinwan-head="">
+```
+
+## Pitfalls
+
+- **`<title>` children are text only**: an element inside (`<title><b>x</b></title>`) throws and the component renders nothing.
+- **Head elements go to `<head>` only with `renderShell` (or `hoistHead`)**; `renderToString`, the streams and `streamShell` write them where they appear (inside the body). For SEO with streams, pass `title`/`head` to `streamShell`.
+- **`<form action={fn}>` resets the form after `fn` resolves**, like React; keep the values in signals if you need them after submit. A rejected `fn` is not caught.
+- **An element with `onLoad`/`onError` (camelCase) is not moved** into the head; lowercase `onload` does not count as one.
+- Duplicate stylesheets are skipped by `href` for the whole page lifetime: rendering the same `href` with another `precedence` later keeps the first.
+- Before 2.6.1: on a server only the first request rendered stylesheets/async scripts; `<textarea value>` was empty and `<select value>`/`<progress value>` had no effect in server HTML; head elements stayed in the body; `<title>{a} · b</title>` threw; a function `formAction` replaced the element's `ref`, and a `ref` object on an enhanced tag threw.
+
+## Related
+
+- jsx/llms.jsx-runtime.txt — the factory that applies the enhancers
+- jsx/llms.jsx-types.txt — the enhanced props' types
+- renderer/llms.apply-ref.txt — `ref` timing
+- server/llms.shell.txt — `title` and `head` for server-rendered documents

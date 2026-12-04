@@ -1,0 +1,98 @@
+# sinwan/control-flow — For
+
+> Source: src/control-flow/components/for/ (client.ts, hydrate.ts, index.ts, portal-sync.ts, portal-sync-impl.ts, ssr.ts) · Import: `sinwan/control-flow` · Types: dist/control-flow/components/for/*.d.ts
+
+## Purpose
+
+Renders a list, one row per item, and keeps rows across updates: when the array changes, rows whose item is still there are moved, not rebuilt, so their DOM, focus and component state survive. Use it instead of `{list.value.map(...)}` in JSX, which rebuilds every row on each change.
+
+## API
+
+### `For<T>(props: ForProps<T>): SinwanElement` — public
+
+### `interface ForProps<T>` — public
+
+- `each: Reactive<readonly T[]>` — write the read directly: `each={rows.value}`. Not an array (null, undefined) counts as empty.
+- `children?: (item: T, index: () => number) => SinwanNode` — **a function**, called once per row. `item` is the plain item (not a getter). `index` is a getter that follows the row when it moves; it is only tracked if the function declares the second parameter.
+- `by?: (item: T, index: number) => string | number | symbol` — the row key. Default: the item itself. Named `by`, not `key` (JSX strips `key`).
+- `fallback?: SinwanNode` — rendered while the list is empty.
+
+### `isForElement(element): boolean`, `FOR_TYPE` — internal
+
+### `renderForBlock(element, block, parent, namespace, owner, seed?)` — internal (client.ts)
+
+The client renderer. `seed` (`ForHydrationSeed`) lets hydration hand over rows it already attached.
+
+### `interface ForHydrationSeed<T>` — internal; `interface ForRecord<T>` — internal, deprecated (kept for `Virtual`)
+
+### `__reconcileDomArraysForTests` — internal (tests only)
+
+### `resolveForRenderNodes(element): SinwanNode[]` — internal (ssr.ts)
+
+### `hydrateFor(element, cursor)` — internal (hydrate.ts)
+
+### Portal order sync — internal (portal-sync.ts, portal-sync-impl.ts)
+
+`type ForPortalSync`, `registerForPortalSync`, `containsPortal`, `syncPortalOrder`, `__resetForPortalSyncForTests`, `installForPortalSync`: when rows contain a `Portal`, the portaled nodes are reordered with their rows. The real implementation is installed only when `Portal` is imported, so lists without portals pay nothing.
+
+## How it works
+
+**Client** (`client.ts`, Solid's `mapArray` approach): one effect reads `each`. Rows are matched by key **and kept only when the item object is also the same** (`Object.is`). A kept row is moved in the DOM, and its `index` signal is updated. A new key, or a known key with a new object, mounts a new row; rows that are gone are unmounted. Row functions run untracked, under the owner component. An empty list renders `fallback` once.
+
+**Server** (`ssr.ts`): calls `children` for every item, with a fixed index; an empty or invalid list renders `fallback`.
+
+**Hydration** (`hydrate.ts`): attaches each row to the server HTML, then seeds the client reconciler with those rows, so the first update does not rebuild them.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { For } from "sinwan/control-flow";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+type Todo = { id: number; title: string };
+const tea = { id: 1, title: "tea" };
+const cake = { id: 2, title: "cake" };
+const todos = signal<Todo[]>([tea, cake]);
+let rowSetups = 0;
+
+const Row = cc<{ todo: Todo; position: number }>((props) => {
+  rowSetups++;
+  return <li>{props.position}. {props.todo.title} </li>;
+});
+
+const App = cc(() => (
+  <ul>
+    <For each={todos.value} by={(todo) => todo.id} fallback={<li>nothing to do</li>}>
+      {(todo, index) => <Row todo={todo} position={index() + 1} />}
+    </For>
+  </ul>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+todos.value = [cake, tea, { id: 3, title: "jam" }]; // reorder + add: same objects are moved
+await nextTick();
+console.log(root.textContent, rowSetups); // "1. cake 2. tea 3. jam " 3
+todos.value = [];
+await nextTick();
+console.log(root.textContent); // "nothing to do"
+```
+
+## Pitfalls
+
+- **Keep item objects stable.** A row survives only if its object is the same. A refetch that returns equal data as new objects remounts every row (SW203 warns in development when `by` keys are unchanged). Reuse the old object when the data is equal, or update fields through signals inside the items.
+- **Update an item by replacing it** (`todos.value = todos.value.map(t => t.id === id ? { ...t, done: true } : t)`): that row is rebuilt, the others are kept. In-place mutation (`todo.done = true`) changes nothing on screen: items are plain values.
+- **`children` must be a function** (SW105): `<For each={…}>{(item) => <Row item={item} />}</For>`. JSX children are reported by the compiler.
+- **Pass `index()`, not `index`, to a component.** `<Row position={index} />` hands a zero-argument function to a prop, which is read as a getter: the child gets a number frozen at that moment, and calling it throws. Write `position={index() + 1}` (the compiler keeps it live).
+- **Use `by`, not `key`.** `key` is removed by JSX and never reaches `For`.
+- Do not use `For` for a list whose items are replaced on every change but should keep their DOM by position (inputs bound to array slots): use `Index`.
+
+## Related
+
+- control-flow/components/index/llms.index.txt — rows by position
+- control-flow/components/virtual/llms.virtual.txt — long lists, only visible rows mounted
+- reactivity/llms.selector.txt — cheap "selected row" checks
+- component/llms.live-props.txt — why `index` must be called
+- DIAGNOSTICS.md (package root) — SW105, SW203

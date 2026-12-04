@@ -1,0 +1,95 @@
+# sinwan/control-flow — Show
+
+> Source: src/control-flow/components/show/ (client.ts, hydrate.ts, index.ts, resolve.ts, ssr.ts) · Import: `sinwan/control-flow` · Types: dist/control-flow/components/show/*.d.ts
+
+## Purpose
+
+Conditional rendering. `<Show when={…}>` renders its children while `when` is truthy and `fallback` otherwise. A component body runs once, so `{cond ? <A/> : <B/>}` in JSX works too (the compiler makes it reactive), but `Show` gives you a fallback, a render prop that receives the value, an optional fallback delay, and it skips rebuilding while the value stays the same.
+
+## API
+
+### `Show<T>(props: ShowProps<T>): SinwanElement` — public
+
+### `interface ShowProps<T>` — public
+
+- `when: Reactive<T | false | null | undefined>` — write the read directly (`when={user.value}`); the compiler passes it as a getter.
+- `children?: SinwanNode | ((value: NonNullable<T>) => SinwanNode)` — a function with **one parameter** is a render prop and receives the truthy value. A zero-parameter function is a getter, not a render prop.
+- `fallback?: SinwanNode` — rendered while `when` is falsy.
+- `fallbackDelay?: number` — milliseconds to wait, while `when` is falsy, before showing `fallback`; nothing renders meanwhile, and a truthy `when` first cancels it (no flash on fast loads). Client only: server rendering and the hydrated first paint show the fallback at once. Default 0.
+
+### `isShowElement(element): boolean` — internal
+
+### `SHOW_TYPE` — internal (re-exported by `index.ts`; llms.const.txt)
+
+### `renderShowBlock(element, block, parent, namespace, owner)` — internal (client.ts)
+
+The client renderer, registered for `SHOW_TYPE`.
+
+### `resolveShowChildren(element, value): SinwanNode` — internal (resolve.ts)
+
+The content for a truthy value: calls a render prop with `value`, else returns the children.
+
+### `SHOW_FALLBACK`, `SHOW_WAITING` — internal (resolve.ts)
+
+Render keys for a falsy `when`: fallback shown, or waiting for `fallbackDelay`.
+
+### `resolveShowRenderNode(element): SinwanNode` — internal (ssr.ts)
+
+### `hydrateShow(element, cursor): MountedNode` — internal (hydrate.ts)
+
+## How it works
+
+**Client** (`client.ts`): one effect reads `when`. Its render key is the truthy value itself (or `SHOW_FALLBACK` / `SHOW_WAITING`). When the key is the same as last time (`Object.is`), nothing happens; otherwise the old content is unmounted and the new content is mounted between the block's anchors, under the owner component. The content is built untracked, so reads inside the children do not re-run the `Show`.
+
+**Server** (`ssr.ts`): reads `when` once and renders the children or the fallback (no delay).
+
+**Hydration** (`hydrate.ts`): attaches to the server HTML, then behaves like the client (a server-painted fallback counts as shown for `fallbackDelay`).
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { Show } from "sinwan/control-flow";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const user = signal<{ name: string } | null>({ name: "Ada" });
+const items = signal(["a"]);
+let panelSetups = 0;
+const Panel = cc(() => {
+  panelSetups++;
+  return <b>panel</b>;
+});
+
+const App = cc(() => (
+  <div>
+    <Show when={user.value} fallback={<i>signed out</i>}>
+      {(u) => <span>{u.name} </span>}
+    </Show>
+    <Show when={items.value.length > 0}>
+      <Panel />
+    </Show>
+  </div>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+items.value = ["a", "b"]; // still true: Panel is kept
+user.value = null;
+await nextTick();
+console.log(root.textContent, panelSetups); // "signed outpanel" 1
+```
+
+## Pitfalls
+
+- **`when` should be a boolean unless the children use the value.** The content is rebuilt whenever `when` changes to a different value, not only when it flips. `when={items.value.length}` remounts the children on every length change (their focus and local state are lost); `when={items.value.length > 0}` does not. Objects are worse: a refetch returns a new object each time. SW201 warns in development when the rebuild was avoidable: a number or string `when` that changed while the children do not receive the value, or an object `when` that is an equal copy or not received.
+- **Read the value in a render prop when you need it**: `{(u) => <p>{u.name}</p>}`. The render prop must declare a parameter; `{() => …}` is treated as a getter and gets no value.
+- **The render prop's value is a snapshot of that `when`**: if `user.value` is replaced by a new object, the content is rebuilt with the new value. To update in place, keep `when` boolean and read `user.value` inside.
+- `fallbackDelay` does not delay the server render; it only applies to later falsy periods after hydration.
+
+## Related
+
+- control-flow/components/switch/llms.switch.txt, control-flow/components/match/llms.match.txt — several branches
+- control-flow/components/key/llms.key.txt — remount on purpose when a value changes
+- control-flow/llms.identity.txt — `ShowProps`
+- DIAGNOSTICS.md (package root) — SW102, SW201

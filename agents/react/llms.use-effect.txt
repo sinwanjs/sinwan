@@ -1,0 +1,66 @@
+# sinwan/react — use-effect
+
+> Source: src/react/use-effect.ts · Import: `sinwan/react` · Types: dist/react/use-effect.d.ts
+
+## Purpose
+
+`useEffect` for React-style code: run a side effect after the component is in the DOM, again when listed dependencies change, and clean up. Native Sinwan code uses `effect` (tracks what it reads, reactivity/llms.effect.txt) or `onMounted`.
+
+## API
+
+### `useEffect(effect: EffectCallback, deps?: GetterDependencyList): void` — public
+
+- `effect()` may return a cleanup function.
+- **`deps` given** (`[]`, `[count, props.id]`): the effect runs in a microtask after setup, then again (cleanup first) when a dependency changes. A dependency that is a **state getter** (`count` from `useState`, not `count()`) is read, and tracked, each time; any other value is compared as it was when the list was written (once, since the body runs once), so only getters can change.
+- **No `deps`**: runs after mount and after every `onUpdated` of the component (a reactive update inside it), cleanup first.
+- The cleanup also runs on unmount. Effects created inside the callback (`effect()`) belong to the component.
+- On the server it does nothing.
+
+## How it works
+
+With `deps`, a Sinwan `effect` resolves the list (`resolveDeps`: getters are called), compares it with the previous one (`depsAreEqual`), and on a change runs the cleanup and queues the callback with `queueMicrotask`. Without `deps`, `onMounted` and `onUpdated` queue it. The callback runs with the component as the current instance.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useEffect, useState } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+const log: string[] = [];
+let setRoom!: (room: string) => void;
+
+function Chat() {
+  const [room, set] = useState("general");
+  setRoom = set;
+  useEffect(() => {
+    log.push(`connect ${room()}`);
+    return () => {
+      log.push(`disconnect ${room()}`);
+    };
+  }, [room]); // the getter, not room()
+  return <p>Room: {room}</p>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+const root = createRoot(el);
+root.render(<Chat />);
+await nextTick();
+setRoom("random");
+await nextTick();
+root.unmount();
+console.log(log.join(" | ")); // connect general | disconnect random | connect random | disconnect random
+```
+
+## Pitfalls
+
+- **Pass getters in `deps`, not values**: `[count]` re-runs when `count` changes; `[count()]` and `[props.id]` are read once and never change.
+- **The cleanup sees the new state**: `room()` in the cleanup is already the new room (getters always read the current value). Copy what the cleanup needs into a local in the effect: `const current = room(); return () => leave(current);`.
+- Without `deps` it re-runs on the component's DOM updates, not on "renders" (there are none).
+- In native code, prefer `effect(() => …)`: it tracks what it reads, no list needed.
+
+## Related
+
+- react/llms.use-layout-effect.txt — the synchronous variant
+- reactivity/llms.effect.txt — native effects
+- component/llms.lifecycle.txt — `onMounted`, `onUpdated`, `onUnmounted`

@@ -1,0 +1,93 @@
+# sinwan/react — types
+
+> Source: src/react/_types/ (context.ts, core.ts, hooks.ts, index.ts, server.ts, static.ts) · Import: `sinwan/react` (types; `STATE_GETTER_MARKER` is a value) · Types: dist/react/_types/*.d.ts
+
+## Purpose
+
+Sinwan's own declarations of React's public type names, so code typed against React compiles with `sinwan/react` and no `@types/react`. `index.ts` re-exports the other five files; `sinwan/react` re-exports `index.ts` (react/llms._type.txt).
+
+## API
+
+### core.ts — elements, refs, components (public types)
+
+- `Key` = `string | number | bigint`.
+- `RefObject<T>` (`readonly current: T | null`), `MutableRefObject<T>` (`current: T`), `RefCallback<T>` (`(instance: T | null) => void | (() => void)`), `Ref<T>` (callback, object or `null`), `LegacyRef<T>` (also a string).
+- `ReactNode`, `ReactChild` = `SinwanNode`; `ReactFragment` = `Iterable<ReactNode>`; `ReactText` = `string | number`.
+- `ReactElement<P, T>` (`$$typeof`, `type`, `props`, `key`), `JSXElementConstructor<P>`.
+- `FunctionComponent<P>` / `FC<P>` (a function of `P & { children? }` returning an element or `null`, optional `displayName`), `ComponentType<P>` (= `FunctionComponent<P>`; there are no class components).
+- `ExoticComponent<P>`, `NamedExoticComponent<P>`, `MemoExoticComponent<T>` (`type`), `LazyExoticComponent<T>` (`_result`), `ForwardRefExoticComponent<P>` (`render`), `ForwardRefRenderFunction<P, T>` (`(props, ref) => SinwanNode`).
+- `PropsWithChildren<P>`, `PropsWithRef<P>` (= `P`), `PropsWithoutRef<P>`, `React_ComponentProps<T>` (the props of a component type).
+- `ProviderProps<T>`, `ConsumerProps<T>`, `ErrorInfo` (`componentStack?`, `digest?`).
+
+### hooks.ts — hook types (public)
+
+- `Dispatch<A>`, `SetStateAction<S>`, `StateUpdater<S>`.
+- `Reducer<S, A>`, `ReducerWithoutAction<S>`, `ReducerState<R>`, `ReducerAction<R>`.
+- `EffectCallback` (`() => void | (() => void | undefined)`), `GetterDependencyList` (`readonly unknown[]`).
+- `STATE_GETTER_MARKER` — a value: `Symbol.for("sinwan.state_getter")`, the brand of state getters.
+- `StateGetter<T>` — `(() => T) & { [STATE_GETTER_MARKER]: true }`: what `useState` returns.
+- `Usable<T>` (`PromiseLike<T> | { readonly _ctx: T }`).
+- `FormStatus` = `FormStatusNotPending | FormStatusPending` (the status data); `FormStatusGetters` — what `useFormStatus` returns: `pending`, `data`, `method`, `action` as `StateGetter`s; `ActionStateAction<S, P>` (`(state, payload) => S | Promise<S>`).
+- `TransitionFunction`, `TransitionStartFunction`, `OptimisticReducer<S, A>`, `DebugValueFormatter<T>`, `UseTitleOptions`, `ChildrenContainer`.
+
+### context.ts — context types (public)
+
+- `Context<T>` — callable as a provider component, with `$$typeof`, `Provider`, `Consumer`, `displayName?`, `_defaultValue`, `_key`.
+- `Provider<T>` (`FC<{ value: T; children? }>`), `Consumer<T>` (`FC<{ children: (value: T) => ReactNode }>`), `ContextType<C>` (the value type of a context).
+
+### server.ts — server renderer options (public)
+
+- `RenderToReadableStreamOptions`: `identifierPrefix`, `namespaceURI`, `nonce`, `bootstrapScriptContent`, `bootstrapScripts`, `bootstrapModules`, `progressiveChunkSize`, `signal`, `onError`, `onPostpone`, `formState` (which ones are used: react/llms.render-to-readable-stream.txt).
+- `BootstrapScript` (`src`, `integrity?`, `crossOrigin?`).
+- `RenderToPipeableStreamOptions` (the above without `signal`, plus `onShellReady`, `onShellError`, `onAllReady`).
+- `PipeableStream` (`pipe(destination)`, `abort(reason?)`), `NodeJS_WritableStream` (`write`, `end`, `on`; a local stand-in for Node's type).
+- `ResumeOptions`, `ResumeToPipeableStreamOptions` (same as the render options).
+
+### static.ts — prerender types (public)
+
+`PrerenderOptions` (like the stream options, no `nonce`), `PrerenderResult` (`prelude: ReadableStream<Uint8Array>`, `postponed`), `PrerenderToNodeStreamResult` (`prelude: NodeJS.ReadableStream`), `PostponedState` (`unknown`), `BootstrapScriptDescriptor`.
+
+### index.ts
+
+`export *` of the five files.
+
+## How it works
+
+Type declarations only, except `STATE_GETTER_MARKER`. `ReactNode` is `SinwanNode`, so JSX from either `sinwan/jsx-runtime` or `sinwan/react` code mixes freely.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useReducer, type Dispatch, type FC, type Reducer, type ReducerAction } from "sinwan/react";
+
+type Action = { type: "inc" } | { type: "reset" };
+const counter: Reducer<number, Action> = (n, action) => (action.type === "inc" ? n + 1 : 0);
+type CounterAction = ReducerAction<typeof counter>; // Action
+
+const Buttons: FC<{ dispatch: Dispatch<CounterAction> }> = (props) => (
+  <button onClick={() => props.dispatch({ type: "inc" })}>+1</button>
+);
+
+function Counter() {
+  const [n, dispatch] = useReducer(counter, 0);
+  return <p>{n} <Buttons dispatch={dispatch} /></p>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Counter />);
+el.querySelector("button")!.click();
+await Promise.resolve();
+console.log(el.textContent); // 1 +1
+```
+
+## Pitfalls
+
+- Before 2.6.1, `FC`/`FunctionComponent`/`ComponentType`, `ExoticComponent`, `JSXElementConstructor` and the context component types returned `ReactElement | SinwanElement | null` (or `unknown`), so such components could not be used as JSX elements; they return `SinwanNode` now.
+- The hook result types do not always match the runtime: several hooks typed `boolean`/`T` return state getters in the browser (react/llms.index.txt).
+- `ReactElement` describes React-shaped objects; Sinwan JSX produces `SinwanElement`s (`{ tag, props, children }`).
+
+## Related
+
+- react/llms._type.txt
+- react/_internal/llms._internal.txt — `createStateGetter`

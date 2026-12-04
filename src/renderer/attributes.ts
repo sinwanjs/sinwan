@@ -9,6 +9,7 @@
  */
 
 import { isEventProp } from "./events.ts";
+import { HEAD_ELEMENT_PROP, SELECT_VALUE_PROP } from "../common/element-markers.ts";
 import { effect, isReactive, resolve } from "../reactivity/index.ts";
 import type { CleanupFn } from "../reactivity/index.ts";
 import {
@@ -24,12 +25,11 @@ import {
 export { DOM_PROPERTIES, setSingleAttribute } from "./set-attribute.ts";
 export type { AttributeBindingState } from "./set-attribute.ts";
 
-const SKIP_PROPS = new Set([
-  "children",
-  "key",
-  "ref",
-  "dangerouslySetInnerHTML",
-]);
+// `innerHTML` / `dangerouslySetInnerHTML` go through setSingleAttribute (so
+// they can be reactive); renderIntrinsicToDOM then renders no children.
+// The enhanced tags' markers (src/common/element-markers.ts) are for the
+// renderers, never attributes.
+const SKIP_PROPS = new Set(["children", "key", "ref", HEAD_ELEMENT_PROP, SELECT_VALUE_PROP]);
 
 /**
  * Apply all non-event props to a DOM element.

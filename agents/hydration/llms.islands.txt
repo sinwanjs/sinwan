@@ -1,0 +1,84 @@
+# sinwan/hydration — islands
+
+> Source: src/hydration/islands.ts · Import: `sinwan/hydration` · Types: dist/hydration/islands.d.ts
+
+## Purpose
+
+The client half of partial hydration. The server renders a page as static HTML with some components wrapped in `island()` (component/llms.island.txt); `hydrateIslands(registry)` finds those wrappers in the document and hydrates each one on its own, leaving the rest of the page untouched. Use it instead of `hydrate` when most of the page needs no JavaScript.
+
+## API
+
+### `hydrateIslands(registry: IslandRegistry, root?: ParentNode, options?: HydrateIslandsOptions): HydratedIsland[]` — public
+
+- `registry` — island name → the **original** component (not the `island()` wrapper).
+- `root` — where to look (default `document`). When `root` is an element carrying the attribute itself, it is included. Throws `Error("hydrateIslands(): a DOM root is required")` without a root (no `document`).
+- For each element with `data-sinwan-island="<name>"`, in document order, that is not live yet: looks the name up, parses `data-sinwan-island-props` as JSON (missing → `{}`), and calls `hydrate(component, element, props)` with the island's `useId` position from `data-sinwan-island-path`.
+- Islands already live (hydrated by an earlier call, hydrated by `hydrate` as part of their page, or rendered by `mount`) are skipped: calling it again for new content is safe.
+- Returns the islands it hydrated, in document order.
+
+### `type IslandRegistry = Record<string, SinwanComponent<any>>` — public
+
+### `interface HydrateIslandsOptions` — public
+
+- `onMissing?(name, element)` — called for a name with no registry entry; the island is skipped. Default: `console.warn('[sinwan] island "<name>" has no matching component in the registry — skipping.')` in development, nothing in production.
+- `identifierPrefix?: string` — the prefix given to the server renderer, for `useId`.
+- `onError?(name, error, element)` — called when the props JSON does not parse; the island is skipped. Default: `console.error('[sinwan] island "<name>" failed to hydrate:', error)`.
+
+Errors thrown by the component itself go through `hydrate` (its `onError`, or logged), not `onError` here.
+
+### `interface HydratedIsland` — public
+
+`{ name, element, instance }`: `instance` is the `AppInstance` from `hydrate`; `instance.unmount()` detaches that island and empties its element.
+
+## How it works
+
+The server renders each island with its own marker counters (indices restart at 0), so each wrapper is a self-contained hydration root. `hydrateIslands` walks the element tree under `root` by hand (not with an attribute selector, for DOM emulators) and hydrates every match independently: islands can be hydrated in any order, later, or with several calls on different roots.
+
+## Examples
+
+```tsx
+// client.tsx — the server's page is in the document
+import { cc } from "sinwan/component";
+import { hydrateIslands } from "sinwan/hydration";
+import { signal, nextTick } from "sinwan/reactivity";
+
+// The original components, by the names given to island() on the server.
+const Counter = cc<{ start: number }>(({ start }) => {
+  const count = signal(start);
+  return <button onclick={() => count.value++}>{count.value}</button>;
+});
+
+// What the server sent: two islands in static HTML.
+document.body.innerHTML = `
+  <h1>Static heading</h1>
+  <div data-sinwan-island="counter" data-sinwan-island-props="{&quot;start&quot;:5}"><button data-sinwan-ev="click:0"><!--sinwan-t:0-->5<!--/sinwan-t--></button></div>
+  <div data-sinwan-island="chart" data-sinwan-island-props="{}"><svg></svg></div>`;
+
+const missing: string[] = [];
+const islands = hydrateIslands({ counter: Counter }, document.body, {
+  onMissing: (name) => missing.push(name), // default: console.warn
+  onError: (name, error) => console.error(name, error), // bad props JSON; the island is skipped
+});
+const button = document.querySelector("button")!;
+button.click();
+await nextTick();
+console.log(islands.map((i) => i.name), button.textContent, missing); // ["counter"] "6" ["chart"]
+
+islands[0]!.instance.unmount(); // detach one island (its element is emptied)
+console.log(islands[0]!.element.innerHTML === ""); // true
+```
+
+## Pitfalls
+
+- **Register the original component under the island's name**: `island(Counter, { name: "counter" })` on the server ↔ `{ counter: Counter }` here.
+- **`hydrate` on the whole page also hydrates its islands**; use one or the other per page part. `hydrateIslands` afterwards finds nothing left to do.
+- Pass `onMissing` to report islands whose code is not loaded (a lazily loaded bundle), since the default only warns in development.
+- Before 2.6.1: a second call on the same root broke the islands (markers already consumed), the default missing-name warning printed in production, and `hydrate` left islands static.
+- Props are what the server serialized (JSON): functions, dates and class instances do not survive (component/llms.island.txt).
+- Islands do not share component context with each other or with the page: `provide` in one island is not visible in another. Share state through module-level signals.
+
+## Related
+
+- component/llms.island.txt — `island()` on the server, the wrapper format
+- hydration/llms.hydrate.txt — what each island's hydration does
+- server/llms.index.txt — rendering the page

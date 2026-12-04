@@ -1,41 +1,29 @@
-import { isServer } from "./_internal/is-server.ts";
-
-let currentRequestSignal: AbortSignal | null = null;
-
-/** Internal: set the request-scoped signal at the start of an SSR render. */
-export function setRequestAbortSignal(signal: AbortSignal | null): void {
-  currentRequestSignal = signal;
-}
+import { getSSRContext } from "../event/ssr-context.ts";
 
 /**
  * React-compatible `cacheSignal()` — `[SHARED]`.
  *
- * Returns an `AbortSignal` scoped to the current render if called during
- * rendering, otherwise `null`.
+ * The `AbortSignal` of the current server render, so work started during
+ * the render can be cancelled with the request.
  *
- * - On the **client**: always returns `null` (matching React's current
- *   Client Component behaviour).
- * - On the **server**: returns the request-scoped `AbortSignal` when called
- *   inside an active render (set via `setRequestAbortSignal`), otherwise
- *   `null`.
- *
- * SSR: safe.
- * Reactivity: pass-through.
+ * - In the browser: always `null`.
+ * - On the server: the `signal` given to the render (`renderToReadableStream`,
+ *   `prerender`, `renderToPipeableStream`, or any server renderer's `signal`
+ *   option), while a component sets up; else `null`. Each render has its own,
+ *   so concurrent requests never see each other's. Call it in the component
+ *   body, before the first `await` (like `useFetch`).
  *
  * @example
  * ```ts
- * import { cacheSignal } from "sinwan";
+ * import { cacheSignal } from "sinwan/react";
  *
- * async function loader() {
+ * async function Report() {
  *   const signal = cacheSignal();
- *   if (signal) {
- *     const res = await fetch(url, { signal });
- *     return res.json();
- *   }
+ *   const res = await fetch(url, { signal: signal ?? undefined });
+ *   return <pre>{await res.text()}</pre>;
  * }
  * ```
  */
 export function cacheSignal(): AbortSignal | null {
-  if (!isServer()) return null;
-  return currentRequestSignal;
+  return getSSRContext()?.signal ?? null;
 }

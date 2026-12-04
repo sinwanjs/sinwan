@@ -1,0 +1,78 @@
+# sinwan/renderer — events
+
+> Source: src/renderer/events.ts · Import: `sinwan/renderer` · Types: dist/renderer/events.d.ts
+
+## Purpose
+
+How `on*` props become event listeners. Most events use **delegation**: one listener per event type on the document, in the capture phase, that finds the handlers on the path from the target up. A few events that do not bubble usefully (`mouseenter`, `mouseleave`, `focus`, `blur`) are bound directly on the element.
+
+## API
+
+### `isEventProp(key): boolean` — public
+
+`true` for any prop name longer than 2 characters starting with `on`. Only function values are bound as handlers.
+
+### `toEventName(key): string` — public
+
+`key.slice(2).toLowerCase()`: `onClick` and `onclick` both mean `click`; `onPointerDown` → `pointerdown`.
+
+### `bindEvents(el, props, doc?): CleanupFn[] | null` — public
+
+Binds every function-valued `on*` prop of `props`; returns their cleanups.
+
+### `bindEvent(el, eventName, handler, doc?): CleanupFn` — public; `bindDelegatedEvent(el, eventName, handler, doc?)` — public
+
+Binds one handler. Delegated events store the handler on the element as `$$<event>` and make sure the document listener exists; `mouseenter`/`mouseleave`/`focus`/`blur` use `addEventListener` on the element.
+
+### `ensureDelegated(eventName, doc?)` — public
+
+Adds the document capture listener for `eventName` once per document.
+
+### `__resetDelegatedEventsForTests()` — internal (tests)
+
+## How it works
+
+The document listener walks from `event.target` up through `parentNode`. For each element with a `$$<type>` handler it sets `event.currentTarget` to that element and calls the handler; it stops when a handler called `stopPropagation()`. Because the listener runs in the **capture phase at the document**, Sinwan handlers run before native listeners on elements (only `window` listeners and capture listeners on `document` can run earlier), inner handlers first, and an ancestor's `stopPropagation()` in the bubble phase (a dialog, a menu) cannot skip them.
+
+The handler is read when the element is created and bound once; the compiler (1.5.1) turns a handler that depends on reactive state into a dispatcher that re-evaluates it on each event.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { mount } from "sinwan/renderer";
+
+const log: string[] = [];
+const App = cc(() => (
+  <div id="panel" onclick={() => log.push("panel")}>
+    <button onClick={(event: MouseEvent) => log.push(`button (${(event.currentTarget as Element).tagName})`)}>
+      save
+    </button>
+    <a href="#" onclick={(event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); log.push("link"); }}>
+      link
+    </a>
+  </div>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+root.querySelector("#panel")!.addEventListener("click", () => log.push("native listener"));
+root.querySelector("button")!.click();
+root.querySelector("a")!.click();
+console.log(log); // ["button (BUTTON)", "panel", "native listener", "link"]
+```
+
+## Pitfalls
+
+- **`stopPropagation()` in a Sinwan handler also stops native listeners**, even ones on the same element and its ancestors (the event is stopped during the document's capture phase). Use it only when nothing else should see the event.
+- **A handler chosen by reactive state is picked when the event fires**: sinwan-compiler 1.5.1 wraps `onclick={mode.value === "a" ? save : cancel}` (or `onclick={props.onSave}`) on intrinsic elements in a dispatcher. Plain handlers (`onclick={save}`, `onclick={() => …}`) are bound as written. Before 1.5.1 such a handler was bound once.
+- **No delegation without the document**: an element that is not attached to `document` (a detached container, some shadow-DOM setups) does not receive delegated events.
+- Write a function, not a call: `onclick={save}` or `onclick={() => save(id)}`; `onclick={save()}` binds its return value.
+- `onClick` works (names are lowercased) and type-checks; this documentation uses the DOM spelling (`onclick`). React names whose lowercase is not a DOM event (`onDoubleClick`: the DOM event is `dblclick`) never fire.
+- Use `onmouseover`/`onfocusin` when you need bubbling versions of `mouseenter`/`focus`.
+
+## Related
+
+- renderer/llms.attributes.txt — the other props
+- renderer/llms.render-element.txt — where events are bound
+- renderer/llms.template.txt — event slots in compiled templates

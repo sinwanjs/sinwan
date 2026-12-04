@@ -175,12 +175,20 @@ describe("useOptimistic — Usage / Using optimistic state in Action props", () 
     mount(App, container);
     expect(container.textContent).toBe("idle");
 
+    // Shown while the action runs; dropped when it has finished (2.6.1).
+    let finish!: () => void;
     startTransition(async () => {
       setter("submitting");
+      await new Promise<void>((resolve) => (finish = resolve));
     });
     expect(getter()).toBe("submitting");
     await tick();
     expect(container.textContent).toBe("submitting");
+    finish();
+    await tick();
+    await tick();
+    expect(getter()).toBe("idle");
+    expect(container.textContent).toBe("idle");
   });
 });
 

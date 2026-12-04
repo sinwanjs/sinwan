@@ -1,0 +1,59 @@
+# sinwan/reactivity — observable
+
+> Source: src/reactivity/observable.ts · Import: `sinwan/reactivity` · Types: dist/reactivity/observable.d.ts
+
+## Purpose
+
+Bridges Sinwan reactivity to the Observable protocol used by RxJS and similar libraries. `observable(getter)` returns an object with `subscribe` and `[Symbol.observable]`, so `from(observable(() => count.value))` works in RxJS.
+
+## API
+
+### `observable<T>(input: () => T): Observable<T>` — public
+
+Each `subscribe` call creates an effect over `input` and calls `next(value)` with the first value immediately, then after each change. Returns a `Subscription` whose `unsubscribe()` disposes that effect.
+
+### `interface Observable<T>` — public
+
+`subscribe(observer: Observer<T> | ((value: T) => void)): Subscription`, plus `[Symbol.observable]()` (or `Symbol.for("observable")` where `Symbol.observable` does not exist) returning itself.
+
+### `interface Observer<T>` — public
+
+`{ next?(value: T): void; error?(err: any): void; complete?(): void }`. Only `next` is ever called.
+
+### `interface Subscription` — public
+
+`{ unsubscribe(): void }`.
+
+## How it works
+
+`subscribe` wraps the observer (a function becomes `{ next }`) and calls `effect(() => observer.next(input()))`. The effect's `dispose` is the `unsubscribe`.
+
+## Examples
+
+```ts
+import { signal, observable, flushSync } from "sinwan/reactivity";
+
+const count = signal(0);
+const values: number[] = [];
+const subscription = observable(() => count.value).subscribe((value) => {
+  values.push(value);
+});
+
+count.value = 1;
+flushSync();
+subscription.unsubscribe();
+count.value = 2;
+flushSync();
+console.log(values); // [0, 1]
+```
+
+## Pitfalls
+
+- **`next` runs inside the effect, so signals it reads are tracked too.** A `next` that reads another signal makes the subscription fire when that signal changes, with the same value. Wrap such reads in `untrack`, or read them in `input` on purpose.
+- **`error` and `complete` are never called.** An exception in `input` or `next` surfaces like any effect error (thrown on subscribe, logged later).
+- Each `subscribe` is a separate effect: unsubscribe, or create the subscription inside a component setup so its scope disposes it.
+- Values are delivered after the microtask flush, merged like any effect (no intermediate values).
+
+## Related
+
+- reactivity/llms.effect.txt — the effect behind each subscription

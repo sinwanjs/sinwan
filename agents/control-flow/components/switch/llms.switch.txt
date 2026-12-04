@@ -1,0 +1,89 @@
+# sinwan/control-flow — Switch
+
+> Source: src/control-flow/components/switch/ (client.ts, hydrate.ts, index.ts, resolve.ts, ssr.ts) · Import: `sinwan/control-flow` · Types: dist/control-flow/components/switch/*.d.ts
+
+## Purpose
+
+Chooses one branch among several: the first `<Match>` whose `when` is truthy, or the `fallback`. The `if / else if / else` of JSX. The selected branch is kept while it stays selected, so its children are not remounted by unrelated changes.
+
+## API
+
+### `Switch<T>(props: SwitchProps<T>): SinwanElement` — public
+
+### `interface SwitchProps<T>` — public
+
+- `children?: SinwanNode | SinwanNode[]` — `<Match>` elements, in priority order (see Pitfalls for other children).
+- `fallback?: SinwanNode` — rendered when no branch matches.
+- `when?: Reactive<T | false | null | undefined>` — an optional gate: when present and falsy, the `fallback` renders without looking at the Matches.
+
+### `isSwitchElement(element)`, `SWITCH_TYPE` — internal
+
+### `renderSwitchBlock(element, block, parent, namespace, owner)` — internal (client.ts)
+
+### `selectSwitchBranch(element, expand?)`: `SwitchBranch` — internal (resolve.ts)
+
+Reads the `when` conditions and returns the selected branch: `{ key, value, usesValue, build }`. `key` identifies the branch (the Match element), `value` is its truthy `when`, `build()` creates the content (call it untracked).
+
+### `interface SwitchBranch`, `type ExpandComponent`, `asControlFlowElement(value)` — internal (resolve.ts)
+
+`ExpandComponent` turns a component child into what Switch inspects. `asControlFlowElement` returns what a component returned as a control-flow element, or `null`: it accepts the factory form (`Match(props)`, symbol tag) and the JSX form (`<Match>`, whose tag is the `Match` function), which it converts.
+
+### `resolveSwitchContent(element)`, `findTruthyMatch(nodes)` — internal (resolve.ts)
+
+The selected content, built at once (used by the server renderers and other primitives).
+
+### `resolveSwitchRenderNode(element)` — internal (ssr.ts); `hydrateSwitch(element, cursor)` — internal (hydrate.ts)
+
+## How it works
+
+**Client** (`client.ts`): one effect selects the branch (tracked: only the `when` reads) and builds its content untracked. If the same Match is selected with the same `when` value (`Object.is`), nothing happens. Otherwise the old content is unmounted and the new one mounted.
+
+Children are searched in order (`resolve.ts`): a `Match` is checked; `Show`, `Switch`, `For`, `Index`, `Key`, `Dynamic` and `Virtual` children are searched for Matches inside their current content. A component child is set up once (as a real component, under the right owner): if it returns a `Match` (a wrapper component, JSX or factory form), that Match is used; otherwise the component is itself a branch, rendered from that same setup. **Any other child (an element, text) is a branch that always matches.**
+
+**Server** (`ssr.ts`) and **Hydration** (`hydrate.ts`): the same selection, once; hydration then keeps it reactive.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { Switch, Match } from "sinwan/control-flow";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const count = signal(1);
+let manySetups = 0;
+const Many = cc(() => {
+  manySetups++;
+  return <b>many</b>;
+});
+
+const App = cc(() => (
+  <Switch fallback={<i>negative</i>}>
+    <Match when={count.value === 0}>zero</Match>
+    <Match when={count.value > 0}>
+      <Many />
+    </Match>
+  </Switch>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+count.value = 2; // same branch, same `when` (true): Many is kept
+await nextTick();
+console.log(root.textContent, manySetups); // "many" 1
+count.value = -1;
+await nextTick();
+console.log(root.textContent); // "negative"
+```
+
+## Pitfalls
+
+- **Only put `Match` elements (or components that return one) in a `Switch`.** A plain element or text child is a branch that always matches: `<Switch><h2>Title</h2><Match …/></Switch>` always renders the heading and never a Match. Put the heading outside. A trailing element works as a default, but `fallback` says it clearly.
+- **`when` should be a boolean unless the content uses the value.** The selected branch is rebuilt when its `when` value changes (`when={items.value.length}` rebuilds on every length change). SW201 warns in development when that rebuild was avoidable (a number, string or object `when` whose content does not receive the value).
+- Order matters: the first truthy Match wins.
+
+## Related
+
+- control-flow/components/match/llms.match.txt — the branches
+- control-flow/components/show/llms.show.txt — a single condition
+- DIAGNOSTICS.md (package root) — SW201

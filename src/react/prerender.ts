@@ -5,9 +5,8 @@ import type {
   PrerenderOptions,
   PrerenderResult,
   PrerenderToNodeStreamResult,
-  BootstrapScriptDescriptor,
 } from "./_types/static.ts";
-import { setRequestAbortSignal } from "./cache-signal.ts";
+import { bootstrapHtml } from "./_internal/shell.ts";
 
 /**
  * React-compatible `prerender` & `prerenderToNodeStream` — `[STATIC]`.
@@ -40,24 +39,21 @@ export async function prerender(
   node: ReactNode,
   options: PrerenderOptions = {},
 ): Promise<PrerenderResult> {
-  setRequestAbortSignal(options.signal ?? null);
-
   if (options.signal?.aborted) {
-    setRequestAbortSignal(null);
     throw options.signal.reason;
   }
 
   try {
     const html = await renderNodeToHydratableString(node as SinwanNode, {
       identifierPrefix: options.identifierPrefix,
+      signal: options.signal,
     });
 
     if (options.signal?.aborted) {
       throw options.signal.reason;
     }
 
-    const bootstrap = buildBootstrapString(options);
-    const fullHtml = html + bootstrap;
+    const fullHtml = html + bootstrapHtml(options);
 
     const encoder = new TextEncoder();
     const prelude = new ReadableStream<Uint8Array>({
@@ -71,8 +67,6 @@ export async function prerender(
   } catch (err) {
     options.onError?.(err);
     throw err;
-  } finally {
-    setRequestAbortSignal(null);
   }
 }
 
@@ -113,36 +107,4 @@ export async function prerenderToNodeStream(
     prelude: nodeStream as PrerenderToNodeStreamResult["prelude"],
     postponed: null,
   };
-}
-
-// ─── helpers ───────────────────────────────────────────────
-
-function buildBootstrapString(options: PrerenderOptions): string {
-  const parts: string[] = [];
-  if (options.bootstrapScriptContent) {
-    parts.push(`<script>${options.bootstrapScriptContent}</script>`);
-  }
-  for (const s of options.bootstrapScripts ?? []) {
-    parts.push(scriptTag(s, false));
-  }
-  for (const s of options.bootstrapModules ?? []) {
-    parts.push(scriptTag(s, true));
-  }
-  return parts.join("");
-}
-
-function scriptTag(
-  s: string | BootstrapScriptDescriptor,
-  module: boolean,
-): string {
-  const src = typeof s === "string" ? s : s.src;
-  const integrity =
-    typeof s === "object" && s.integrity ? ` integrity="${s.integrity}"` : "";
-  const crossOrigin =
-    typeof s === "object" && s.crossOrigin
-      ? ` crossorigin="${s.crossOrigin}"`
-      : "";
-  const typeAttr = module ? ` type="module"` : "";
-  const asyncAttr = module ? "" : ` async=""`;
-  return `<script src="${src}"${typeAttr}${asyncAttr}${integrity}${crossOrigin}></script>`;
 }

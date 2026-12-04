@@ -1,0 +1,63 @@
+# sinwan/reactivity — batch
+
+> Source: src/reactivity/batch.ts · Import: `sinwan/reactivity` · Types: dist/reactivity/batch.d.ts
+
+## Purpose
+
+`batch` groups several signal writes and then flushes the effects **synchronously**, once, at the end. Effects that depend on several of the written signals run a single time, and when `batch` returns, the effects (and the DOM) are up to date.
+
+## API
+
+### `batch<T>(fn: () => T): T` — public
+
+Runs `fn` and returns its result. When the outermost `batch` ends (nested calls are counted), it calls `flushSync()`. If `fn` throws, the flush still happens, then the error is rethrown.
+
+### `isBatching(): boolean` — internal
+
+True inside a `batch` call. Not exported from `sinwan/reactivity`.
+
+## How it works
+
+Writes inside `fn` queue effects as usual (llms.scheduler.txt). `batch` does not hold them back; its value is the synchronous `flushSync()` at the end of the outermost call, instead of waiting for the microtask. Without `batch`, writes in one synchronous block are already merged into one microtask flush; `batch` makes that flush happen before the function returns.
+
+## Examples
+
+```ts
+import { signal, effect, batch } from "sinwan/reactivity";
+
+const first = signal("Ada");
+const last = signal("Lovelace");
+const seen: string[] = [];
+effect(() => {
+  seen.push(`${first.value} ${last.value}`);
+});
+
+batch(() => {
+  first.value = "Grace";
+  last.value = "Hopper";
+});
+console.log(seen); // ["Ada Lovelace", "Grace Hopper"]: one run, already done
+```
+
+```ts
+import { signal, batch } from "sinwan/reactivity";
+
+const total = signal(0);
+const result = batch(() => {
+  total.value = 10;
+  return total.value * 2;
+});
+console.log(result); // 20
+```
+
+## Pitfalls
+
+- **`batch` is not needed to avoid double renders**: writes in the same synchronous block already produce one flush. Use it when you need the effects done when the call returns (tests, measuring the DOM right after).
+- **Effects run inside `batch`'s return**, so a slow effect makes `batch` slow.
+- **An effect that writes its own dependency still loops inside `batch`** (the end of `batch` is a `flushSync`): it runs 11 times and stays queued, SW208 in development (froze the page before 2.6.1). See llms.effect.txt.
+- Reads inside `fn` are tracked if `batch` is called inside an effect; wrap in `untrack` if that is not wanted.
+
+## Related
+
+- reactivity/llms.scheduler.txt — `flushSync`, `nextTick`
+- reactivity/llms.effect.txt

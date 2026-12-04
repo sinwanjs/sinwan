@@ -1,0 +1,44 @@
+# sinwan/react — flush-sync
+
+> Source: src/react/flush-sync.ts · Import: `sinwan/react` · Types: dist/react/flush-sync.d.ts
+
+## Purpose
+
+`flushSync(fn)` runs `fn`, then applies every pending update to the DOM now instead of in the next microtask, for code that must read the DOM right after a change (measure, focus, scroll).
+
+## API
+
+### `flushSync(): void` / `flushSync<R>(fn: () => R): R` — public
+
+Calls `fn` (if given), then flushes the effect queue; returns `fn`'s result. Throws `[sinwan/react] flushSync cannot run on the server…` when there is no DOM.
+
+## How it works
+
+`flushSync()` from the scheduler (reactivity/llms.scheduler.txt) after the callback. The scheduler's own `flushSync` (from `sinwan/reactivity`) takes no callback: write the update first, then call it.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, flushSync, useState } from "sinwan/react";
+
+let addItem!: (item: string) => void;
+function List() {
+  const [items, setItems] = useState(["a"]);
+  addItem = (item) => setItems([...items(), item]);
+  return <ul>{items().map((item) => <li>{item}</li>)}</ul>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<List />);
+flushSync(() => addItem("b"));
+console.log(el.querySelectorAll("li").length); // 2
+```
+
+## Pitfalls
+
+- It throws on the server (React's does nothing there): guard calls in code shared with the server.
+
+## Related
+
+- reactivity/llms.scheduler.txt — `flushSync`, `nextTick`

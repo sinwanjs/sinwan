@@ -1,0 +1,59 @@
+# sinwan/common — escaper
+
+> Source: src/common/escaper.ts · Import: `sinwan/component` (all exports) · Types: dist/common/escaper.d.ts
+
+## Purpose
+
+HTML escaping for server rendering and anywhere a value is written into HTML: `escapeHtml` makes a value safe as HTML text or attribute value; `safeHtml` marks a string as trusted HTML that must not be escaped (it is inserted as is, on the server and in the browser).
+
+## API
+
+### `escapeHtml(value: unknown): string` — public
+
+- `null`, `undefined`, booleans → `""`; numbers → `String(value)`.
+- A trusted string (`HtmlEscapedString`, from `safeHtml`/`raw`) → its HTML unchanged.
+- Anything else → `String(value)` with `&`, `<`, `>`, `"`, `'` escaped. On Bun this is the native `Bun.escapeHTML` (writes `'` as `&#x27;`); elsewhere a portable version (writes `&#39;`).
+
+### `safeHtml(html: string): HtmlEscapedString` — public
+
+Marks `html` as trusted: renderers write it without escaping (server), parse and insert it (client), and hydration finds its nodes (`<!--sinwan-h-->` markers, hydration/llms.markers.txt). Same as `raw`.
+
+### `isSafeHtml(value: unknown): value is HtmlEscapedString` — public
+
+Whether `value` was marked with `safeHtml`/`raw`.
+
+### `HtmlEscapedString`, `raw` — public (re-exports)
+
+From the JSX runtime (jsx/llms.jsx-runtime.txt): the class of trusted strings (`.value` is the HTML) and the function that makes one.
+
+## How it works
+
+A fast check skips strings with nothing to escape. `HtmlEscapedString` instances are recognized with `instanceof`.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { escapeHtml, isSafeHtml, safeHtml } from "sinwan/component";
+import { renderToString } from "sinwan/server";
+
+const comment = `<img src=x onerror="alert(1)"> & more`;
+console.log(escapeHtml(comment)); // &lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; more
+console.log(JSON.stringify([escapeHtml(null), escapeHtml(false), escapeHtml(0)])); // ["","","0"]
+
+const badge = safeHtml("<b>New</b>"); // trusted: written as HTML
+console.log(isSafeHtml(badge), escapeHtml(badge)); // true <b>New</b>
+console.log(await renderToString(<p>{comment} {badge}</p>));
+// <p>&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; more <b>New</b></p>
+```
+
+## Pitfalls
+
+- **`safeHtml` disables escaping**: never pass user input to it (that is an XSS hole). JSX already escapes text and attribute values; you rarely need `escapeHtml` yourself.
+- The quote escape differs by runtime (`&#x27;` on Bun, `&#39;` elsewhere): compare escaped strings only within one runtime (snapshot tests).
+
+## Related
+
+- jsx/llms.jsx-runtime.txt — `raw`, `HtmlEscapedString`
+- server/llms.attribute-utils.txt — attribute serialization
+- hydration/llms.markers.txt — `sinwan-h` markers

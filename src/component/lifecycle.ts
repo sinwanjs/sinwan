@@ -58,9 +58,9 @@ export function onUpdated(fn: () => void): void {
 }
 
 /**
- * Register a callback that fires when the component's effects are disposed.
- * Unlike onUnmounted, this also fires during Activity soft-hide when effects
- * are cleaned up but the DOM is preserved.
+ * Register a callback that fires when the component's effects are torn down:
+ * on unmount (after onUnmounted, even if the component never finished
+ * mounting) and when an Activity soft-hides it (onUnmounted fires then too).
  */
 export function onDispose(fn: () => void): void {
   const instance = getCurrentInstance();

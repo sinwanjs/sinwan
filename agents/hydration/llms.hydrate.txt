@@ -1,0 +1,98 @@
+# sinwan/hydration — hydrate
+
+> Source: src/hydration/hydrate.ts · Import: `sinwan/hydration` · Types: dist/hydration/hydrate.d.ts
+
+## Purpose
+
+Takes over server-rendered HTML in the browser. `hydrate(App, container, props)` runs the same components as the server, against the DOM that is already there: it keeps the server's nodes and attaches signals, events and refs to them, instead of building new DOM like `mount`. Use it on the HTML from a hydratable server renderer (`renderToHydratableString`, `renderShell`, the hydratable streams).
+
+## API
+
+### `hydrate(component, container, props?, options?): AppInstance` — public
+
+- `component: SinwanComponent` — the root component, the same one the server rendered.
+- `container: Element` — the element whose children are the server HTML (for `renderShell`, the `#app` container).
+- `props?: Record<string, unknown>` — the same props as on the server (default `{}`). With `renderShell`, read them from `<script data-sinwan-props>`.
+- `options.identifierPrefix?: string` — the prefix given to the server renderer, for `useId`.
+- `options.errors?: RootErrorHandlers` — the root's error callbacks (component/llms.instance.txt), including `recoverable` for a hydration mismatch; `hydrateRoot`'s error options (react/llms.hydrate-root.txt).
+- `options.adapter?: HydrationAdapter` — a custom marker format (llms.adapter.txt); default `DEFAULT_HYDRATION_ADAPTER`.
+
+Returns an `AppInstance` (`{ root, unmount(), _instance }`, renderer/llms.types.txt). After the walk it fires `onMounted` (children first) and then `onHydrated` hooks; an async component fires them when its content is hydrated. `unmount()` fires the unmount hooks, stops the effects created in component bodies, tears down bindings and **empties the container**.
+
+**Hydrating a container twice** returns the app already there (its server markers are used up; SW211 in development), so a client module that calls `hydrate` itself plus `renderShell`'s boot script hydrate once. If the container's content was replaced since (new server HTML), the old app is disposed and the new HTML is hydrated.
+
+### `hydrateApp(component, container, props?, options?, idPath?): AppInstance` — internal
+
+`hydrate`, with the root's `useId` tree position: `hydrateIslands` passes the island's position from the server (`data-sinwan-island-path`).
+
+If the root component throws during setup or hydration, the error goes to its `onError` or is logged ("[Sinwan] Unhandled component error"), the server HTML stays as it is (static), and the returned `unmount` does nothing.
+
+## How it works
+
+1. A root component instance is created (tree position `"0"`, so `useId` matches the server) and made current; hydration mode is switched on, so compiled JSX returns its template definition and values instead of building DOM.
+2. The component's setup runs once (signals, effects, hooks, `provide`/`inject`), exactly as in `mount`: its signal reads are not tracked, and its effects belong to the instance.
+3. The walker (llms.walk.txt) goes through the result and the container's children together: each compiled template is matched node by node with the server DOM and its slots bound in place; `<!--sinwan-t:N-->` markers become reactive text; event handlers are attached and `data-sinwan-ev` / `data-sinwan-id` attributes removed; control-flow components hydrate their current branch; islands are hydrated in their wrapper; async components keep their server nodes (between `<!--sinwan-a-->` markers) and hydrate them when their promise resolves.
+4. Hydration mode is switched off and the hooks fire.
+
+A part whose server HTML does not match what the client renders is rendered again on the client and swapped in (warning SW210 in development); the rest keeps its nodes.
+
+## Examples
+
+```tsx
+// client.tsx — the browser, with the server's HTML in the page
+import { cc } from "sinwan/component";
+import { useFetch } from "sinwan/hook";
+import { hydrate } from "sinwan/hydration";
+import { signal, nextTick } from "sinwan/reactivity";
+
+// The same components as on the server.
+const Profile = cc(() => {
+  const { data } = useFetch("/api/users/2").json<{ name: string }>();
+  return <p>{data.value?.name ?? "loading"}</p>;
+});
+const Counter = cc<{ start: number }>(({ start }) => {
+  const count = signal(start);
+  return <button onclick={() => count.value++}>Count: {count.value}</button>;
+});
+const App = cc(() => <main><Profile /><Counter start={2} /></main>);
+
+// What the server sent (renderToHydratableString(App, {}, { baseUrl, out }) plus the data script).
+document.body.innerHTML =
+  '<div id="app"><main><p><!--sinwan-t:0-->Grace<!--/sinwan-t--></p><button data-sinwan-ev="click:0">Count: <!--sinwan-t:1-->2<!--/sinwan-t--></button></main></div>' +
+  '<script id="__SINWAN_DATA__" type="application/json">{"fetchData":{"GET:/api/users/2":{"data":{"id":"2","name":"Grace"},"statusCode":200,"error":null}}}</script>';
+
+let requests = 0;
+const realFetch = globalThis.fetch;
+globalThis.fetch = ((...args: Parameters<typeof fetch>) => (requests++, realFetch(...args))) as typeof fetch;
+
+const container = document.getElementById("app")!;
+const button = container.querySelector("button")!;
+const app = hydrate(App, container);
+button.click();
+await nextTick();
+console.log(container.textContent, button === container.querySelector("button"), requests);
+// "GraceCount: 3" true 0  (server nodes kept, event attached, no request: the data came from the page)
+app.unmount();
+console.log(JSON.stringify(container.innerHTML)); // ""
+```
+
+## Pitfalls
+
+- **Same component, same props, same data** as the server. Different output (a date, `Math.random()`, `typeof window` checks in the body, a different `useFetch` result) is a mismatch: that part is rendered again (SW210 in development), losing its server nodes. Put client-only values in `onMounted`/`onClient`.
+- **Hydrate output of a hydratable renderer.** `renderToString` HTML has no markers: reactive text and events are not found.
+- **Do not `mount` server HTML**: `mount` empties the container and renders from scratch.
+- **Async components and `Suspense`**: the server nodes of an async component stay on screen and are hydrated in place when its promise resolves (no fallback, no flash). The component's `onMounted`/`onHydrated` run then. This needs the `<!--sinwan-a-->` markers the hydratable renderers write: HTML from elsewhere without them stays static (SW212 in development).
+- **Islands inside a hydrated page are hydrated** too, each as its own app (no `provide()` from the page); a later `hydrateIslands` call skips them.
+- **`useId` matches the server** for the same component tree and `identifierPrefix` (ids are tree positions). Two different apps on one page need different prefixes.
+- **On the jsx path (non-compiled elements) the walker does not check tag names**: a different element at the same position is adopted as is.
+- `unmount()` empties the container, unlike leaving the server HTML in place.
+- Before 2.6.1: async components without `Suspense` stayed static and logged "Unhandled component error: [object Promise]"; inside `Suspense` their content was rendered again (SW210 in development); islands stayed static; `useId` values drifted on a long-running server; effects created in component bodies kept running after `unmount()`; hydrating twice broke the content; a signal read in a component body was tracked by the surrounding control-flow block (changing it rendered the block again, unlike `mount`).
+
+## Related
+
+- hydration/llms.index.txt — the `sinwan/hydration` entry, `getSinwanData`
+- hydration/llms.walk.txt — how nodes are matched, mismatch fallback
+- hydration/llms.islands.txt — partial hydration
+- server/llms.hydration-markers.txt — the server side
+- renderer/llms.mount.txt — `mount`, for client-only apps
+- component/llms.lifecycle.txt — `onHydrated`, `onClient`

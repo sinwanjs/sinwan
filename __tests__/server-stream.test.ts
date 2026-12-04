@@ -17,6 +17,7 @@ import {
 } from "../src/component/control-flow.ts";
 import { raw, HtmlEscapedString } from "../src/common/escaper.ts";
 import { island } from "../src/component/island.ts";
+import { renderNodeToHydratableString } from "../src/server/hydration-markers.ts";
 import {
   streamPage,
   streamHydratablePage,
@@ -530,7 +531,8 @@ describe("streamHydratableNodeToController", () => {
 
   it("handles HtmlEscapedString node", async () => {
     const html = await collectStream(streamHydratableNode(raw("<b>x</b>")));
-    expect(html).toBe("<b>x</b>");
+    // Markers tell hydration how many nodes the trusted HTML produced (2.6.1).
+    expect(html).toBe("<!--sinwan-h--><b>x</b><!--/sinwan-h-->");
   });
 
   it("handles signal node with markers", async () => {
@@ -1256,11 +1258,12 @@ describe("stream remaining control-flow and getters", () => {
     expect(html).toBe("<span>a</span><span>b</span>");
   });
 
-  it("streams hydratable 0-arity getters with text markers", async () => {
+  it("streams hydratable 0-arity getters with block markers, like the string renderer", async () => {
     const html = await collectStream(
       streamHydratableNode((() => "plain") as any),
     );
-    expect(html).toContain("<!--sinwan-t:0-->");
+    expect(html).toBe(await renderNodeToHydratableString((() => "plain") as any));
+    expect(html).toContain("<!--sinwan-r-->");
     expect(html).toContain("plain");
   });
 

@@ -63,6 +63,17 @@ export interface FormStatusPending {
 }
 export type FormStatus = FormStatusNotPending | FormStatusPending;
 
+/**
+ * What `useFormStatus` returns: the status of the form around the component,
+ * each field as a state getter (pass it whole to JSX, or call it).
+ */
+export interface FormStatusGetters {
+  pending: StateGetter<boolean>;
+  data: StateGetter<FormData | null>;
+  method: StateGetter<string | null>;
+  action: StateGetter<string | ((formData: FormData) => void | Promise<void>) | null>;
+}
+
 export type ActionStateAction<S, P> = (
   state: Awaited<S>,
   payload: P,

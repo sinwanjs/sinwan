@@ -73,4 +73,11 @@ await run(
 console.log("🔗  writing entry shims");
 await run(["bun", "run", SHIMS_SCRIPT], "make-shims");
 
+// ─── 7. Agent doc pointers in .d.ts (agents/, see scripts/agents-map.ts) ─
+console.log("🧭  writing agent doc pointers");
+await run(
+  ["bun", "run", `${ROOT}/scripts/write-agent-pointers.ts`],
+  "write-agent-pointers",
+);
+
 console.log("✅  build complete → dist/ (ESM only)");

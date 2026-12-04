@@ -383,10 +383,10 @@ describe("enhanceTitle", () => {
     expect(el.props.itemProp).toBe("name");
   });
 
-  it("throws when multiple non-text children are provided", () => {
+  it("throws when element children are provided", () => {
     expect(() =>
       jsx("title", { children: [jsx("span", {}, "a"), jsx("span", {}, "b")] }),
-    ).toThrow("single string of text");
+    ).toThrow("must only contain text");
   });
 
   it("sets text content from string child", () => {

@@ -1,0 +1,103 @@
+# sinwan/hook — use-web-rtc
+
+> Source: src/hook/use-web-rtc.ts · Import: `sinwan/hook` · Types: dist/hook/use-web-rtc.d.ts
+
+## Purpose
+
+One-to-one calls (audio, video, screen share) and peer-to-peer messages and files over an `RTCPeerConnection`, as signals. You bring the signaling (how the two peers exchange offers, answers and ICE candidates): any `SignalingChannel`, or `webSocketSignaling` on top of `useWebSocket`. Negotiation follows the "perfect negotiation" pattern, so either side can start or renegotiate.
+
+## API
+
+### `useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn` — public
+
+### `interface UseWebRTCOptions` — public
+
+- `signaling: SignalingChannel` (required).
+- `polite` (default `false`) — when both sides offer at once, the polite side yields. **Exactly one side must be polite** (for example the callee).
+- `configuration: RTCConfiguration` — ICE servers. Add STUN/TURN servers to connect across networks (none are set by default).
+- `dataChannels` (default `true`) — open the message and file channels.
+- `files: FileTransferOptions | false` (llms.transfer.txt).
+- `autoClose` (default `true`) — hang up when the calling component unmounts.
+- `RTCPeerConnection`, `mediaDevices` — other implementations (tests, polyfills).
+
+### `interface UseWebRTCReturn` — public
+
+- Signals: `callState: Signal<CallState>`, `connectionState` (the peer connection's), `peer`, `localStream`, `remoteStream`, `remoteTracks`, `audioEnabled`, `videoEnabled`, `isScreenSharing`, `channelOpen`, `data` (the last message), `error`, `transfers`.
+- `start(media?)` — opens local media (constraints, or a `MediaStream` you own; `null`/omitted: data channels only), then offers. `false` when the media could not be opened or a call is already running.
+- `answer(media?)` — answers a ringing call. `reject(reason?)` — declines it. `hangUp(reason?)` — ends the call on both sides and stops the local tracks it opened.
+- Media: `setAudioEnabled`, `setVideoEnabled`, `toggleAudio`, `toggleVideo`, `shareScreen(options?)`, `stopScreenShare()`, `switchDevice(kind, deviceId)`.
+- Data: `send(message): boolean` (`false` when the channel is not open), `sendJson(value)`, `sendFile(blob, meta?)`, `cancelTransfer(id)`, `clearTransfers()`.
+- Events: `onIncoming` (an offer arrived while idle: the call is ringing), `onMessage`, `onFile`, `onRemoteHangUp(reason)`.
+
+### `type CallState` — public
+
+`"idle"` → `start()` → `"calling"` → `"connected"`; the other side: an offer → `"ringing"` → `answer()` → `"connecting"` → `"connected"`. `"reconnecting"` while the connection is disconnected (one ICE restart is tried), `"failed"` when it fails, `"ended"` after `hangUp`/`reject` or the other side's hang-up. A new `start()` is allowed from `idle`, `ended` and `failed`.
+
+### `interface SignalingChannel` — public
+
+`{ send(signal: RTCSignal): void; onSignal(handler): () => void }`.
+
+### `type RTCSignal` — public; `isRTCSignal(value): value is RTCSignal` — public
+
+`{ type: "description", description }`, `{ type: "candidate", candidate }` or `{ type: "bye", reason? }`. `isRTCSignal` validates untrusted input (what arrives from a server).
+
+### `webSocketSignaling(socket, options?): SignalingChannel` — public; `interface WebSocketSignalingOptions` — public
+
+Uses a `useWebSocket` connection: sends `encode(signal)` as JSON (default `{ type: "rtc", signal }`; add `to`, `room`, … in `encode`), and passes incoming messages that `decode` turns into a valid `RTCSignal`.
+
+### `type DataChannelMessage = string | ArrayBuffer | Blob` — public
+
+## How it works
+
+Signals are handled one at a time, in arrival order. An offer while idle (or ended) is kept and the call rings; `answer()` creates the peer connection, applies the offer and answers. ICE candidates that arrive before the remote description are queued. Data channels are negotiated (same ids on both sides), so either side can send once `channelOpen` is true. `hangUp` sends `bye`, closes the connection and the channels, and stops the media it opened (not a stream you passed in).
+
+## Examples
+
+```ts
+import { useWebRTC, type RTCSignal, type SignalingChannel } from "sinwan/hook";
+
+// Two peers in one page. In an app, signaling goes through your server
+// (webSocketSignaling(useWebSocket(…))); here it is an in-memory pipe.
+function pipe(): [SignalingChannel, SignalingChannel] {
+  const handlers = [new Set<(signal: RTCSignal) => void>(), new Set<(signal: RTCSignal) => void>()];
+  const side = (me: 0 | 1): SignalingChannel => ({
+    send: (signal) => queueMicrotask(() => handlers[1 - me]!.forEach((handle) => handle(structuredClone(signal)))),
+    onSignal: (handle) => {
+      handlers[me]!.add(handle);
+      return () => handlers[me]!.delete(handle);
+    },
+  });
+  return [side(0), side(1)];
+}
+
+const [toCallee, toCaller] = pipe();
+const caller = useWebRTC({ signaling: toCallee });
+const callee = useWebRTC({ signaling: toCaller, polite: true });
+
+callee.onIncoming(() => void callee.answer(null)); // data only (no camera)
+callee.onMessage((message) => console.log("callee got", message)); // callee got hello
+
+await caller.start(null);
+await new Promise((resolve) => setTimeout(resolve, 20));
+console.log(caller.callState.value, callee.callState.value, caller.channelOpen.value); // "connected" "connected" true
+caller.send("hello");
+await new Promise((resolve) => setTimeout(resolve, 20));
+caller.hangUp();
+await new Promise((resolve) => setTimeout(resolve, 20));
+console.log(callee.callState.value); // "ended"
+```
+
+## Pitfalls
+
+- **Exactly one side must be `polite`.** Two impolite peers that offer at once both ignore each other's offer.
+- **Add STUN/TURN servers** (`configuration: { iceServers: […] }`) for calls outside one network; none are set by default.
+- **Validate signaling input**: `webSocketSignaling` already drops anything that is not a valid `RTCSignal`; with your own channel, check with `isRTCSignal`.
+- `start()`/`answer()` ask for the camera and microphone when you pass constraints: call them from a user action, and expect `false` (and `error`) when the user refuses.
+- `send` returns `false` until `channelOpen` is true.
+- Outside a component, nothing hangs up for you: call `hangUp()`.
+
+## Related
+
+- hook/llms.use-web-socket.txt — the usual signaling transport
+- hook/llms.use-user-media.txt — media without a call
+- hook/llms.transfer.txt — files over the data channel

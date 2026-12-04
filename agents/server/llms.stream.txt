@@ -1,0 +1,82 @@
+# sinwan/server — stream
+
+> Source: src/server/stream.ts · Import: `sinwan/server` · Types: dist/server/stream.d.ts
+
+## Purpose
+
+Server rendering as a `ReadableStream<Uint8Array>` (UTF-8 HTML), to pass straight to `new Response(stream)`. `streamPage` gives static HTML like `renderToString`; `streamHydratablePage` and `streamHydratableNode` give the hydratable HTML of `renderToHydratableString`. The bytes are the same as the string renderers'; the difference is that everything before a slow part is sent before that part is done.
+
+## API
+
+### `streamPage<D>(page: SinwanComponent<D>, data: D, options?: ServerRenderOptions): ReadableStream<Uint8Array>` — public
+
+Streams `page` with `data` as props, without markers. Takes the component itself, not a registered page name.
+
+### `streamHydratablePage(component, props?, options?: ServerRenderOptions): ReadableStream<Uint8Array>` — public
+
+Streams `component` with hydration markers. Takes the component itself, despite the name (`renderToHydratablePage` is the one that takes a page name).
+
+### `streamHydratableNode(node: SinwanNode, options?: ServerRenderOptions, hooks?: { onBoundary?: () => void }): ReadableStream<Uint8Array>` — public
+
+The same for a JSX tree, under a hidden root instance. `hooks.onBoundary` (internal) is called each time the stream reaches a `<Suspense>` element: the `sinwan/react` stream renderers use it as the end of React's "shell".
+
+`options` (llms.component.txt): `identifierPrefix`, `baseUrl`, `out` (filled when the stream ends). Components wait for their `useFetch` requests, as in the string renderers.
+
+### `streamHydratableElement(element, scope, isComponentRoot): Promise<void>`, `HydratableStreamContext`, `renderStream(options, run)`, `streamHydratableComponentInto(component, props, render, write)` — internal
+
+The writer: `HydratableStreamContext` is `{ owner, render, markers, write }` (`markers: null` for static HTML). `renderStream` makes a stream around one server render and tears the render down when the stream ends, fails or is cancelled; `streamHydratableComponentInto` writes a component into an existing render (used by `streamShell`).
+
+Errors: a throw anywhere in the tree (outside an `ErrorBoundary`) errors the stream (`controller.error`); bytes already sent stay sent. Cancelling the stream (the client went away) stops the render at its next write and disposes it.
+
+## How it works
+
+The writer walks the tree in document order and writes each piece as soon as it is known: an element's open tag, then its children, then the close tag; a compiled template's static HTML up to its first child slot, then that slot, then the HTML up to the next one. Async components, `Suspense` content and components waiting for `useFetch` are awaited where they stand, after everything before them has been sent. A `<select>` (to mark its options), a `<title>` and a `<textarea>` (text-only content) are rendered whole, then written. Head elements stay where they appear (streams do not hoist them). An `ErrorBoundary` is rendered whole before it is written, so a child that fails halfway cannot leave half its content next to the fallback. `Virtual` rows are streamed one by one.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cc } from "sinwan/component";
+import { streamHydratablePage, streamPage } from "sinwan/server";
+
+const Slow = cc(async () => {
+  await Bun.sleep(50); // a slow query
+  return <p>slow part</p>;
+});
+const App = cc(() => (
+  <main>
+    <h1>Title</h1>
+    <Slow />
+  </main>
+));
+
+// In a Bun.serve handler:
+const response = new Response(streamHydratablePage(App), {
+  headers: { "content-type": "text/html; charset=utf-8" },
+});
+console.log(await response.text());
+// <main><h1>Title</h1><!--sinwan-a--><p>slow part</p><!--/sinwan-a--></main>
+
+const start = performance.now();
+const chunks: string[] = [];
+for await (const chunk of streamPage(App, {})) {
+  chunks.push(`${performance.now() - start < 50 ? "early" : "late"}: ${new TextDecoder().decode(chunk)}`);
+}
+console.log(chunks); // ["early: <main><h1>Title</h1>", "late: <p>slow part</p>", "late: </main>"]
+```
+
+## Pitfalls
+
+- **Set the content type** on the `Response` (`text/html; charset=utf-8`); the stream is bytes.
+- **An error after the first chunk cannot change the status code**: the client receives a truncated page. Wrap risky parts in `ErrorBoundary` (rendered whole, then sent).
+- **`Suspense` never streams its fallback**: the content is awaited in place (what comes before it is already sent).
+- **`out.fetchData` is complete only when the stream ends.** To put the data in the page, use `streamShell`, which writes it after the body (llms.shell.txt).
+- Before 2.6.1: a compiled page was sent in one chunk after everything had resolved; streams did not wait for `useFetch`; `streamPage` threw on setup-only APIs; a hydratable getter child was written with different markers than the string renderer; an `ErrorBoundary` whose child failed late sent part of its content before the fallback.
+
+## Related
+
+- server/llms.index.txt — which renderer to use
+- server/llms.component.txt — how components run, the shared options
+- server/llms.renderer.txt — `renderToString`, the same static output
+- server/llms.hydration-markers.txt — the same hydratable output
+- server/llms.shell.txt — `streamShell`, a streamed document

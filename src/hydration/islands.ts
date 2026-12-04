@@ -8,6 +8,8 @@
  * component in `registry` by `data-sinwan-island="<name>"`, deserialises
  * its `data-sinwan-island-props`, and calls `hydrate(Component, el, props)`
  * to make that island interactive — without touching the rest of the page.
+ * Islands that are already live are skipped, so calling it again (for new
+ * content) is safe.
  *
  * Islands are produced by `island(Component, { name })` on the server. Each
  * island carries an independent hydration marker counter, so they can be
@@ -16,17 +18,26 @@
 
 import type { SinwanComponent } from "../types.ts";
 import type { AppInstance } from "../renderer/types.ts";
-import { hydrate } from "./hydrate.ts";
-import { ISLAND_ATTR, ISLAND_PROPS_ATTR } from "../component/island.ts";
+import { hydrateApp } from "./hydrate.ts";
+import {
+  ISLAND_ATTR,
+  ISLAND_PATH_ATTR,
+  ISLAND_PROPS_ATTR,
+  isIslandHydrated,
+  markIslandHydrated,
+} from "../component/island.ts";
 
 export type IslandRegistry = Record<string, SinwanComponent<any>>;
 
 export interface HydrateIslandsOptions {
   /**
    * Optional callback invoked when an island name has no entry in the
-   * registry. Defaults to a `console.warn` in development.
+   * registry. Defaults to a `console.warn` in development (nothing in
+   * production).
    */
   onMissing?: (name: string, element: Element) => void;
+  /** Prefix for `useId` values (the one given to the server renderer). */
+  identifierPrefix?: string;
   /**
    * Optional callback invoked when props JSON fails to parse. Defaults to a
    * `console.error`. The island is skipped on parse failure.
@@ -60,10 +71,12 @@ export function hydrateIslands(
   const onMissing =
     options.onMissing ??
     ((name) => {
-      // eslint-disable-next-line no-console
-      console.warn(
-        `[sinwan] island "${name}" has no matching component in the registry — skipping.`,
-      );
+      if (typeof __DEV__ !== "undefined" && __DEV__) {
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[sinwan] island "${name}" has no matching component in the registry — skipping.`,
+        );
+      }
     });
   const onError =
     options.onError ??
@@ -78,6 +91,8 @@ export function hydrateIslands(
   elements.forEach((el: Element) => {
     const name = el.getAttribute(ISLAND_ATTR);
     if (!name) return;
+    // Already live (hydrated by an earlier call, by `hydrate`, or mounted).
+    if (isIslandHydrated(el)) return;
 
     const component = registry[name];
     if (!component) {
@@ -96,7 +111,14 @@ export function hydrateIslands(
       }
     }
 
-    const instance = hydrate(component, el, props);
+    const instance = hydrateApp(
+      component,
+      el,
+      props,
+      { identifierPrefix: options.identifierPrefix },
+      el.getAttribute(ISLAND_PATH_ATTR) ?? undefined,
+    );
+    markIslandHydrated(el);
     hydrated.push({ name, element: el, instance });
   });
 

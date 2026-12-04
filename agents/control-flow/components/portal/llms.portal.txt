@@ -1,0 +1,77 @@
+# sinwan/control-flow — Portal
+
+> Source: src/control-flow/components/portal/ (client.ts, hydrate.ts, index.ts, ssr.ts) · Import: `sinwan/control-flow` · Types: dist/control-flow/components/portal/*.d.ts
+
+## Purpose
+
+Renders its children somewhere else in the document (a modal root, `document.body`, a toolbar slot) while they stay part of the component tree: same owner, `inject` context, lifecycle and reactivity as if they were in place.
+
+## API
+
+### `Portal(props: PortalProps): SinwanElement` — public
+
+### `interface PortalProps` — public
+
+- `mount?: Reactive<Node | string | (() => Node | null) | null | undefined>` — the target: an element, a CSS selector, or a function returning an element. Default `document.body`.
+- `children?: SinwanNode`.
+
+### `isPortalElement(element)`, `PORTAL_TYPE` — internal
+
+### `renderPortal(element, parent, anchor, namespace)` — internal (client.ts)
+
+Mounts a comment placeholder in place and the children into the target (before a target anchor comment).
+
+### `resolvePortalTarget(value): Node | null` — internal (client.ts)
+
+`null`/`undefined` → `document.body`; a string → `document.querySelector` (SW204 when nothing matches); a function → its result; a node → itself.
+
+### `renderPortalElement(element): string` — internal (ssr.ts); `hydratePortal(element, cursor)` — internal (hydrate.ts)
+
+## How it works
+
+**Client** (`client.ts`): one effect resolves the target. When the target changes, the children are unmounted from the old target and mounted into the new one (a remount). Children are rendered untracked, under the owner component. Unmounting the portal removes the children from the target.
+
+**Server** (`ssr.ts`): **portals render nothing on the server.** **Hydration** (`hydrate.ts`): there is nothing to attach, so the children are mounted fresh into the target, as on the client.
+
+Importing `Portal` also installs the `For` portal-order sync (llms.for.txt).
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { Portal, Show } from "sinwan/control-flow";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const modalRoot = document.body.appendChild(document.createElement("div"));
+modalRoot.id = "modals";
+const open = signal(false);
+
+const App = cc(() => (
+  <main>
+    <button onclick={() => (open.value = true)}>open</button>
+    <Show when={open.value}>
+      <Portal mount="#modals">
+        <dialog open>Hello</dialog>
+      </Portal>
+    </Show>
+  </main>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+root.querySelector("button")!.click();
+await nextTick();
+console.log(modalRoot.textContent, root.textContent); // "Hello" "open"
+```
+
+## Pitfalls
+
+- **The target must exist when the portal mounts.** A selector is looked up when the portal renders; if nothing matches, the content is rendered nowhere (SW204). Create the target element first, or pass the element.
+- **Nothing is server-rendered**: content in a portal appears only after hydration (no SEO, a flash on load). Keep important content out of portals.
+- Changing `mount` remounts the children.
+
+## Related
+
+- control-flow/components/for/llms.for.txt — portals inside list rows keep their order
+- DIAGNOSTICS.md (package root) — SW204

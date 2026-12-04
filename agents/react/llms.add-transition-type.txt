@@ -1,0 +1,47 @@
+# sinwan/react — add-transition-type
+
+> Source: src/react/add-transition-type.ts · Import: `sinwan/react` · Types: dist/react/add-transition-type.d.ts
+
+## Purpose
+
+`addTransitionType("navigate")` labels the current transition, so code that animates (a view transition) can pick an animation by type. Sinwan records the labels and lets you read them; it uses them for nothing itself.
+
+## API
+
+### `addTransitionType(type: string): void` — public
+
+Adds `type` to the active set (even outside a transition).
+
+### `getActiveTransitionTypes(): ReadonlySet<string>` — public
+
+The set of labels added since it was last cleared. The same `Set` object every time (it changes in place).
+
+### `clearTransitionTypes(): void` — public
+
+Empties the set. `startTransition` and `useTransition`'s `startTransition` call it when a new (non-nested) transition starts.
+
+## How it works
+
+One module-level `Set`, global to the realm.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { addTransitionType, getActiveTransitionTypes, startTransition } from "sinwan/react";
+
+startTransition(() => addTransitionType("back"));
+console.log([...getActiveTransitionTypes()]); // [ "back" ]
+startTransition(() => addTransitionType("forward"));
+console.log([...getActiveTransitionTypes()]); // [ "forward" ]
+```
+
+## Pitfalls
+
+- Labels stay until the next transition starts (they are not cleared when one ends); copy the set if you keep it.
+- On the server the set is shared by all requests.
+
+## Related
+
+- react/llms.start-transition.txt
+- react/llms.view-transition.txt

@@ -1,0 +1,44 @@
+# sinwan/renderer — render-control-flow
+
+> Source: src/renderer/render-control-flow.ts · Import: none (internal) · Types: dist/renderer/render-control-flow.d.ts
+
+## Purpose
+
+The renderer's side of control flow: when it meets an element whose tag is a control-flow symbol (`Show`, `For`, …), it creates the comment-anchored block and hands it to the renderer the primitive registered. It also re-exports a few control-flow helpers that renderer-level code needs.
+
+## API
+
+### `renderControlFlowToDOM(element, parent, anchor, namespace): MountedNode` — internal
+
+Looks up the registered entry for `element.tag` (control-flow/llms.registry.txt). A `direct` entry (`Portal`) renders itself. A `block` entry gets a new `MountedReactiveBlock` (`<!--sinwan-b-->` … `<!--/sinwan-b-->` inserted before `anchor`) and the current component as owner; the cleanup it returns becomes the block's `dispose`. An unregistered tag renders an empty fragment.
+
+### `isControlFlowElement(element)` — internal (re-exported from control-flow/registry.ts)
+
+### Re-exported helpers — internal
+
+`clearChildren`, `fireMountedAndQueueUpdated`, `renderBlockContent`, `softHideMountedTree`, `softShowMountedTree` (control-flow/shared/llms.shared.txt); `errorBoundaryStack`, `hasActiveErrorBoundary` (control-flow/components/error-boundary/llms.error-boundary.txt).
+
+## How it works
+
+Primitives register when their client module is imported, so a primitive that was never imported has no entry and renders nothing on the client. Importing from `sinwan/control-flow` (or `sinwan/react` for `Suspense`/`Activity`/`ViewTransition`) registers them.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { Show } from "sinwan/control-flow"; // the import registers Show's renderer
+import { mount } from "sinwan/renderer";
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(cc(() => <Show when={true}>shown</Show>), root);
+console.log(root.textContent, root.innerHTML.includes("<!--sinwan-b-->")); // "shown" true
+```
+
+## Pitfalls
+
+- Build control-flow elements with the factories or JSX; an element with a control-flow tag whose module is not loaded renders nothing.
+
+## Related
+
+- control-flow/llms.registry.txt — registration
+- control-flow/llms.index.txt — the primitives

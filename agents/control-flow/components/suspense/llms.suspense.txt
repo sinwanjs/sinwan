@@ -1,0 +1,67 @@
+# sinwan/control-flow — Suspense
+
+> Source: src/control-flow/components/suspense/ (client.ts, hydrate.ts, index.ts, ssr.ts) · Import: `sinwan/react` (`Suspense`; the core factory is internal) · Types: dist/control-flow/components/suspense/*.d.ts
+
+## Purpose
+
+Shows a fallback while something inside is still loading: an async component (`cc(async () => …)`), a `lazy()` component, or a thrown promise (`use()` from `sinwan/react`). When everything resolves, the fallback is replaced by the content. Import it from `sinwan/react`, which wraps this core implementation.
+
+## API
+
+### `Suspense(props: SuspenseProps): SinwanElement` — public through `sinwan/react`
+
+### `interface SuspenseProps` — public
+
+- `fallback: SinwanNode` — shown while the children are pending.
+- `fallbackDelay?: number` — milliseconds to wait after the children suspend before showing the fallback; if they resolve first, the fallback never appears. Each new suspension waits again. Client only. Default 0.
+- `children?: SinwanNode`.
+
+### `isSuspenseElement(element)`, `SUSPENSE_TYPE` — internal
+
+### `renderSuspenseBlock(element, block, parent, namespace, owner)` — internal (client.ts)
+
+### `resolveSuspenseRenderNode(element)` — internal (ssr.ts); `hydrateSuspense(element, cursor)` — internal (hydrate.ts)
+
+## How it works
+
+**Client** (`client.ts`): renders the fallback at once (or after `fallbackDelay`), then tries to render the children with the boundary active. A pending async component or a thrown promise is recorded; the partial content is removed, and the boundary retries when the promise settles. Each async component's result is cached per boundary **and per instance** (the component and its occurrence order in the attempt, which retries keep), so a retry does not run its setup again and two `<UserCard>`s keep their own results. A rejection is cached too: the next attempt reports it once as that component's error (the nearest `onError`, or a log; llms.lifecycle.txt) and renders the component as nothing, while the rest of the content replaces the fallback. When a try succeeds, the fallback is removed and the content stays. The retry effect tracks only its own retry signal, so reads in the children do not re-run it.
+
+**Server** (`ssr.ts`): renders the children, awaiting them; the fallback is not rendered. A stream sends what comes before the boundary first, then the content when it resolves. **Hydration** (`hydrate.ts`): attaches to the server content; async components inside keep their server nodes and hydrate them when they resolve (the fallback is not shown). Before 2.6.1 an async child made hydration render the content again, with a false SW210 warning in development.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { Suspense } from "sinwan/react";
+import { mount } from "sinwan/renderer";
+
+const Profile = cc(async () => {
+  const name = await new Promise<string>((resolve) => setTimeout(() => resolve("Ada"), 5));
+  return <p>{name}</p>;
+});
+
+const App = cc(() => (
+  <Suspense fallback={<i>loading</i>}>
+    <Profile />
+  </Suspense>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+console.log(root.textContent); // "loading"
+await new Promise((resolve) => setTimeout(resolve, 30));
+console.log(root.textContent); // "Ada"
+```
+
+## Pitfalls
+
+- **A rejected async component** goes to the nearest catcher: an `ErrorBoundary` around it (or around the `Suspense`) shows its fallback; otherwise the nearest `onError` handles it and the component renders nothing; with neither, it is logged. Render an error state inside the async component when only that part should change. (Before 2.6.1 this was an unhandled rejection that kept the fallback forever, an `ErrorBoundary` did not catch it, and two instances of one async component shared one result.)
+- **Register lifecycle hooks before the first `await`** in an async component (llms.lifecycle.txt).
+- Import `Suspense` from `sinwan/react`; `sinwan/control-flow` does not export it.
+- On the server the fallback is never rendered: the response waits for the content.
+
+## Related
+
+- component/llms.create.txt — async components
+- control-flow/components/error-boundary/llms.error-boundary.txt
+- control-flow/components/show/llms.show.txt — `fallbackDelay` for conditions

@@ -1,0 +1,45 @@
+# sinwan/renderer — template-identity
+
+> Source: src/renderer/template-identity.ts · Import: `sinwan/renderer/web` · Types: dist/renderer/template-identity.d.ts
+
+## Purpose
+
+The result objects of compiled templates and the binding descriptors of the compiler's `explicitBindings` mode, with the type guards the renderers use to recognize them. A separate small file so the server renderers can recognize templates without loading the DOM runtime.
+
+## API
+
+### `SINWAN_TEMPLATE` (symbol), `interface SinwanTemplateResult` — public
+
+A browser result: `{ [SINWAN_TEMPLATE]: true, fragment, disposers, def?, dynamics?, mounted? }`. `disposers` undo the template's bindings; `def`/`dynamics` allow a fresh copy when mounted again.
+
+### `SINWAN_SERVER_TEMPLATE` (symbol), `interface SinwanServerTemplateResult` — public
+
+A result without DOM: `{ [SINWAN_SERVER_TEMPLATE]: true, def, dynamics }`, serialized by the server renderers or bound by hydration.
+
+### `isTemplateResult(value)`, `isServerTemplateResult(value)` — public
+
+### Binding descriptors — public (compiler output, `explicitBindings` mode)
+
+`_$bindText(getter)`, `_$bindAttr(name, getter)`, `_$bindStyle(getter)`, `_$bindClass(getter)` return `TextBindingDescriptor`, `AttrBindingDescriptor`, `StyleBindingDescriptor`, `ClassBindingDescriptor` (`type BindingDescriptor` is their union); `isBindingDescriptor(value)` recognizes them. Every renderer (client, server, hydration) treats a descriptor as its `getter`.
+
+## How it works
+
+Symbols are registered (`Symbol.for`), so results are recognized across duplicated bundles. Descriptors carry what a binding is for, so the runtime does not have to guess from the value.
+
+## Examples
+
+```ts
+import { _$bindText, isBindingDescriptor, isTemplateResult } from "sinwan/renderer/web";
+
+const descriptor = _$bindText(() => "hello");
+console.log(isBindingDescriptor(descriptor), descriptor.type, descriptor.getter(), isTemplateResult(descriptor)); // true "text" "hello" false
+```
+
+## Pitfalls
+
+- These are compiler output; app code writes JSX.
+
+## Related
+
+- renderer/llms.template.txt
+- server/llms.renderer.txt, server/llms.hydration-markers.txt — how the server renders server template results

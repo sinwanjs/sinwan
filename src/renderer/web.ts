@@ -13,6 +13,7 @@ export {
   isServerTemplateResult,
   isBindingDescriptor,
   setHydrationMode,
+  isHydrationMode,
   SINWAN_TEMPLATE,
   SINWAN_SERVER_TEMPLATE,
 } from "./template.ts";

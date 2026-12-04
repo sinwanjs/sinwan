@@ -1,0 +1,48 @@
+# sinwan/common — html-content
+
+> Source: src/common/html-content.ts · Import: internal (the renderers, hydration, the server) · Types: dist/common/html-content.d.ts
+
+## Purpose
+
+The props that set an element's content as HTML: `innerHTML` (a string) and `dangerouslySetInnerHTML` (`{ __html }`). They replace the element's children and insert the HTML without escaping. Every path (client templates and runtime, hydration, the three server renderers) uses these helpers so they are never written as attributes.
+
+## API
+
+### `HTML_CONTENT_PROPS: ReadonlySet<string>` — internal
+
+`"innerHTML"`, `"dangerouslySetInnerHTML"`.
+
+### `htmlContentOf(key: string, value: unknown): string | null` — internal
+
+The HTML a content prop sets: `innerHTML` → `String(value)` (`""` for `null`/`undefined`/`false`); `dangerouslySetInnerHTML` → `value.__html` when it is a string, else `""`. `null` when `key` is not a content prop.
+
+### `propsHtmlContent(props: Record<string, unknown>): string | null` — internal
+
+The content of the first content prop that is set (its value resolved: a signal or getter is read), or `null` when there is none.
+
+## How it works
+
+Content props are reactive: a signal or getter value updates the element's `innerHTML` (renderer/llms.set-attribute.txt).
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { renderToString } from "sinwan/server";
+
+const article = "<h2>Title</h2><p>From the CMS</p>"; // trusted HTML
+console.log(await renderToString(<section dangerouslySetInnerHTML={{ __html: article }} />));
+// <section><h2>Title</h2><p>From the CMS</p></section>
+console.log(await renderToString(<div innerHTML="<b>bold</b>">ignored child</div>));
+// <div><b>bold</b></div>
+```
+
+## Pitfalls
+
+- **Only for trusted HTML**: the content is not escaped. Sanitize user content first.
+- The children of an element with a content prop are ignored.
+
+## Related
+
+- renderer/llms.set-attribute.txt — content props on the client
+- common/llms.escaper.txt — `safeHtml`, for HTML as a child

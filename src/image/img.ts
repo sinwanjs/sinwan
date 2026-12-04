@@ -12,9 +12,8 @@
  */
 import type { SinwanElement } from "../types.ts";
 import { computed } from "../reactivity/computed.ts";
-import { resolve } from "../reactivity/index.ts";
-import { preload } from "../react/resource-hints.ts";
-import { isServer } from "../react/_internal/is-server.ts";
+import { resolve, signal } from "../reactivity/index.ts";
+import { HEAD_ELEMENT_PROP } from "../common/element-markers.ts";
 import { getImageProps, type ResolvedImgProps } from "./props.ts";
 import type { ImgAttributes, ImgProps } from "./types.ts";
 
@@ -43,7 +42,35 @@ const OWN_PROPS = new Set<string>([
   "crossOrigin",
   "referrerPolicy",
   "onload",
+  "ref",
 ]);
+
+/** Call the element's own `ref` (a callback or a `{ current }` object). */
+function callRef(userRef: unknown, el: Element | null): void {
+  if (typeof userRef === "function") userRef(el);
+  else if (userRef && typeof userRef === "object" && "current" in userRef) {
+    Reflect.set(userRef, "current", el);
+  }
+}
+
+/** A ref that keeps its element in `document.head` while mounted (browser only). */
+function moveToHead(): (el: Element | null) => void {
+  let current: Element | null = null;
+  return (el) => {
+    if (el) {
+      current = el;
+      if (el.parentNode !== document.head) document.head.appendChild(el);
+    } else {
+      current?.remove();
+      current = null;
+    }
+  };
+}
+
+/** Whether an `<img>` has already loaded (before its `onload` handler was attached, when hydrating). */
+function hasLoaded(el: Element): boolean {
+  return Reflect.get(el, "complete") === true && Number(Reflect.get(el, "naturalWidth")) > 0;
+}
 
 function isDev(): boolean {
   return typeof __DEV__ !== "undefined" && __DEV__ === true;
@@ -90,34 +117,32 @@ function readProps(props: ImgProps): ResolvedImgProps {
 export function Img(props: ImgProps): SinwanElement {
   const dev = isDev();
   const attributes = computed(() => getImageProps(readProps(props), dev));
-  const attribute = <K extends keyof ImgAttributes>(key: K) => computed(() => attributes.value[key]);
-
-  if (props.priority && !isServer()) {
-    const first = attributes.value;
-    preload(first.src, {
-      as: "image",
-      fetchPriority: "high",
-      ...(first.srcset === undefined ? {} : { imageSrcSet: first.srcset }),
-      ...(first.sizes === undefined ? {} : { imageSizes: first.sizes }),
-    });
-  }
+  // The same attributes without the blur: used once the current image has loaded.
+  const unblurred = computed(() => getImageProps({ ...readProps(props), placeholder: "empty" }));
+  // The `src` that finished loading; a new `src` shows the blur again until it loads.
+  const loadedSrc = signal<string | null>(null);
+  const showsImage = computed(() => loadedSrc.value !== null && loadedSrc.value === attributes.value.src);
+  const attribute = <K extends keyof ImgAttributes>(key: K) =>
+    computed(() => (key === "style" && showsImage.value ? unblurred.value.style : attributes.value[key]));
 
   const passthrough: Record<string, unknown> = {};
   for (const key of Object.keys(props)) {
     if (!OWN_PROPS.has(key)) passthrough[key] = Reflect.get(props, key);
   }
-
   const userOnload = props.onload;
+  const userRef: unknown = props.ref;
   // Drop the blur once the real image is painted (it would show through transparent pixels).
   const onload = (event: Event) => {
-    const target = event.currentTarget;
-    if (target !== null && typeof target === "object" && "style" in target && target.style instanceof Object) {
-      Reflect.set(target.style, "backgroundImage", "none");
-    }
+    loadedSrc.value = attributes.value.src;
     userOnload?.(event);
   };
+  // An image that loaded before hydration attached `onload` drops its blur here.
+  const ref = (el: Element | null) => {
+    callRef(userRef, el);
+    if (el && hasLoaded(el)) loadedSrc.value = attributes.value.src;
+  };
 
-  return {
+  const img: SinwanElement = {
     tag: "img",
     // Order matters: `loading`, `sizes` and `srcset` must be set before `src`.
     props: {
@@ -134,8 +159,31 @@ export function Img(props: ImgProps): SinwanElement {
       crossorigin: props.crossOrigin,
       referrerpolicy: props.referrerPolicy,
       ...passthrough,
+      ref,
       onload,
     },
     children: [],
   };
+  if (!props.priority) return img;
+
+  // `priority`: a preload link before the image, in the server HTML too. It is
+  // a head element: `renderShell` (and `hoistHead`) write it into <head>, and
+  // hydration finds it there.
+  const preloadLink: SinwanElement = {
+    tag: "link",
+    props: {
+      rel: "preload",
+      as: "image",
+      href: attribute("src"),
+      imagesrcset: attribute("srcset"),
+      imagesizes: attribute("sizes"),
+      fetchpriority: "high",
+      crossorigin: props.crossOrigin,
+      [HEAD_ELEMENT_PROP]: true,
+      // In the browser it lives in <head> while the image is mounted.
+      ref: moveToHead(),
+    },
+    children: [],
+  };
+  return { tag: "", props: {}, children: [preloadLink, img] };
 }

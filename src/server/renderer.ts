@@ -5,6 +5,7 @@
  * Supports async components, caching, and streaming.
  */
 
+import { propsHtmlContent } from "../common/html-content.ts";
 import type {
   SinwanNode,
   SinwanElement,
@@ -12,7 +13,8 @@ import type {
   SinwanSlots,
 } from "../types.ts";
 import { HtmlEscapedString, escapeHtml } from "../common/escaper.ts";
-import { renderServerAttribute } from "./attribute-utils.ts";
+import { markSelectedOptions, renderServerAttribute } from "./attribute-utils.ts";
+import { SELECT_VALUE_PROP } from "../common/element-markers.ts";
 import { isSignal } from "../reactivity/signal.ts";
 import { isComputed } from "../reactivity/computed.ts";
 import { isEventProp } from "../renderer/events.ts";
@@ -22,6 +24,7 @@ import {
   For,
   Index,
   Key,
+  Match,
   Portal,
   Switch,
   Show,
@@ -57,13 +60,28 @@ import { renderVirtualHtml } from "../control-flow/components/virtual/ssr.ts";
 import { resolveVisibleRenderNode } from "../control-flow/components/visible/ssr.ts";
 import {
   ISLAND_TAG,
-  ISLAND_ATTR,
-  ISLAND_PROPS_ATTR,
   isIslandElement,
-  escapeIslandPropsJson,
   type IslandElement,
 } from "../component/island.ts";
-import { renderToHydratableString as renderHydratableComponent } from "./hydration-markers.ts";
+import type { ComponentInstance } from "../component/instance.ts";
+import {
+  fillServerTemplate,
+  renderIslandHtml,
+  renderToHydratableString as renderHydratableComponent,
+} from "./hydration-markers.ts";
+import {
+  createServerHost,
+  createServerRender,
+  finishServerRender,
+  placeElement,
+  runServerComponent,
+  type ServerRender,
+  type ServerRenderOptions,
+} from "./component.ts";
+import {
+  isBindingDescriptor,
+  isServerTemplateResult,
+} from "../renderer/template-identity.ts";
 import { resolve } from "../reactivity/index.ts";
 
 const STATE_GETTER_MARKER = Symbol.for("sinwan.state_getter");
@@ -102,19 +120,29 @@ export function hasPage(name: string): boolean {
 }
 
 /**
- * Render a registered page to an HTML string.
+ * Render a registered page to an HTML string (no hydration markers).
  */
 export async function renderPage<D extends object = {}>(
   name: string,
   data: D,
+  options?: ServerRenderOptions,
 ): Promise<string> {
   const page = getPage<D>(name);
   if (!page) {
     throw new Error(`Page "${name}" not found in registry`);
   }
-
-  const element = await page(data);
-  return renderToString(element);
+  const render = createServerRender(options);
+  try {
+    const { instance, result } = await runServerComponent(
+      page,
+      data as Record<string, unknown>,
+      null,
+      render,
+    );
+    return await renderNodeS(result as SinwanNode, { owner: instance, render });
+  } finally {
+    finishServerRender(render);
+  }
 }
 
 /**
@@ -123,7 +151,7 @@ export async function renderPage<D extends object = {}>(
 export async function renderToHydratablePage<D extends object = {}>(
   name: string,
   data: D,
-  options?: { identifierPrefix?: string },
+  options?: ServerRenderOptions,
 ): Promise<string> {
   const page = getPage<D>(name);
   if (!page) {
@@ -137,11 +165,35 @@ export async function renderToHydratablePage<D extends object = {}>(
   );
 }
 
+/** Where a static render is: the component that owns the nodes, and the render. */
+export interface StaticRenderScope {
+  owner: ComponentInstance;
+  render: ServerRender;
+}
+
 /**
- * Render a node tree to an HTML string.
- * Handles primitives, elements, components, and arrays.
+ * Render a node tree to an HTML string (no hydration markers).
+ * Handles primitives, elements, components, and arrays; components run under
+ * instances (hooks, provide/inject, useId work) and wait for their `useFetch`
+ * requests.
  */
-export async function renderToString(node: SinwanNode): Promise<string> {
+export async function renderToString(
+  node: SinwanNode,
+  options?: ServerRenderOptions,
+): Promise<string> {
+  const render = createServerRender(options);
+  try {
+    return await renderNodeS(node, { owner: createServerHost(render), render });
+  } finally {
+    finishServerRender(render);
+  }
+}
+
+/** `renderToString` inside a render. */
+export async function renderNodeS(
+  node: SinwanNode,
+  scope: StaticRenderScope,
+): Promise<string> {
   // Handle null/undefined/boolean
   if (node == null || typeof node === "boolean") {
     return "";
@@ -164,7 +216,8 @@ export async function renderToString(node: SinwanNode): Promise<string> {
 
   // Handle reactive containers — read current value and render as text
   if (isSignal(node) || isComputed(node)) {
-    return escapeHtml(String((node as any).value));
+    const value = (node as any).value;
+    return value == null || typeof value === "boolean" ? "" : escapeHtml(String(value));
   }
 
   // Handle React-compatible state getters (useState / useReducer)
@@ -174,7 +227,7 @@ export async function renderToString(node: SinwanNode): Promise<string> {
     if (typeof value === "string" || typeof value === "number") {
       return escapeHtml(String(value));
     }
-    return await renderToString(value);
+    return await renderNodeS(value, scope);
   }
 
   // Plain function getter (0-arity) — resolve and render
@@ -184,15 +237,14 @@ export async function renderToString(node: SinwanNode): Promise<string> {
     if (typeof value === "string" || typeof value === "number") {
       return escapeHtml(String(value));
     }
-    return await renderToString(value);
+    return await renderNodeS(value, scope);
   }
 
   // Handle arrays - render each child and concatenate
   if (Array.isArray(node)) {
-    // replace map/Promise.all with for loop to avoid creating an intermediate array
     const promises: Promise<string>[] = [];
     for (let i = 0; i < node.length; i++) {
-      promises.push(renderToString(node[i]));
+      promises.push(renderNodeS(node[i], scope));
     }
     const results = await Promise.all(promises);
     let output = "";
@@ -204,26 +256,51 @@ export async function renderToString(node: SinwanNode): Promise<string> {
 
   // Handle promises (async components)
   if (node instanceof Promise) {
-    return renderToString(await node);
+    return renderNodeS(await node, scope);
   }
 
+  // Compiled JSX on the server (`_$createTemplate` without a DOM): static
+  // HTML, no hydration markers, no event attributes.
+  if (isServerTemplateResult(node)) {
+    return fillServerTemplate(node.def, node.dynamics, {
+      event: () => "",
+      child: (value) => renderNodeS(staticTemplateChild(value), scope),
+    });
+  }
+
+  // Binding descriptor (explicitBindings compiler mode): render its getter.
+  if (isBindingDescriptor(node)) {
+    return renderNodeS(node.getter as SinwanNode, scope);
+  }
+
+  // A component passed as a node (`renderToString(App)`) renders nothing.
+  if (typeof node !== "object") return "";
+
   // Handle elements
-  return renderElement(node as SinwanElement);
+  return renderElement(node as SinwanElement, scope);
+}
+
+/** A template child slot value, with a binding descriptor reduced to its getter. */
+export function staticTemplateChild(value: unknown): SinwanNode {
+  return (isBindingDescriptor(value) ? value.getter : value) as SinwanNode;
 }
 
 /**
- * Render an element to HTML string.
+ * Render an element to an HTML string, inside a render.
  */
-export async function renderElement(element: SinwanElement): Promise<string> {
+export async function renderElement(
+  element: SinwanElement,
+  scope: StaticRenderScope,
+): Promise<string> {
   const { tag, props, children } = element;
 
   if (tag === ISLAND_TAG || isIslandElement(element)) {
-    return renderIsland(element as IslandElement);
+    return renderIslandHtml(element as IslandElement, scope.owner, scope.render);
   }
 
   // Fragments — render children without wrapper
   if (tag === "") {
-    return renderToString(children);
+    return renderNodeS(children, scope);
   }
 
   if (
@@ -235,56 +312,43 @@ export async function renderElement(element: SinwanElement): Promise<string> {
     tag === Dynamic ||
     tag === Portal ||
     tag === ErrorBoundary ||
-    tag === Virtual
+    tag === Virtual ||
+    tag === Match
   ) {
-    return renderElement((tag as Function)(props));
+    return renderElement((tag as Function)(props), scope);
   }
 
   if (tag === Visible) {
-    return renderElement(resolveVisibleRenderNode(element));
+    return renderElement(resolveVisibleRenderNode(element), scope);
   }
 
   if (isShowElement(element)) {
-    return renderToString(resolveShowRenderNode(element));
+    return renderNodeS(resolveShowRenderNode(element), scope);
   }
 
   if (isForElement(element)) {
-    const nodes = resolveForRenderNodes(element);
-    if (nodes.length === 0) return "";
-    const rendered = await Promise.all(nodes.map((node) => renderToString(node)));
-    let output = "";
-    for (let i = 0; i < rendered.length; i++) {
-      output += rendered[i];
-    }
-    return output;
+    return renderNodeS(resolveForRenderNodes(element), scope);
   }
 
   if (isSwitchElement(element)) {
-    return renderToString(resolveSwitchRenderNode(element));
+    return renderNodeS(resolveSwitchRenderNode(element), scope);
   }
 
   if (isMatchElement(element)) {
-    return renderToString(resolveMatchRenderNode(element));
+    return renderNodeS(resolveMatchRenderNode(element), scope);
   }
 
   if (isIndexElement(element)) {
-    const nodes = resolveIndexRenderNodes(element);
-    if (nodes.length === 0) return "";
-    const rendered = await Promise.all(nodes.map((node) => renderToString(node)));
-    let output = "";
-    for (let i = 0; i < rendered.length; i++) {
-      output += rendered[i];
-    }
-    return output;
+    return renderNodeS(resolveIndexRenderNodes(element), scope);
   }
 
   if (isKeyElement(element)) {
-    return renderToString(resolveKeyRenderNode(element));
+    return renderNodeS(resolveKeyRenderNode(element), scope);
   }
 
   if (isDynamicElement(element)) {
     const dynamic = renderDynamicElement(element);
-    return dynamic ? renderElement(dynamic) : "";
+    return dynamic ? renderElement(dynamic, scope) : "";
   }
 
   if (isPortalElement(element)) {
@@ -292,42 +356,49 @@ export async function renderElement(element: SinwanElement): Promise<string> {
   }
 
   if (isErrorBoundaryElement(element)) {
-    return await renderErrorBoundaryNode(element, ssrReset, renderToString);
+    return await renderErrorBoundaryNode(element, ssrReset, (node) =>
+      renderNodeS(node, scope),
+    );
   }
 
   if (isVirtualElement(element)) {
-    return renderVirtualHtml(element, renderToString);
+    return renderVirtualHtml(element, (node) => renderNodeS(node, scope));
   }
 
   if (isSuspenseElement(element)) {
-    return renderToString(resolveSuspenseRenderNode(element));
+    return renderNodeS(resolveSuspenseRenderNode(element), scope);
   }
 
   if (isViewTransitionElement(element)) {
-    return renderToString(resolveViewTransitionRenderNode(element));
+    return renderNodeS(resolveViewTransitionRenderNode(element), scope);
   }
 
   if (isActivityElement(element)) {
-    return renderElement(renderActivityElement(element));
+    return renderElement(renderActivityElement(element), scope);
   }
 
   // Handle functional components
   if (typeof tag === "function") {
-    const result = await tag(props);
-    return renderToString(result);
+    const { instance, result } = await runServerComponent(
+      tag as SinwanComponent<any>,
+      props,
+      scope.owner,
+      scope.render,
+    );
+    return renderNodeS(result as SinwanNode, { owner: instance, render: scope.render });
   }
 
   // Handle intrinsic HTML elements
   if (typeof tag === "string") {
-    return renderIntrinsicElement(tag, props, children);
+    return renderIntrinsicElement(tag, props, children, scope);
   }
 
   // Fallback - shouldn't happen with valid JSX
-  return renderToString(children);
+  return renderNodeS(children, scope);
 }
 
 // Void elements that don't have closing tags
-const VOID_ELEMENTS = new Set([
+export const VOID_ELEMENTS = new Set([
   "area",
   "base",
   "br",
@@ -351,27 +422,27 @@ async function renderIntrinsicElement(
   tag: string,
   props: Record<string, unknown>,
   children: SinwanNode[],
+  scope: StaticRenderScope,
 ): Promise<string> {
   const attrs = renderAttributes(props);
 
   // Void elements have no children and no closing tag
   if (VOID_ELEMENTS.has(tag)) {
-    return attrs ? `<${tag}${attrs}>` : `<${tag}>`;
+    return placeElement(scope.render, props, tag, attrs, null);
   }
 
-  // Render children (handles dangerouslySetInnerHTML)
-  const childrenHtml = await renderChildren(children, props);
+  // `innerHTML` / `dangerouslySetInnerHTML`: trusted HTML replaces the children.
+  const html = propsHtmlContent(props);
+  let childrenHtml = html !== null ? html : await renderNodeS(children, scope);
+  if (tag === "select") childrenHtml = markSelectedOptions(childrenHtml, props[SELECT_VALUE_PROP]);
 
-  // Build element
-  return attrs
-    ? `<${tag}${attrs}>${childrenHtml}</${tag}>`
-    : `<${tag}>${childrenHtml}</${tag}>`;
+  return placeElement(scope.render, props, tag, attrs, childrenHtml);
 }
 
 /**
- * Render HTML attributes from props.
+ * Render HTML attributes from props (static HTML: events dropped).
  */
-function renderAttributes(props: Record<string, unknown>): string {
+export function renderAttributes(props: Record<string, unknown>): string {
   let attrs = "";
 
   for (const [key, value] of Object.entries(props)) {
@@ -398,24 +469,6 @@ function renderAttributes(props: Record<string, unknown>): string {
 }
 
 /**
- * Render children, with special handling for dangerouslySetInnerHTML.
- */
-async function renderChildren(
-  children: SinwanNode[],
-  props: Record<string, unknown>,
-): Promise<string> {
-  // Check for dangerous inner HTML
-  const dangerous = props.dangerouslySetInnerHTML as
-    | { __html?: string }
-    | undefined;
-  if (dangerous && typeof dangerous.__html === "string") {
-    return dangerous.__html; // Trust the HTML (user explicitly marked safe)
-  }
-
-  return renderToString(children);
-}
-
-/**
  * Check if children is a slots object (named slots).
  */
 export function isSlots(children: unknown): children is SinwanSlots {
@@ -425,23 +478,4 @@ export function isSlots(children: unknown): children is SinwanSlots {
     !Array.isArray(children) &&
     !(children instanceof HtmlEscapedString)
   );
-}
-
-
-async function renderIsland(element: IslandElement): Promise<string> {
-  const { __island, __props } = element.props;
-  const inner = await renderHydratableComponent(__island.component, __props);
-
-  let json: string;
-  try {
-    json = __island.serializeProps(__props);
-  } catch (err) {
-    throw new Error(
-      `island(${__island.name}): failed to serialise props — ${(err as Error).message}`,
-    );
-  }
-
-  const safeName = escapeHtml(__island.name);
-  const safeProps = escapeIslandPropsJson(json);
-  return `<${__island.tag} ${ISLAND_ATTR}="${safeName}" ${ISLAND_PROPS_ATTR}="${safeProps}">${inner}</${__island.tag}>`;
 }

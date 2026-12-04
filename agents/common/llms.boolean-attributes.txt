@@ -1,0 +1,60 @@
+# sinwan/common — boolean-attributes
+
+> Source: src/common/boolean-attributes.ts · Import: internal (the client renderer and the server renderers) · Types: dist/common/boolean-attributes.d.ts
+
+## Purpose
+
+How a JSX prop set to `true` or `false` becomes an HTML attribute. Most attributes are present or absent (`disabled`, `hidden`, `checked`), but some take the strings `"true"`/`"false"`: ARIA states and a few enumerated HTML attributes. The client (renderer/llms.set-attribute.txt) and the server (server/llms.attribute-utils.txt) use this one rule.
+
+## API
+
+### `booleanAttributeValue(key: string, value: boolean): string | null` — internal
+
+The attribute value for a boolean prop, or `null` when the attribute must be absent:
+
+- `aria-*` → `"true"` / `"false"` (always written).
+- `draggable`, `contentEditable`/`contenteditable`, `spellcheck`, `autocorrect`, `writingsuggestions` (enumerated attributes) → `"true"` / `"false"` (always written: for them a missing attribute is not "false").
+- any other key → `""` (present) when `true`, absent when `false`.
+
+## How it works
+
+A set of enumerated attribute names and a prefix check for `aria-`. Compiled templates send boolean literals through the same rule (attribute slots filled at runtime).
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { cc } from "sinwan/component";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const open = signal(false);
+const Menu = cc(() => (
+  <nav>
+    <button aria-expanded={open.value} disabled={false}>Menu</button>
+    <ul hidden={!open.value} draggable={true}>
+      <li>Home</li>
+    </ul>
+    <img src="/logo.svg" alt="" draggable={false} />
+  </nav>
+));
+
+const el = document.body.appendChild(document.createElement("div"));
+mount(Menu, el);
+console.log(el.innerHTML);
+// <nav><button aria-expanded="false">Menu</button><ul hidden="" draggable="true"><li>Home</li></ul><img src="/logo.svg" alt="" draggable="false"></nav>
+open.value = true;
+await nextTick();
+console.log(el.querySelector("button")!.getAttribute("aria-expanded"), el.querySelector("ul")!.hasAttribute("hidden")); // true false
+```
+
+## Pitfalls
+
+- `aria-*` booleans are always written (`aria-hidden="false"` is a valid state); to remove one, pass `undefined`.
+
+- Before 2.6.1, `false` on the enumerated attributes wrote nothing (an image stayed draggable, spellcheck stayed on, an element in an editable parent stayed editable).
+
+## Related
+
+- renderer/llms.set-attribute.txt — the client
+- server/llms.attribute-utils.txt — the server

@@ -10,18 +10,24 @@
 
 import { type Dep, track, trigger } from "./effect.ts";
 
-// ─── HMR signal slot storage ────────────────────────────────
+// ─── Signal slots (setup replays) ───────────────────────────
 //
-// When a signal is created inside a component setup, it auto-registers on
-// the ComponentInstance so its value survives HMR hot-swaps. Uses the same
-// cursor pattern as hook_slots: on first run, signals are pushed; on re-run
-// (after hot-swap reset), the existing signal is returned instead of creating
-// a new one.
+// A signal created while a component runs its setup is registered on the
+// ComponentInstance, in creation order. When the same setup runs again on that
+// instance (Activity / Key soft-show, HMR hot-swap), the cursor is reset and
+// each `signal()` call returns the existing signal instead of a new one, so
+// the kept DOM, its handlers and the replayed effects share one state. This
+// runs in every build: Activity replays setup in production too.
 //
-// Access to currentInstance is via globalThis Symbol to avoid circular imports
+// Only setup registers (the instance marked by `runComponentSetup` /
+// hydration), never later renders under the same owner (list rows, render
+// props in effects): those would grow the slots without bound.
+//
+// Access is via globalThis Symbols to avoid circular imports
 // (instance.ts → reactivity/index.ts → signal.ts).
 
 const CURRENT_INSTANCE_KEY = Symbol.for("sinwan.currentInstance");
+const SETUP_INSTANCE_KEY = Symbol.for("sinwan.setupInstance");
 const SIGNAL_SLOTS_KEY = Symbol.for("sinwan.signal_slots");
 
 interface SignalSlots {
@@ -31,7 +37,9 @@ interface SignalSlots {
 
 function getSignalSlots(): SignalSlots | null {
   const instance = (globalThis as any)[CURRENT_INSTANCE_KEY];
-  if (!instance) return null;
+  if (!instance || Reflect.get(globalThis, SETUP_INSTANCE_KEY) !== instance) {
+    return null;
+  }
   let slots: SignalSlots = (instance as any)[SIGNAL_SLOTS_KEY];
   if (!slots) {
     slots = { cursor: 0, signals: [] };
@@ -149,18 +157,14 @@ class SignalImpl<T> implements Signal<T>, Dep {
  * count.value = 5; // triggers the effect
  */
 export function signal<T>(initial: T): Signal<T> {
-  // DEV only: auto-register on the ComponentInstance so the signal's value
-  // survives HMR hot-swaps. In production this branch is dead-code-eliminated.
-  if (
-    typeof __DEV__ !== "undefined" &&
-    __DEV__ &&
-    suppressSlotRegistration === 0
-  ) {
+  // In a component setup: register on the instance so a setup replay
+  // (Activity / Key soft-show, HMR) gets the same signal back. All builds.
+  if (suppressSlotRegistration === 0) {
     const slots = getSignalSlots();
     if (slots) {
       const i = slots.cursor++;
       if (i < slots.signals.length) {
-        // Re-run after HMR hot-swap: return the existing signal (value preserved)
+        // Setup replay: return the existing signal (value preserved)
         return slots.signals[i] as Signal<T>;
       }
       // First run: create new signal and store it

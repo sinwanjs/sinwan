@@ -1,0 +1,54 @@
+# sinwan/react — cache-signal
+
+> Source: src/react/cache-signal.ts · Import: `sinwan/react` · Types: dist/react/cache-signal.d.ts
+
+## Purpose
+
+`cacheSignal()` returns the `AbortSignal` of the current server render (the request's), so data loading started during the render can be cancelled with it.
+
+## API
+
+### `cacheSignal(): AbortSignal | null` — public
+
+- In the browser: always `null`.
+- On the server, while a component sets up (its body, before its first `await`): the `signal` given to the render — `renderToReadableStream(node, { signal })`, `prerender(node, { signal })`, or the `signal` option of any `sinwan/server` renderer (server/llms.component.txt) — else `null`. Each render has its own: concurrent requests never see each other's.
+
+## How it works
+
+Reads `signal` from the render's request context (`getSSRContext()`, event/llms.ssr-context.txt), which is installed while a component's setup runs.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cacheSignal, renderToReadableStream } from "sinwan/react";
+
+async function Report(props: { name: string }) {
+  const signal = cacheSignal(); // in the body, before the first await
+  await new Promise((resolve) => setTimeout(resolve, 5)); // fetch(url, { signal })
+  return <p>{props.name}: {String(signal?.aborted)}</p>;
+}
+
+const first = new AbortController();
+const second = new AbortController();
+second.abort();
+const [a, b] = await Promise.all([
+  renderToReadableStream(<Report name="first" />, { signal: first.signal }),
+  renderToReadableStream(<Report name="second" />, { signal: second.signal }),
+]);
+const text = async (stream: ReadableStream) => (await new Response(stream).text()).replace(/<!--[^>]*-->/g, "");
+console.log(await text(a)); // <p>first: false</p>
+console.log(JSON.stringify(await text(b))); // ""
+```
+
+## Pitfalls
+
+- **Read it in the component body, before the first `await`**: after an `await` (or in an event handler) it is `null`. Keep the value in a variable, as above.
+- `null` in the browser and when the render has no signal: always handle `null` (`fetch(url, { signal: signal ?? undefined })`).
+- An aborted signal also stops the render (`renderToReadableStream` cancels it; the second stream above ends empty).
+- Before 2.6.1 one module-level variable held the signal: concurrent renders saw each other's signal or `null`.
+
+## Related
+
+- react/llms.render-to-readable-stream.txt — the `signal` option
+- react/llms.cache.txt

@@ -1,0 +1,57 @@
+# sinwan/react — forward-ref
+
+> Source: src/react/forward-ref.ts · Import: `sinwan/react` · Types: dist/react/forward-ref.d.ts
+
+## Purpose
+
+`forwardRef((props, ref) => …)` lets a component receive the `ref` its parent writes (`<Input ref={box} />`) as a second argument, to put it on an inner element or expose a handle.
+
+## API
+
+### `forwardRef<T, P = {}>(render: ForwardRefRenderFunction<P, T>): ForwardRefExoticComponent<P>` — public
+
+- The returned component takes `props` (with an optional `ref`), removes `ref` from them and calls `render(rest, ref ?? null)`.
+- Carries `$$typeof` (forward-ref symbol), `render`, and `displayName` (from `render`).
+- Types: `T` is the ref target (`HTMLInputElement`, a handle type); `P` the other props.
+
+## How it works
+
+A wrapper component that destructures `ref`. On the server the ref is passed along but never filled.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, forwardRef, useRef } from "sinwan/react";
+
+const TextInput = forwardRef<HTMLInputElement, { label: string }>((props, ref) => (
+  <label>
+    {props.label} <input ref={ref} />
+  </label>
+));
+
+function Form() {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <TextInput ref={input} label="Name" />
+      <button onClick={() => input.current?.focus()}>Edit</button>
+    </>
+  );
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Form />);
+el.querySelector("button")!.click();
+console.log(document.activeElement?.localName); // input
+```
+
+## Pitfalls
+
+- `render` gets a copy of the props without `ref`; reactive props stay live in it (`props.label` in JSX updates).
+- In native code a component can take any prop name for an element ref (`inputRef`); `forwardRef` is not needed.
+
+## Related
+
+- react/llms.use-imperative-handle.txt
+- react/llms.use-ref.txt

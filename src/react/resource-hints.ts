@@ -1,14 +1,17 @@
 /**
- * React-compatible resource-hint APIs — `[CLIENT]`.
+ * React-compatible resource-hint APIs — `[CLIENT]` and `[SERVER]`.
  *
  *   preconnect, prefetchDNS, preload, preloadModule, preinit, preinitModule
  *
- * Each call appends an idempotent `<link>` (or `<script type="module">`)
- * tag to `document.head`. Duplicate calls with identical args are no-ops.
+ * Each call adds one `<link>` (or `<script>`) to the document's `<head>`;
+ * an identical call is ignored.
  *
- * SSR: guarded — currently no-op on the server. Phase 4's streaming SSR
- * will collect hints and emit them in the document head before the shell.
- * Reactivity: pass-through.
+ * - In the browser: the tag is appended to `document.head`, unless the
+ *   server already wrote the same tag there (marked `data-sinwan-hint`).
+ * - On the server, during a render that collects head elements
+ *   (`renderShell`, or `hoistHead` with `out.head`): the tag is written into
+ *   the `<head>`, before the other head elements. Elsewhere on the server
+ *   (no such render), the call does nothing.
  *
  * @example
  * ```ts
@@ -20,26 +23,69 @@
  */
 
 import { isServer } from "./_internal/is-server.ts";
+import { escapeHtml } from "../common/escaper.ts";
+import { getSSRContext } from "../event/ssr-context.ts";
 
 const seen = new Set<string>();
+
+/** Attributes in order; `undefined` is left out, `true` is an empty value. */
+type HintAttributes = ReadonlyArray<readonly [string, string | true | undefined]>;
+
+/** Marks the hints the server wrote, so the browser does not add them again. */
+const SERVER_HINT_ATTR = "data-sinwan-hint";
+
+function hintHtml(tag: "link" | "script", attrs: HintAttributes): string {
+  let html = `<${tag}`;
+  for (const [name, value] of attrs) {
+    if (value === undefined) continue;
+    html += value === true ? ` ${name}=""` : ` ${name}="${escapeHtml(value)}"`;
+  }
+  html += ` ${SERVER_HINT_ATTR}=""`;
+  return tag === "script" ? `${html}></script>` : `${html}>`;
+}
+
+/** Whether the server already wrote this exact tag into `document.head`. */
+function writtenByServer(tag: "link" | "script", attrs: HintAttributes): boolean {
+  for (const element of document.head.querySelectorAll(`${tag}[${SERVER_HINT_ATTR}]`)) {
+    const same = attrs.every(([name, value]) => {
+      const expected = value === undefined ? null : value === true ? "" : value;
+      return element.getAttribute(name) === expected;
+    });
+    if (same) return true;
+  }
+  return false;
+}
+
+/** Add the tag once per `key`: into the server render's head, or `document.head`. */
+function addHint(key: string, tag: "link" | "script", attrs: HintAttributes): void {
+  if (isServer()) {
+    const hints = getSSRContext()?.hints;
+    if (hints && !hints.has(key)) hints.set(key, hintHtml(tag, attrs));
+    return;
+  }
+  if (seen.has(key)) return;
+  seen.add(key);
+  if (writtenByServer(tag, attrs)) return;
+  const element = document.createElement(tag);
+  for (const [name, value] of attrs) {
+    if (value === undefined) continue;
+    const text = value === true ? "" : value;
+    element.setAttribute(name, text);
+    // Also through the properties: browsers hide `nonce` from attributes,
+    // and some DOMs do not reflect these attributes to properties.
+    if (name === "nonce") element.nonce = text;
+    else if (name === "integrity") element.integrity = text;
+  }
+  document.head.appendChild(element);
+}
 
 function appendLink(
   rel: string,
   href: string,
   attrs: Record<string, string | undefined>,
 ): void {
-  if (isServer()) return;
   const key = rel + "|" + href + "|" + JSON.stringify(attrs);
-  if (seen.has(key)) return;
-  seen.add(key);
-
-  const link = document.createElement("link");
-  link.rel = rel;
-  link.href = href;
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v !== undefined) link.setAttribute(k, v);
-  }
-  document.head.appendChild(link);
+  addHint(key, "link", [["rel", rel], ["href", href], ...Object.entries(attrs)]);
 }
 
 /**
@@ -102,7 +148,6 @@ export interface PreloadOptions {
  * @param options — `as` type and optional attributes (`crossOrigin`, `integrity`, etc.).
  */
 export function preload(href: string, options: PreloadOptions): void {
-  if (isServer()) return;
   const attrs = {
     as: options.as,
     crossorigin: options.crossOrigin,
@@ -126,16 +171,7 @@ export function preload(href: string, options: PreloadOptions): void {
         "|" +
         JSON.stringify(attrs)
       : "preload|" + href + "|" + JSON.stringify(attrs);
-  if (seen.has(key)) return;
-  seen.add(key);
-
-  const link = document.createElement("link");
-  link.rel = "preload";
-  link.href = href;
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v !== undefined) link.setAttribute(k, v);
-  }
-  document.head.appendChild(link);
+  addHint(key, "link", [["rel", "preload"], ["href", href], ...Object.entries(attrs)]);
 }
 
 /**
@@ -186,30 +222,24 @@ export interface PreinitOptions {
  * @param options — `as: "style" | "script"` plus optional attributes.
  */
 export function preinit(href: string, options: PreinitOptions): void {
-  if (isServer()) return;
   const key = "preinit|" + href + "|" + JSON.stringify(options);
-  if (seen.has(key)) return;
-  seen.add(key);
-
   if (options.as === "style") {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = href;
-    if (options.crossOrigin) link.crossOrigin = options.crossOrigin;
-    if (options.integrity) link.integrity = options.integrity;
-    if (options.precedence)
-      link.setAttribute("data-precedence", options.precedence);
-    document.head.appendChild(link);
+    addHint(key, "link", [
+      ["rel", "stylesheet"],
+      ["href", href],
+      ["crossorigin", options.crossOrigin],
+      ["integrity", options.integrity],
+      ["data-precedence", options.precedence],
+    ]);
   } else {
-    const script = document.createElement("script");
-    script.src = href;
-    script.async = true;
-    if (options.crossOrigin) script.crossOrigin = options.crossOrigin;
-    if (options.integrity) script.integrity = options.integrity;
-    if (options.nonce) script.nonce = options.nonce;
-    if (options.fetchPriority)
-      script.setAttribute("fetchpriority", options.fetchPriority);
-    document.head.appendChild(script);
+    addHint(key, "script", [
+      ["src", href],
+      ["async", true],
+      ["crossorigin", options.crossOrigin],
+      ["integrity", options.integrity],
+      ["nonce", options.nonce],
+      ["fetchpriority", options.fetchPriority],
+    ]);
   }
 }
 
@@ -233,18 +263,14 @@ export function preinitModule(
   href: string,
   options?: PreinitModuleOptions,
 ): void {
-  if (isServer()) return;
   const key = "preinitModule|" + href + "|" + JSON.stringify(options ?? {});
-  if (seen.has(key)) return;
-  seen.add(key);
-
-  const script = document.createElement("script");
-  script.type = "module";
-  script.src = href;
-  if (options?.crossOrigin) script.crossOrigin = options.crossOrigin;
-  if (options?.integrity) script.integrity = options.integrity;
-  if (options?.nonce) script.nonce = options.nonce;
-  document.head.appendChild(script);
+  addHint(key, "script", [
+    ["type", "module"],
+    ["src", href],
+    ["crossorigin", options?.crossOrigin],
+    ["integrity", options?.integrity],
+    ["nonce", options?.nonce],
+  ]);
 }
 
 /** Internal — clears the dedup cache (test-only). */

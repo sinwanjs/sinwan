@@ -1,0 +1,56 @@
+# sinwan/react — use-id
+
+> Source: src/react/use-id.ts · Import: `sinwan/react` · Types: dist/react/use-id.d.ts
+
+## Purpose
+
+`useId` returns an id string unique to the component and the call, for `id`/`htmlFor`/`aria-*` pairs. The same tree produces the same ids on the server and when hydrating.
+
+## API
+
+### `useId(): string` — public
+
+- Each call in a component returns the next id: `:<path>-0:`, `:<path>-1:`, …
+- Under server renders and `hydrate`/`hydrateRoot`, `<path>` is `t` plus the component's position in the tree (`:t0.1-0:`), the same on both sides. Under `mount`/`createRoot` it is `s` plus the instance number in base 36 (`:s4-0:`), unique in the page.
+- Prefixed with the root's `identifierPrefix` (`createRoot(el, { identifierPrefix: "app" })`, `renderToString(node, { identifierPrefix })`).
+- Throws `[sinwan/react] useId called outside of a component setup function.`
+
+## How it works
+
+A counter on the component instance, and the instance's tree position (`idPath`, set by server renderers and hydration; component/llms.instance.txt). `useId` exists only in `sinwan/react`; native Sinwan code imports it from there too.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useId } from "sinwan/react";
+
+function Field(props: { label: string }) {
+  const id = useId();
+  const hint = useId();
+  return (
+    <p>
+      <label htmlFor={id}>{props.label}</label>
+      <input id={id} aria-describedby={hint} />
+      <small id={hint}>Required</small>
+    </p>
+  );
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Field label="Email" />);
+const input = el.querySelector("input")!;
+console.log(el.querySelector("label")!.htmlFor === input.id, input.id !== input.getAttribute("aria-describedby")); // true true
+console.log(/^:s\w+-0:$/.test(input.id)); // true
+```
+
+## Pitfalls
+
+- `id={useId()}` inline in JSX works (sinwan-compiler 1.5.1 leaves hook calls to run during setup), but a `const id = useId()` is needed anyway to use the same id twice. Before 1.5.1 the inline call was wrapped in a getter and threw.
+- Do not use it for list keys or CSS selectors (`:` must be escaped in `querySelector`: `CSS.escape(id)`).
+
+## Related
+
+- component/llms.instance.txt — tree positions (`idPath`)
+- server/llms.index.txt — server renders
+- hydration/llms.hydrate.txt — same ids in the browser

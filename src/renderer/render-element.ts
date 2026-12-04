@@ -7,6 +7,8 @@
  * Handles intrinsic HTML elements, functional components, and fragments.
  */
 
+import { isIslandElement, islandWrapperElement } from "../component/island.ts";
+import { HTML_CONTENT_PROPS } from "../common/html-content.ts";
 import type { SinwanElement, SinwanNode } from "../types.ts";
 import type { MountedNode, MountedElement, MountedComponent } from "./types.ts";
 import type { CleanupFn } from "../reactivity/index.ts";
@@ -19,7 +21,7 @@ import {
   expandRegisteredFactory,
   isControlFlowElement,
 } from "../control-flow/registry.ts";
-import { hasActiveErrorBoundary } from "../control-flow/components/error-boundary/stack.ts";
+import { errorBoundaryCatches } from "../control-flow/components/error-boundary/stack.ts";
 import { renderControlFlowToDOM } from "./render-control-flow.ts";
 import {
   createComponentInstance,
@@ -32,9 +34,16 @@ import {
   type ComponentInstance,
 } from "../component/instance.ts";
 import { applyRef } from "./apply-ref.ts";
-import { getActiveSuspenseBoundary } from "./suspense-boundary.ts";
+import {
+  cacheAsyncComponentResult,
+  getActiveSuspenseBoundary,
+  getAsyncComponentResult,
+  nextAsyncComponentSlot,
+  type AsyncComponentResult,
+} from "./suspense-boundary.ts";
 import { resolveLatestComponent } from "../hmr/component-registry.ts";
-import { setActiveEffectScope } from "../reactivity/effect.ts";
+import { setActiveEffectScope, type EffectScope } from "../reactivity/effect.ts";
+import { isThenable, retrySuspendedSetup } from "../component/suspend.ts";
 
 export { applyRef } from "./apply-ref.ts";
 
@@ -85,6 +94,11 @@ export function renderElementToDOM(
   // Fragment — render children directly into parent
   if (tag === "" || (tag as any) === Fragment) {
     return renderFragmentToDOM(children, parent, anchor, namespace);
+  }
+
+  // Island: its wrapper element around the component, as on the server.
+  if (isIslandElement(element)) {
+    return renderElementToDOM(islandWrapperElement(element), parent, anchor, namespace);
   }
 
   // Functional component — call it and render the result
@@ -142,16 +156,9 @@ function renderIntrinsicToDOM(
   // Render children (unless void element)
   let mountedChildren: MountedNode[] = [];
   if (!VOID_ELEMENTS.has(tag)) {
-    // Handle dangerouslySetInnerHTML
-    const dangerous = props.dangerouslySetInnerHTML as
-      | { __html?: string }
-      | undefined;
-    if (dangerous && typeof dangerous.__html === "string") {
-      console.warn(
-        "[Sinwan] dangerouslySetInnerHTML used — ensure content is trusted",
-      );
-      (el as HTMLElement).innerHTML = dangerous.__html;
-    } else {
+    // `innerHTML` / `dangerouslySetInnerHTML` (applied by applyAttributes
+    // above) are the element's content: no children are rendered.
+    if (!hasHtmlContentProp(props)) {
       mountedChildren = renderChildrenToDOM(
         children,
         el,
@@ -279,6 +286,33 @@ export function setupComponentElement(source: SinwanElement): {
 }
 
 /**
+ * Run a component's setup. A setup that throws a promise (it suspended:
+ * `lazy`, `use(promise)`) outside any `<Suspense>` gets, as its result, a
+ * promise of the setup run again once that promise settles, so it renders
+ * like an async component. Inside a boundary the error is rethrown for the
+ * boundary.
+ */
+function setupOrSuspend(
+  instance: ComponentInstance,
+  component: Function,
+  props: Record<string, unknown>,
+  boundary: ReturnType<typeof getActiveSuspenseBoundary>,
+): { result: unknown; prevScope: EffectScope | null } {
+  try {
+    return runComponentSetup(instance, () => component(props));
+  } catch (err) {
+    if (boundary || !isThenable(err)) throw err;
+    const result = retrySuspendedSetup(
+      instance,
+      (p) => component(p),
+      props,
+      err,
+    );
+    return { result, prevScope: setActiveEffectScope(null) };
+  }
+}
+
+/**
  * Render a functional component.
  *
  * Creates a ComponentInstance, sets it as the active instance during
@@ -313,6 +347,10 @@ function renderComponentToDOM(
   let prevScope: import("../reactivity/effect.ts").EffectScope | null = null;
 
   const boundary = getActiveSuspenseBoundary();
+  // This component's occurrence in the boundary's attempt: its key in the
+  // boundary's async result cache (one entry per instance, not per component).
+  const asyncSlot = boundary && !preset ? nextAsyncComponentSlot(boundary, component) : -1;
+  let cached: AsyncComponentResult | undefined;
 
   try {
     // If this async component already resolved inside the active Suspense
@@ -320,14 +358,24 @@ function renderComponentToDOM(
     if (preset) {
       result = preset.result;
       prevScope = setActiveEffectScope(null);
-    } else if (boundary && boundary.asyncComponentResults?.has(component)) {
-      result = boundary.asyncComponentResults.get(component);
+    } else if (boundary && (cached = getAsyncComponentResult(boundary, component, asyncSlot))) {
+      if (cached.status === "rejected") {
+        // Report a rejection once (onError / ErrorBoundary); later attempts
+        // of the boundary render the failed component as nothing.
+        if (!cached.reported) {
+          cached.reported = true;
+          throw cached.reason;
+        }
+        result = null;
+      } else {
+        result = cached.value;
+      }
     } else {
       // Run setup with `instance` as the active effect scope so user-created
       // effects (via `effect()`) auto-register on `instance.effects`. After
       // setup the scope is cleared so the render phase below does not
       // auto-register renderer-internal DOM-binding effects.
-      const setup = runComponentSetup(instance, () => component(props));
+      const setup = setupOrSuspend(instance, component, props, boundary);
       result = setup.result;
       prevScope = setup.prevScope;
     }
@@ -336,12 +384,8 @@ function renderComponentToDOM(
     // boundary, register the resolved value in the cache.
     // Don't throw the Promise here - let renderNodeToDOM handle it
     // with the existing trackPromise mechanism.
-    if (result instanceof Promise && boundary) {
-      if (!boundary.asyncComponentResults!.has(component)) {
-        result.then((resolved: unknown) => {
-          boundary.asyncComponentResults!.set(component, resolved);
-        });
-      }
+    if (result instanceof Promise && boundary && !cached) {
+      cacheAsyncComponentResult(boundary, component, asyncSlot, result);
     }
 
     // Mark async-pending so fireMountedHooks skips this instance until
@@ -381,13 +425,14 @@ function renderComponentToDOM(
       throw err;
     }
 
-    if (!handleComponentError(instance, err as Error)) {
-      // Only propagate if an ErrorBoundary is active; otherwise render
-      // a placeholder so Suspense and other boundaries keep working.
-      if (hasActiveErrorBoundary()) {
-        throw err;
-      }
+    // The nearest catcher wins: an active ErrorBoundary closer than any
+    // `onError` handler takes the error (rethrown to it, not logged).
+    if (errorBoundaryCatches(instance)) {
+      throw err;
     }
+    // Otherwise the nearest `onError` (or a log) handles it, and the
+    // component renders as an empty placeholder.
+    handleComponentError(instance, err as Error);
     // Return empty placeholder on error
     const text = domOps.createTextNode("");
     if (anchor) {
@@ -469,4 +514,12 @@ export function getParentNamespace(parent: Node): string | null {
   const namespace = parent.namespaceURI;
   if (namespace !== SVG_NS && namespace !== MATH_NS) return null;
   return getChildNamespace(parent.localName, namespace);
+}
+
+/** Whether an element's props set its content as HTML (`innerHTML`, `dangerouslySetInnerHTML`). */
+function hasHtmlContentProp(props: Record<string, unknown>): boolean {
+  for (const key of HTML_CONTENT_PROPS) {
+    if (props[key] != null) return true;
+  }
+  return false;
 }

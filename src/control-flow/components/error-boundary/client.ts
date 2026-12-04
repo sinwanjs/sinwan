@@ -1,5 +1,5 @@
 import type { SinwanElement, SinwanNode } from "../../../types.ts";
-import type { ComponentInstance } from "../../../component/instance.ts";
+import { reportCaughtError, type ComponentInstance } from "../../../component/instance.ts";
 import type { MountedReactiveBlock } from "../../../renderer/types.ts";
 import { effect } from "../../../reactivity/effect.ts";
 import { signal, type CleanupFn } from "../../../reactivity/index.ts";
@@ -9,7 +9,13 @@ import { clearChildren } from "../../shared/clearChildren.ts";
 import { fireMountedAndQueueUpdated } from "../../shared/fireMountedAndQueueUpdated.ts";
 import { renderBlockContent } from "../../shared/renderBlockContent.ts";
 import { registerControlFlowBlock } from "../../registry.ts";
-import { errorBoundaryStack } from "./stack.ts";
+import {
+  createErrorBoundaryScope,
+  destroyErrorBoundaryScope,
+  discardFailedContent,
+  popErrorBoundary,
+  pushErrorBoundary,
+} from "./stack.ts";
 
 export { errorBoundaryStack, hasActiveErrorBoundary } from "./stack.ts";
 export {
@@ -26,6 +32,12 @@ function hostOf(parent: Node, anchor: Node | null): Node {
 
 /**
  * Client render path for `<ErrorBoundary>`.
+ *
+ * The content renders under a scope instance (`createErrorBoundaryScope`), so
+ * the boundary catches errors raised while it renders (rethrown to the
+ * `catch` below) and errors raised later anywhere inside it: an async
+ * component that rejects, or content a `Show` renders afterwards. Those call
+ * `fail`, which switches the boundary to its fallback.
  */
 export function renderErrorBoundaryBlock(
   element: SinwanElement,
@@ -43,46 +55,66 @@ export function renderErrorBoundaryBlock(
   };
 
   const resetSignal = signal(0);
-  let error: Error | null = null;
+  // An error raised after the content rendered (async, a later re-render).
+  const failure = signal<Error | null>(null);
   let initialized = false;
+
+  const scope = createErrorBoundaryScope(owner, (error) => {
+    // The first error wins until `reset`.
+    if (!failure.peek()) failure.value = error;
+  });
+
+  function resetBoundary(): void {
+    failure.value = null;
+    resetSignal.value = resetSignal.value + 1;
+  }
+
+  // The fallback renders under the owner, outside the scope: an error in the
+  // fallback goes to the next catcher up, never back to this boundary.
+  function renderFallback(error: Error) {
+    const fallback = props.fallback;
+    const fallbackContent: SinwanNode =
+      typeof fallback === "function"
+        ? (fallback as ErrorFallback)(error, resetBoundary)
+        : fallback;
+    return renderBlockContent(
+      fallbackContent,
+      hostOf(parent, block.endAnchor),
+      block.endAnchor,
+      namespace,
+      owner,
+    );
+  }
 
   const disposeEffect = effect(() => {
     void resetSignal.value; // track for re-renders
+    const failed = failure.value;
 
     clearChildren(block);
 
-    errorBoundaryStack.push(block);
-    try {
-      const content = props.children;
-      block.children = renderBlockContent(
-        content,
-        hostOf(parent, block.endAnchor),
-        block.endAnchor,
-        namespace,
-        owner,
-      );
-      error = null;
-    } catch (err) {
-      error = err instanceof Error ? err : new Error(String(err));
-
-      const fallback = props.fallback;
-      const fallbackContent: SinwanNode =
-        typeof fallback === "function"
-          ? (fallback as ErrorFallback)(error, function resetBoundary() {
-              error = null;
-              resetSignal.value = resetSignal.value + 1;
-            })
-          : fallback;
-
-      block.children = renderBlockContent(
-        fallbackContent,
-        hostOf(parent, block.endAnchor),
-        block.endAnchor,
-        namespace,
-        owner,
-      );
-    } finally {
-      errorBoundaryStack.pop();
+    if (failed) {
+      block.children = renderFallback(failed);
+    } else {
+      let caught: Error | null = null;
+      pushErrorBoundary(block, scope);
+      try {
+        block.children = renderBlockContent(
+          props.children,
+          hostOf(parent, block.endAnchor),
+          block.endAnchor,
+          namespace,
+          scope,
+        );
+      } catch (err) {
+        caught = err instanceof Error ? err : new Error(String(err));
+          reportCaughtError(scope, caught);
+      } finally {
+        popErrorBoundary();
+      }
+      if (caught) {
+        discardFailedContent(block, scope);
+        block.children = renderFallback(caught);
+      }
     }
 
     if (initialized) {
@@ -92,8 +124,8 @@ export function renderErrorBoundaryBlock(
   });
 
   return () => {
-    error = null;
     disposeEffect();
+    destroyErrorBoundaryScope(scope);
   };
 }
 

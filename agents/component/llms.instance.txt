@@ -1,0 +1,150 @@
+# sinwan/component — instance
+
+> Source: src/component/instance.ts · Import: `sinwan/component` · Types: dist/component/instance.d.ts
+
+## Purpose
+
+The runtime record of a mounted component. Every component render creates a `ComponentInstance` that holds its props, its place in the component tree, the effects it owns, its lifecycle hook queues and its `provide`/`inject` context. A global "current instance" slot is how `onMounted`, `provide`, `useX` hooks and `effect` find the component being set up. Application code rarely touches this file directly; libraries (hooks, sinwan-ui-core, the React layer) do.
+
+## API
+
+### `interface ComponentInstance` — public (type)
+
+- `uid`, `component` (the `cc` function), `props` (the **raw** props bag, getters not called), `element` (mounted DOM node record), `parent`, `children`, `effects` (dispose functions owned by the component).
+- Hook queues: `_mountedHooks`, `_unmountedHooks`, `_updatedHooks`, `_disposeHooks`, `_hydratedHooks`, `_errorHooks`.
+- `provides` (prototype-chained to the parent's), `identifierPrefix` (for `useId`, inherited).
+- `_errorBoundary?: ErrorBoundaryCatcher` — set only on an `ErrorBoundary`'s scope instance (control-flow/components/error-boundary/llms.error-boundary.txt).
+- `_rootErrors?: RootErrorHandlers` — set only on a root, by `mount`/`hydrate`'s `errors` option (`createRoot`/`hydrateRoot` error options, react/llms.create-root.txt).
+- Flags: `isMounted`, `isUnmounted`, `isAsyncPending` (an async component's promise is pending; mounted hooks wait), `_replayingSetup` (setup is being re-run by `softShowInstance`).
+
+### `createComponentInstance(component, props, parent, idPath?): ComponentInstance` — public, low-level
+
+Creates an instance with empty queues and `provides = Object.create(parent?.provides ?? null)`. It does not run the component and does not add itself to `parent.children` (the renderer does). Under a parent that has a tree position (`idPath`, below), the instance gets the next child position (`"0.2"`), or `idPath` when given (a component set up again on the server keeps its position).
+
+### `startTreeIds(instance)`, `shareTreeIds(scope, owner)` — internal
+
+`useId` positions (2.6.1). Server renders and `hydrate` call `startTreeIds` on their root (`idPath = "0"`): every instance created under it gets `parent.idPath + "." + childIndex`, so `useId` gives `:t<path>-<n>:` ids that are equal on the server and in the browser whatever the server rendered before. `mount` roots have no tree position; their ids use the process-unique `uid` (`:s<uid>-<n>:`), so several client roots never collide. `shareTreeIds` makes an internal scope instance (an `ErrorBoundary` scope, an island root on the client) take its owner's position and numbering, because the server creates no such instance.
+
+### `getCurrentInstance(): ComponentInstance | null` — public
+
+The instance being set up, or whose lifecycle callback is running; `null` elsewhere (module code, event handlers, after an `await`). Libraries use it to tie work to the calling component.
+
+### `setCurrentInstance(instance): ComponentInstance | null` — public, low-level
+
+Sets the current instance and returns the previous one; restore it in `finally`. The slot lives on `globalThis` (`Symbol.for("sinwan.currentInstance")`), so duplicated bundles share it.
+
+### `withInstance<T>(instance, fn: () => T): T` — public
+
+Runs `fn` with `instance` current, then restores the previous one. Use it to call `onUnmounted`, `provide` or `effect`-owning helpers for a known component from outside its setup.
+
+### `runComponentSetup<T>(instance, fn): { result: T; prevScope }` — internal
+
+How the renderers run a component body (client, hydration and server alike): `instance` becomes the active effect scope, `fn` runs inside `untrack`, then the scope is cleared for the render phase (DOM-binding effects are owned by DOM nodes, not by the instance). The caller restores `prevScope` with `restoreEffectScope`. Before 2.6.1 hydration and the server did not make the instance the effect scope (effects created in a body kept running after `unmount()` and after a server render), and hydration tracked the body's signal reads in the surrounding control-flow block, so changing such a signal rendered the block again; with `mount` it never did.
+
+### `withSetupInstance<T>(instance, fn: () => T): T` — internal
+
+Marks `instance` as the component whose setup is running while `fn` runs (nesting-safe). `signal()` registers into the instance's signal slots only while that instance is both current and in setup, in every build, so a setup replay gets the same signals back. `runComponentSetup` and the hydration paths (`hydrate`, `hydrateComponent`) use it.
+
+### `restoreEffectScope(scope): void` — internal
+
+Puts back the scope saved by `runComponentSetup`.
+
+### `fireMountedHooks(instance): void` — public, low-level
+
+Children first, then the instance's `onMounted` callbacks, once (`isMounted`). Skips unmounted and async-pending instances.
+
+### `fireUnmountedHooks(instance): void` — public, low-level
+
+Children first. Once per instance: `onUnmounted` callbacks (if it was mounted), then `onDispose` callbacks, then disposes every effect in `effects`, then removes the instance from `parent.children`.
+
+### `fireUpdatedHooks(instance): void` — public, low-level
+### `queueUpdatedHooks(instance): void` — public, low-level
+
+The renderer calls `queueUpdatedHooks(owner)` when a DOM binding updates. It schedules one `fireUpdatedHooks` per instance per flush (as a `nextTick` callback), only for mounted instances that registered `onUpdated`.
+
+### `fireHydratedHooks(instance): void` — public, low-level
+
+Children first, then the instance's `onHydrated` callbacks. An async component still waiting (`isAsyncPending`) is skipped: its hooks run when its content is hydrated.
+
+### `interface ErrorBoundaryCatcher` — internal (type)
+
+`{ rendering: boolean; fail(error: Error): void }`: what an `ErrorBoundary` scope instance carries. `rendering` is true while the boundary renders its content (errors are rethrown to it); `fail` shows the fallback for a later error.
+
+### `handleComponentError(instance, err): boolean` — public, low-level
+
+Walks from `instance` up through `parent` to the nearest catcher: an instance with `onError` handlers (calls them) or an `ErrorBoundary` scope (calls its `fail`, which shows the fallback), and returns `true`; the root's `caught` callback is told. Without one, calls the root's `uncaught` callback if it has one, else logs `[Sinwan] Unhandled component error:`, and returns `false`.
+
+### `interface RootErrorHandlers`, `interface RootErrorInfo` — public (types)
+
+A root's error callbacks, `{ uncaught?, caught?, recoverable? }`, each `(error, info: RootErrorInfo) => void` with `info.componentStack` (`"\n    at Name"` lines, the failing component first, up to the root):
+
+- `uncaught` — nothing handled the error; replaces the log;
+- `caught` — an `onError` handler or an `ErrorBoundary` handled it;
+- `recoverable` — hydration found server HTML that did not match and rendered that part again (the cases that warn SW210 in development).
+
+### `reportCaughtError(instance, error): void`, `reportRecoverableError(instance, error): void` — internal
+
+Call the `caught`/`recoverable` callback of `instance`'s root, if any. Used by `ErrorBoundary` (when it catches) and the hydration walker (when it recovers).
+
+### `softHideInstance(instance): void` — public, low-level
+### `softShowInstance(instance): void` — public, low-level
+
+Used by `Activity` (and `Key`) to hide a subtree while keeping its DOM and state. Hide, children first: `onUnmounted` callbacks (if mounted), effects disposed, `onDispose` callbacks, hook queues cleared. Show: **re-runs the component body** (with `_replayingSetup` so templates are not rebuilt; the DOM and its bindings are kept) to register effects and hooks again, then shows children and fires `onMounted`. `signal()` calls in the body get back their previous signals through the instance's signal slots (every build, since 2.6.1), so the kept DOM, its handlers and the replayed effects share one state.
+
+### `resetHookCursorLocal(instance): void` — internal
+
+Rewinds the React-hook slot cursor and the `signal()` slot cursor before a setup replay (soft-show, HMR), so the replay reuses the same slots.
+
+## How it works
+
+The renderer, for each component element: `createComponentInstance(component, props, currentInstance)`, pushes it onto the parent's `children`, sets it current, runs `runComponentSetup`, renders the result, restores the previous instance and scope. After the root is inserted, `fireMountedHooks(root)` walks the tree. `unmount()` calls `fireUnmountedHooks`. Effects created in setup land in `instance.effects` through the effect scope (reactivity/llms.effect.txt).
+
+## Examples
+
+```tsx
+import { cc, getCurrentInstance, withInstance, onUnmounted } from "sinwan/component";
+import { mount } from "sinwan/renderer";
+
+const log: string[] = [];
+
+// A library helper that must run in setup: it captures the instance.
+function useLogger(name: string) {
+  const instance = getCurrentInstance();
+  if (!instance) throw new Error("useLogger() must be called in a component");
+  return {
+    later() {
+      // Outside setup: make the instance current again to register a hook.
+      withInstance(instance, () => onUnmounted(() => log.push(`${name} gone`)));
+    },
+  };
+}
+
+const Widget = cc(function Widget() {
+  const logger = useLogger("widget");
+  setTimeout(() => logger.later(), 0);
+  return <p>widget</p>;
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+const app = mount(Widget, root);
+console.log(getCurrentInstance()); // null: no component is being set up
+await new Promise((resolve) => setTimeout(resolve, 0));
+app.unmount();
+console.log(log); // ["widget gone"]
+```
+
+## Pitfalls
+
+- **`getCurrentInstance()` is `null` after an `await`, in event handlers and in timers.** Capture it during setup if a helper needs it later, and use `withInstance`.
+- **`instance.props` is the raw bag**: reactive props are zero-argument getters there. Read props through the live `props` the component received (llms.live-props.txt).
+- **Soft-show re-runs the body.** Code in a component that can be inside `Activity` must tolerate setup running again: fetches and other side effects in the body repeat. State survives only in `signal()`s created in the body (returned by position) and in state created outside the component; a plain object or store created in the body is a new one on each show.
+- **Create the body's signals unconditionally and in the same order.** Slots match by position: a `signal()` inside an `if` that flips between runs hands state to the wrong signal after a replay.
+- Before 2.6.1, production builds created new signals on a replay (slots were development-only): effects lost the state after an `Activity` hide/show.
+- The `fire*`, `soft*`, `createComponentInstance` and `setCurrentInstance` exports exist for renderers and integrations. Application code that calls them usually breaks the instance tree; use JSX and the lifecycle hooks.
+
+## Related
+
+- component/llms.lifecycle.txt — the hooks these queues hold
+- component/llms.provide-inject.txt — `provides`
+- reactivity/llms.effect.txt — effect scopes (`setActiveEffectScope`) and `untrack`
+- control-flow/components/activity/llms.activity.txt, control-flow/components/key/llms.key.txt — the users of soft-hide / soft-show

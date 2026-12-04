@@ -1,0 +1,72 @@
+# sinwan/react — create-context
+
+> Source: src/react/create-context.ts · Import: `sinwan/react` (`readContext` is internal) · Types: dist/react/create-context.d.ts
+
+## Purpose
+
+`createContext(defaultValue)` makes a React-style context: `<Ctx.Provider value>` (or `<Ctx value>`) gives a value to the components below it, read with `useContext(Ctx)`, `use(Ctx)` or `<Ctx.Consumer>`. It is built on Sinwan's `provide`/`inject`.
+
+## API
+
+### `createContext<T>(defaultValue: T): Context<T>` — public
+
+The returned `Context<T>` (type in react/_types/llms._types.txt):
+
+- `Context.Provider` — component `{ value: T; children? }`: provides `value` to its subtree.
+- `Context` itself — usable as a component, the React 19 shorthand `<Ctx value={…}>`; without a `value` prop it provides nothing.
+- `Context.Consumer` — component whose child is a function `(value) => node`.
+- `$$typeof`, `_defaultValue`, `_key` (a unique symbol), optional `displayName`.
+
+Readers get the nearest provided value, else `defaultValue`.
+
+### `readContext<T>(context: Context<T>): T` — internal
+
+`inject(context._key, context._defaultValue)`; used by `useContext` and `use`.
+
+## How it works
+
+The provider components call `provide(key, props.value)` during their setup and return their children; readers `inject` the key. The value is read once, when the provider sets up.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createContext, createRoot, useContext } from "sinwan/react";
+
+type User = { name: string; role: "admin" | "member" };
+const UserContext = createContext<User | null>(null);
+UserContext.displayName = "UserContext";
+
+function Greeting() {
+  const user = useContext(UserContext);
+  return <p>Hello {user?.name ?? "guest"}</p>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(
+  <main>
+    <UserContext.Provider value={{ name: "Ada", role: "admin" }}>
+      <Greeting />
+    </UserContext.Provider>
+    <UserContext value={{ name: "Grace", role: "member" }}>
+      <Greeting />
+    </UserContext>
+    <Greeting />
+    <UserContext.Consumer>{(user) => <p>consumer: {String(user)}</p>}</UserContext.Consumer>
+  </main>,
+);
+console.log([...el.querySelectorAll("p")].map((p) => p.textContent).join(" | "));
+// Hello Ada | Hello Grace | Hello guest | consumer: null
+```
+
+## Pitfalls
+
+- **Values are not reactive**: a provider's `value` is read when it sets up. For changing data, provide a signal (`createContext<Signal<T>>`) and read `.value` in the consumer's JSX (react/llms.use-context.txt).
+- Readers must be below the provider in the component tree, and read during setup (`inject` rules, component/llms.provide-inject.txt).
+- `Consumer` takes a single function child.
+- Before 2.6.1, `<Ctx.Provider>`, `<Ctx value>` and `<Ctx.Consumer>` were TypeScript errors (TS2786), though they ran.
+
+## Related
+
+- react/llms.use-context.txt — reading it
+- component/llms.provide-inject.txt — the native mechanism

@@ -1,15 +1,7 @@
 import { renderNodeToHydratableString } from "../server/hydration-markers.ts";
 import { DEFAULT_HYDRATION_ADAPTER } from "../hydration/markers.ts";
-import {
-  createComponentInstance,
-  setCurrentInstance,
-} from "../component/instance.ts";
 import type { ReactNode } from "./_types/core.ts";
 import type { SinwanNode } from "../types.ts";
-
-function ssrHostComponent(): null {
-  return null;
-}
 
 /**
  * React-compatible `renderToStaticMarkup` — `[SERVER]`.
@@ -33,20 +25,7 @@ export async function renderToStaticMarkup(
   node: ReactNode,
   options?: { identifierPrefix?: string },
 ): Promise<string> {
-  // Create a temporary root instance so `useId` works correctly and
-  // inherits the optional `identifierPrefix`.
-  const dummy = createComponentInstance(ssrHostComponent as any, {}, null);
-  dummy.identifierPrefix = options?.identifierPrefix ?? "";
-  ssrHostComponent();
-  const prev = setCurrentInstance(dummy);
-
-  try {
-    const html = await renderNodeToHydratableString(
-      node as SinwanNode,
-      options,
-    );
-    return DEFAULT_HYDRATION_ADAPTER.stripMarkers(html);
-  } finally {
-    setCurrentInstance(prev);
-  }
+  // The renderer gives the tree a hidden root instance (useId, provide/inject).
+  const html = await renderNodeToHydratableString(node as SinwanNode, options);
+  return DEFAULT_HYDRATION_ADAPTER.stripMarkers(html);
 }

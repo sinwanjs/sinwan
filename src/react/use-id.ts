@@ -2,8 +2,11 @@ import { getCurrentInstance } from "../component/instance.ts";
 
 const USE_ID_COUNTER = Symbol.for("sinwan.react.useIdCounter");
 
-function generateId(prefix: string, uid: number, counter: number): string {
-  return `${prefix}:s${uid.toString(36)}-${counter}:`;
+function generateId(prefix: string, instance: { uid: number; idPath?: string }, counter: number): string {
+  // Server renders and hydrated trees: the component's position in the tree,
+  // identical on both sides. mount() roots: the process-unique uid.
+  if (instance.idPath !== undefined) return `${prefix}:t${instance.idPath}-${counter}:`;
+  return `${prefix}:s${instance.uid.toString(36)}-${counter}:`;
 }
 
 /**
@@ -11,8 +14,9 @@ function generateId(prefix: string, uid: number, counter: number): string {
  *
  * Generates a unique, stable ID string for each `useId()` call within a
  * component instance. Multiple calls in the same component return distinct
- * IDs. IDs are deterministic on both client and server so hydration
- * matches.
+ * IDs. Under server renders and `hydrate()` an id is the component's
+ * position in the tree (`:t0.1-0:`), the same on the server and in the
+ * browser; under `mount()` it is unique in the page (`:s4-0:`).
  *
  * @example
  * ```tsx
@@ -35,5 +39,5 @@ export function useId(): string {
   const counter = ((instance as any)[USE_ID_COUNTER] as number) ?? 0;
   (instance as any)[USE_ID_COUNTER] = counter + 1;
 
-  return generateId(instance.identifierPrefix, instance.uid, counter);
+  return generateId(instance.identifierPrefix, instance, counter);
 }

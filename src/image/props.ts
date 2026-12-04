@@ -3,6 +3,7 @@
  * `<img>` attributes. Shared by the component and by `getImageProps` (for
  * `<picture>` or CSS backgrounds).
  */
+import { styleValueToString } from "../common/style-value.ts";
 import type {
   ImageAsset,
   ImageFit,
@@ -88,7 +89,8 @@ function styleText(style: ResolvedImgProps["style"]): string {
   if (typeof style === "string") return style.trim().replace(/;$/, "");
   const parts: string[] = [];
   for (const [key, value] of Object.entries(style)) {
-    if (value !== null && value !== undefined) parts.push(`${kebab(key)}:${value}`);
+    // Numbers get `px` unless unitless, as on every other element.
+    if (value !== null && value !== undefined) parts.push(`${kebab(key)}:${styleValueToString(key, value)}`);
   }
   return parts.join(";");
 }

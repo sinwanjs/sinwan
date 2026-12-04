@@ -1,0 +1,54 @@
+# sinwan/react — memo
+
+> Source: src/react/memo.ts · Import: `sinwan/react` · Types: dist/react/memo.d.ts
+
+## Purpose
+
+`memo(Component)` exists so React code compiles and runs. Sinwan components are never re-rendered by their parent (they run once and update in place), so there is nothing to skip: a memoized component behaves like the original.
+
+## API
+
+### `memo<C extends ComponentType<any>>(Component: C, propsAreEqual?: (prev, next) => boolean): MemoExoticComponent<C>` — public
+
+Returns a component that calls `Component(props)` and caches the result on its own instance against the last props (`propsAreEqual`, default shallow `Object.is` per key). Carries `$$typeof` (memo symbol), `type` (the original) and `displayName`.
+
+## How it works
+
+The cache lives on the memo component's instance, which renders once; outside a component a closure cache is used.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, memo, useState } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+let setups = 0;
+const Price = memo((props: { amount: number }) => {
+  setups++;
+  return <b>{props.amount} €</b>;
+});
+
+let setAmount!: (n: number) => void;
+function Product() {
+  const [amount, set] = useState(10);
+  setAmount = set;
+  return <p>Tea: <Price amount={amount()} /></p>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Product />);
+setAmount(12);
+await nextTick();
+console.log(el.textContent, "setups:", setups); // Tea: 12 € setups: 1
+```
+
+## Pitfalls
+
+- Before 2.6.1, `memo((props: P) => <jsx/>)` and `<Memoized />` were TypeScript errors (the component types did not accept JSX).
+- It does not prevent work: there was none to prevent. Remove `memo` when porting code to native Sinwan.
+- `displayName` is the inner component's `displayName` or function name, else `"Memo"`.
+
+## Related
+
+- component/llms.live-props.txt — why props update without re-rendering

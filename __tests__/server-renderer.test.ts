@@ -470,7 +470,7 @@ describe("server rendering contracts", () => {
               fallback: "loading",
             }),
           ),
-        ).toBe("ready");
+        ).toBe(name === "plain" ? "ready" : "<!--sinwan-a-->ready<!--/sinwan-a-->");
       });
 
       it("renders view transition wrappers only when named", async () => {
@@ -624,10 +624,11 @@ describe("server rendering contracts", () => {
 
   it("renders async nested scalar components and promised nodes", async () => {
     const Child = async () => "<&";
-    expect(await renderNodeToHydratableString(el(Child))).toBe("&lt;&amp;");
+    // Async output is wrapped in async markers, so hydration can adopt it.
+    expect(await renderNodeToHydratableString(el(Child))).toBe("<!--sinwan-a-->&lt;&amp;<!--/sinwan-a-->");
     expect(
       await renderNodeToHydratableString(Promise.resolve(el("b", {}, "ready"))),
-    ).toBe("<b>ready</b>");
+    ).toBe("<!--sinwan-a--><b>ready</b><!--/sinwan-a-->");
   });
 
   it("marks the first intrinsic root after fragment text", async () => {

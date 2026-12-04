@@ -1,0 +1,77 @@
+# sinwan/control-flow — index
+
+> Source: src/control-flow/index.ts · Import: `sinwan/control-flow` · Types: dist/control-flow/index.d.ts (re-exported by dist/control-flow.d.ts)
+
+## Purpose
+
+The public entry of `sinwan/control-flow`: conditional rendering, lists and other structural components. A component body runs once, so these primitives are how the structure of a view changes over time without rebuilding everything: each one updates only its own part of the DOM.
+
+## API
+
+| Export | Use | Doc |
+| --- | --- | --- |
+| `Show`, `ShowProps` | render while a condition holds, with a fallback | components/show/llms.show.txt |
+| `Switch`, `SwitchProps`, `Match`, `MatchProps` | first matching branch among several | components/switch/llms.switch.txt, components/match/llms.match.txt |
+| `For`, `ForProps` | lists whose rows follow their items | components/for/llms.for.txt |
+| `Index`, `IndexProps` | lists rendered by position | components/index/llms.index.txt |
+| `Virtual`, `VirtualProps` | long fixed-height lists, only visible rows mounted | components/virtual/llms.virtual.txt |
+| `Key`, `KeyProps` | remount (or keep-alive) when a value changes | components/key/llms.key.txt |
+| `Dynamic`, `DynamicProps`, `DynamicTag` | a tag or component chosen at runtime | components/dynamic/llms.dynamic.txt |
+| `Portal`, `PortalProps` | render elsewhere in the document | components/portal/llms.portal.txt |
+| `ErrorBoundary`, `ErrorBoundaryProps` | fallback for render errors | components/error-boundary/llms.error-boundary.txt |
+| `Visible`, `VisibleProps` | show/hide one element with CSS | components/visible/llms.visible.txt |
+
+From `sinwan/react` instead: `Suspense` (components/suspense/llms.suspense.txt), `Activity` (components/activity/llms.activity.txt), `ViewTransition` (components/view-transition/llms.view-transition.txt).
+
+Internal files: llms.identity.txt (factories and props), llms.const.txt (tags), llms.registry.txt (renderer registration), shared/llms.shared.txt (helpers).
+
+## How it works
+
+Each primitive is a factory that returns an element with a symbol tag. Importing it registers its client renderer, so an app bundle contains only the primitives it imports (the published build turns this file into one re-export per primitive). Each component folder has three render paths, described in its doc: **Client** (`client.ts`, an effect that updates the DOM between two comment anchors), **Server** (`ssr.ts`) and **Hydration** (`hydrate.ts`).
+
+Common rules:
+- Content is built **untracked** and **under the owner component**: reads inside the children never re-run the primitive itself, and child components get the right parent (`inject`, `onError`, lifecycle).
+- Conditions and keys are compared with `Object.is`: the same value means no rebuild.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { For, Show } from "sinwan/control-flow";
+import { signal } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const todos = signal([{ id: 1, title: "tea" }]);
+
+const App = cc(() => (
+  <Show when={todos.value.length > 0} fallback={<p>nothing to do</p>}>
+    <ul>
+      <For each={todos.value} by={(todo) => todo.id}>
+        {(todo) => <li>{todo.title}</li>}
+      </For>
+    </ul>
+  </Show>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+console.log(root.textContent); // "tea"
+```
+
+## Pitfalls
+
+The mistakes that matter most, each explained in its doc:
+
+- `when` should be a boolean unless the children use the value; a changing number or a new object remounts the content (llms.show.txt).
+- `For` keeps a row only while its item object is the same; `children` must be a function; pass `index()`, not `index`, to components (llms.for.txt).
+- `Index` passes the item as a getter: `item()` (llms.index.txt).
+- In a `Switch`, only `Match` children: any other element always matches (llms.switch.txt).
+- `Key` is not a condition, and `cache` grows with every key (llms.key.txt).
+- `Portal` renders nothing on the server (llms.portal.txt).
+- `ErrorBoundary` and `onError` follow one rule, the nearest catcher wins, for render errors and async rejections alike (llms.error-boundary.txt).
+
+## Related
+
+- llms.txt (package root) — how Sinwan works overall, and the index of every doc
+- component/llms.index.txt — components, lifecycle
+- DIAGNOSTICS.md (package root) — SW102–SW106, SW201, SW203–SW207

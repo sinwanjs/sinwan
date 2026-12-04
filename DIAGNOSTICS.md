@@ -65,7 +65,7 @@ An `if` in a component body runs once, at setup. With `derivedLocals` the compil
 
 ### SW112 — template hoisting skipped
 
-The element still renders, through the slower non-template path. Spread attributes (`<div {...props}>`) and a member-expression component nested inside an inner element (`<div><span><UI.Card /></span></div>`) cause this on purpose; any other reason is worth reporting.
+Template extraction failed for an unexpected reason (a construct the compiler should support): the element still renders, through the slower non-template path; report it. The skips made on purpose (spread attributes `<div {...props}>`, a member-expression component nested inside an inner element) are not reported (since sinwan-compiler 1.5.1).
 
 ### SW113 — `${…}` in a quoted `style` string
 
@@ -75,7 +75,7 @@ The element still renders, through the slower non-template path. Spread attribut
 
 ### SW201 — `when` rebuilt content for nothing
 
-`Show` or the selected `Match` re-rendered because `when` changed from one object to another, and either the children do not receive the value (static children), or the new value is an equal copy (for example after a refetch). `Key` warns for the equal-copy case: remounting on a new key is its purpose. The message names the owning component. Same fixes as SW102.
+`Show` or the selected `Match` re-rendered because `when` changed from one truthy value to another and the rebuild was avoidable: a number or string that changed while the children do not receive the value (`when={items.value.length}`: use `when={items.value.length > 0}`), or an object that the children do not receive or that is an equal copy (for example after a refetch). `Key` warns for the equal-copy case: remounting on a new key is its purpose. The message names the owning component. Same fixes as SW102.
 
 ### SW202 — controlled prop is `undefined` (sinwan-ui-core)
 
@@ -100,3 +100,23 @@ A sinwan-ui-core control got `value`, `checked` or `open` with an `undefined` va
 ### SW207 — `Dynamic` got an element instead of a component
 
 A zero-argument function on `component` is called as a getter, so `Dynamic` receives what it returns. Pass a component: `cc(...)`, or a function that takes props. SW106 reports the inline form at compile time.
+
+### SW208 — effects still queued after a flush
+
+One flush runs the queued effects, then up to 10 more passes for effects queued meanwhile. If effects are still queued after that, an effect almost always writes a signal it reads (`effect(() => { n.value = n.value + 1; })`), or two effects write each other's sources. The flush stops; those effects stay queued and run again on the next update, so the value keeps drifting. Derive the value with `computed`, or read the previous value with `peek()` or `untrack()`.
+
+### SW209 — anonymous `island()`
+
+`island(Component)` without `name` uses the component's display name. An anonymous component (`cc(() => …)`) has none, so the island gets a generated `island_<n>` name that the client registry passed to `hydrateIslands` cannot know, and it is not hydrated. Pass `island(Component, { name: "counter" })`, or define the component with a named function: `cc(function Counter() { … })`.
+
+### SW210 — hydration mismatch in a compiled template
+
+Hydration keeps the server's DOM by matching each compiled template against it. When an element's tag or a static text differs (the server and the browser rendered different content), the template is rendered again on the client and its server nodes are replaced: focus, scroll position and element references in that part are lost. Render the same content on both sides: no `Date.now()`, random values, `typeof window` checks or browser-only state while rendering; read those in `onMounted` instead. The message names the component.
+
+### SW211 — `hydrate()` on a container that is already hydrated
+
+The container already holds a Sinwan app (hydrated or mounted), and its server markers are used up: hydrating again would bind everything twice and break the content. `hydrate()` returns the existing app instead. Usually a module that calls `hydrate` itself plus `renderShell`'s boot script, or `hydrateIslands` called twice on the same root. Hydrate each container once; `unmount()` the app first to start over.
+
+### SW212 — async component without server markers
+
+The hydratable renderers wrap what an async component rendered in `<!--sinwan-a-->…<!--/sinwan-a-->`, so hydration can adopt those nodes when its promise resolves. This server HTML has no such markers (it comes from an older renderer, or was post-processed): the component's server nodes stay static. Render the page with the same Sinwan version's hydratable renderers, and keep HTML comments (minifiers often strip them).

@@ -1,0 +1,76 @@
+# sinwan/react — render-to-readable-stream
+
+> Source: src/react/render-to-readable-stream.ts · Import: `sinwan/react` · Types: dist/react/render-to-readable-stream.d.ts
+
+## Purpose
+
+`renderToReadableStream(<App />, options)` streams hydratable HTML as a web `ReadableStream` (Bun, Deno, edge runtimes, Node 18+). Return it in a `Response`. Like React's, its promise fulfils when the **shell** is ready and rejects if the shell fails, so the server can still answer with an error page.
+
+## API
+
+### `renderToReadableStream(node: ReactNode, options?: RenderToReadableStreamOptions): Promise<ReactReadableStream>` — public
+
+- Rendering starts at once. The promise fulfils when the shell has rendered — everything before the first `<Suspense>` boundary, or the whole page without one — and rejects (after `onError(error)`) if the render fails before that.
+- Then the stream gives the rendered chunks, the rest as it comes, and after the last one the bootstrap tags: `<script>bootstrapScriptContent</script>` (its `<script`/`</script` escaped, so it cannot end the tag), `<script src async>` per `bootstrapScripts`, `<script src type="module">` per `bootstrapModules` (a string or `{ src, integrity, crossOrigin }`; attributes HTML-escaped), with `nonce`.
+- An error after the shell calls `onError` and errors the stream.
+- `signal`: aborting it stops the render (the stream ends); `cacheSignal()` returns it inside the render.
+- `identifierPrefix`: for `useId`.
+- Ignored options: `namespaceURI`, `progressiveChunkSize`, `onPostpone`, `formState`; `onError`'s return value (there is no per-boundary error recovery on the client).
+
+### `interface ReactReadableStream` — public (type)
+
+`ReadableStream<Uint8Array>` plus `allReady: Promise<void>`, which fulfils when everything has been rendered (whether or not it has been read), and rejects with a later error.
+
+## How it works
+
+`startShellStream` (react/_internal/llms._internal.txt) reads Sinwan's hydratable stream (server/llms.stream.txt), which writes compiled templates piece by piece and awaits async parts in place, and reports when it reaches a `<Suspense>` boundary.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { renderToReadableStream, Suspense } from "sinwan/react";
+
+async function Stock() {
+  await new Promise((resolve) => setTimeout(resolve, 10)); // inventory service
+  return <p>12 in stock</p>;
+}
+
+function Page() {
+  return (
+    <html>
+      <body>
+        <h1>Green tea</h1>
+        <Suspense fallback={<p>…</p>}>
+          <Stock />
+        </Suspense>
+      </body>
+    </html>
+  );
+}
+
+async function handle(): Promise<Response> {
+  try {
+    const stream = await renderToReadableStream(<Page />, { bootstrapModules: ["/client.js"] });
+    return new Response(stream, { headers: { "content-type": "text/html; charset=utf-8" } });
+  } catch {
+    return new Response("Something went wrong", { status: 500 }); // the shell failed
+  }
+}
+
+const response = await handle();
+console.log(response.status, (await response.text()).replace(/<!--[^>]*-->/g, ""));
+// 200 <html><body><h1>Green tea</h1><p>12 in stock</p></body></html><script src="/client.js" type="module"></script>
+```
+
+## Pitfalls
+
+- **Bootstrap scripts are written after `</html>`** when the tree is a whole document. Browsers accept it (they move it into `body`); to place scripts yourself, put `<script type="module" src>` in your JSX, or use `renderShell` (react/llms._server.txt).
+- Put slow parts inside `<Suspense>`: everything before the first boundary is waited for before the response starts. An error after that point cannot change the response status any more; catch it inside the tree (`ErrorBoundary`, `onError`).
+- Before 2.6.1 the promise fulfilled at the first chunk (a later error truncated the page instead of rejecting), the bootstrap content and URLs were written unescaped, `allReady` waited for the stream to be read, and `cacheSignal()` was shared between concurrent renders.
+
+## Related
+
+- react/llms.render-to-pipeable-stream.txt — Node streams
+- server/llms.stream.txt — native streams
+- react/llms.cache-signal.txt — the abort signal

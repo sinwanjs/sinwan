@@ -382,9 +382,13 @@ describe("hydrateRoot — DEV hot-swap", () => {
     const prevDev = (globalThis as any).__DEV__;
     (globalThis as any).__DEV__ = true;
     try {
-      const App = cc(() => el("div", {}, "hello"));
+      // Two versions of the same component (same name): render() hot-swaps;
+      // the swap fails once and falls back to a remount.
+      const App = cc(function Page() {
+        return el("div", {}, "hello");
+      });
       let remainingThrows = 1;
-      const Flaky = cc(() => {
+      const Flaky = cc(function Page() {
         if (remainingThrows > 0) {
           remainingThrows -= 1;
           throw new Error("swap-fail");

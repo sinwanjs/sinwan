@@ -1,0 +1,70 @@
+# sinwan/react — view-transition
+
+> Source: src/react/view-transition.ts · Import: `sinwan/react` · Types: dist/react/view-transition.d.ts
+
+## Purpose
+
+`<ViewTransition name>` gives its content a `view-transition-name`, so the browser's View Transitions API animates it between two states; `unstable_startViewTransition(fn)` runs a DOM change inside `document.startViewTransition` when the browser has it. It is Sinwan's ViewTransition (control-flow/components/view-transition/llms.view-transition.txt). React's class and event props are not supported.
+
+## API
+
+### `ViewTransition(props: ViewTransitionProps): SinwanElement` — public
+
+With `name`: the children are wrapped in an element (`as`, default `div`) styled `view-transition-name: <name>`. Without `name`: the children render with no wrapper.
+
+### `interface ViewTransitionProps` — public (type)
+
+`name?: string`, `as?: string`, `children?`. React's class props (`enter`, `exit`, `update`, `share`, `default`) and event props (`onEnter`, `onExit`, `onUpdate`, `onShare`) are not props of it: TypeScript reports them.
+
+### `unstable_ViewTransition` — public (deprecated)
+
+The same component.
+
+### `unstable_startViewTransition(callback: () => void | Promise<void>): { finished: Promise<void> }` — public
+
+Calls `document.startViewTransition(callback)` and returns its `finished`; where that API is missing (and on the server), runs `callback` directly and resolves `finished` after it.
+
+### Types — public
+
+`ViewTransitionInstance` (`old`, `new`, `group`, `imagePair` pseudo-elements and `name`), `ViewTransitionEventCallback` (`(instance, types) => cleanup | void`), `ViewTransitionClassValue` (`"auto" | "none" | string | Record<string, string>`), `PseudoElement` (`animate(keyframes, options)`): React's types, kept for code that names them; no Sinwan API takes them.
+
+## How it works
+
+Calls the core client ViewTransition factory. The name is set when the wrapper is created.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, flushSync, unstable_startViewTransition, useState, ViewTransition } from "sinwan/react";
+
+let setPhoto!: (src: string) => void;
+function Gallery() {
+  const [photo, set] = useState("/a.jpg");
+  setPhoto = set;
+  return (
+    <ViewTransition name="photo">
+      <img src={photo()} alt="" />
+    </ViewTransition>
+  );
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Gallery />);
+const { finished } = unstable_startViewTransition(() => flushSync(() => setPhoto("/b.jpg")));
+await finished;
+console.log(el.querySelector("div")!.outerHTML); // <div style="view-transition-name: photo;"><img src="/b.jpg" alt=""></div>
+```
+
+## Pitfalls
+
+- **Animate with CSS**: `::view-transition-old(<name>)`, `::view-transition-new(<name>)`; run code before and after around `unstable_startViewTransition(…).finished`.
+- Apply the update synchronously inside the callback (`flushSync`), or the browser snapshots the old state twice.
+- The name is not reactive and must be unique among visible elements.
+
+- Before 2.6.1 the class and event props were typed (and described as supported) but ignored.
+
+## Related
+
+- control-flow/components/view-transition/llms.view-transition.txt
+- react/llms.add-transition-type.txt

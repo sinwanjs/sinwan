@@ -8,6 +8,7 @@ import { isServer } from "./_internal/is-server.ts";
 import { resolve } from "../reactivity/normalization.ts";
 import { effect } from "../reactivity/effect.ts";
 import { getCurrentInstance } from "../component/instance.ts";
+import type { StateGetter } from "./_types/hooks.ts";
 
 /**
  * React-compatible `useDeferredValue` — `[CLIENT]`.
@@ -17,7 +18,11 @@ import { getCurrentInstance } from "../component/instance.ts";
  * priority model, so the implementation is best-effort: the deferred copy
  * is updated via `nextTick`, never synchronously.
  *
- * SSR: returns the input value as-is (no deferral on the server).
+ * Returns a state getter: pass it whole to JSX, or call it (`deferred()`).
+ * Pass the input as a getter (`useDeferredValue(query)`) so changes are
+ * seen; a plain value is read once.
+ *
+ * SSR: the getter returns the input's current value (no deferral).
  * Reactivity: bridge — backed by a signal updated through the scheduler.
  *
  * @example
@@ -31,8 +36,12 @@ import { getCurrentInstance } from "../component/instance.ts";
  * };
  * ```
  */
-export function useDeferredValue<T>(value: T, initialValue?: T): T {
-  if (isServer()) return value;
+export function useDeferredValue<T>(value: () => T, initialValue?: T): StateGetter<T>;
+export function useDeferredValue<T>(value: T, initialValue?: T): StateGetter<T>;
+export function useDeferredValue<T>(value: T | (() => T), initialValue?: T): StateGetter<T> {
+  if (isServer()) {
+    return createStateGetter(useSignalSlot<T>(() => resolve(value as any) as T));
+  }
 
   // NOTE: In Sinwan, hooks like useState return getter functions instead of
   // raw values. We unwrap reactive inputs so useDeferredValue works
@@ -92,5 +101,5 @@ export function useDeferredValue<T>(value: T, initialValue?: T): T {
     instance.effects.push(dispose);
   }
 
-  return createStateGetter(sig) as unknown as T;
+  return createStateGetter(sig);
 }

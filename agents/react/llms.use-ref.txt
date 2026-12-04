@@ -1,0 +1,55 @@
+# sinwan/react — use-ref
+
+> Source: src/react/use-ref.ts · Import: `sinwan/react` · Types: dist/react/use-ref.d.ts
+
+## Purpose
+
+`useRef` returns a `{ current }` box kept for the component's life: for a DOM element (`ref={box}`), or any value that must not trigger updates.
+
+## API
+
+### `useRef<T>(initialValue: T): MutableRefObject<T>` (and overloads) — public
+
+- `useRef<T>(initialValue: T): MutableRefObject<T>`
+- `useRef<T>(initialValue: T | null): RefObject<T>` (for DOM refs: `useRef<HTMLInputElement>(null)`)
+- `useRef<T = undefined>(): MutableRefObject<T | undefined>`
+
+The box is a plain object: writing `current` notifies nothing.
+
+## How it works
+
+A hook slot holding `{ current: initialValue }`. Sinwan's renderer sets `ref.current` to the element when it is created and back to `null` when it is removed (renderer/llms.set-attribute.txt). In Sinwan the body runs once, so a plain `const box = { current: null }` in the body works the same; `useRef` is for code shared with React.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useRef } from "sinwan/react";
+
+function Search() {
+  const input = useRef<HTMLInputElement>(null);
+  const clicks = useRef(0);
+  return (
+    <>
+      <input ref={input} />
+      <button onClick={() => { clicks.current++; input.current?.focus(); }}>Focus</button>
+    </>
+  );
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Search />);
+el.querySelector("button")!.click();
+console.log(document.activeElement === el.querySelector("input")); // true
+```
+
+## Pitfalls
+
+- `ref.current` is `null` during setup: the element exists after mount (`onMounted`, `useLayoutEffect`, `useEffect`, an event handler).
+- Not reactive: to show a value in the UI, use `useState` or a signal.
+
+## Related
+
+- react/llms.forward-ref.txt — passing a ref to a child component
+- react/llms.use-imperative-handle.txt — exposing methods on a ref
+- renderer/llms.set-attribute.txt — `ref` handling

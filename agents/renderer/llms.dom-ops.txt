@@ -1,0 +1,60 @@
+# sinwan/renderer — dom-ops
+
+> Source: src/renderer/dom-ops.ts · Import: `sinwan/renderer` · Types: dist/renderer/dom-ops.d.ts
+
+## Purpose
+
+The small set of DOM operations the renderer goes through (create, insert, remove, attributes, listeners). Replacing some of them lets tests count or log DOM work, or adapt the renderer to a non-standard DOM.
+
+## API
+
+### `interface DOMOps` — public
+
+`createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createComment`, `setAttribute`, `removeAttribute`, `setProperty`, `insertBefore`, `appendChild`, `remove`, `setTextContent`, `addEventListener`, `removeEventListener`, `parentNode`, `nextSibling`. The defaults call the global `document` and the node methods.
+
+### `domOps: DOMOps` — public
+
+The live object the renderer calls. Read it to call the same operations.
+
+### `setDOMOps(overrides: Partial<DOMOps>): void` — public
+
+Replaces some operations (merged into `domOps`).
+
+### `resetDOMOps(): void` — public
+
+Restores every default.
+
+## How it works
+
+`domOps` is one mutable object shared by the whole renderer. Not every DOM access goes through it: compiled templates clone parsed `<template>` content, delegated events use `addEventListener` on the document, and some fast paths touch nodes directly. Treat it as a hook for observing and adapting element creation and updates, not as a complete virtual DOM interface.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { mount, setDOMOps, resetDOMOps, domOps } from "sinwan/renderer";
+
+const created: string[] = [];
+const createElement = domOps.createElement;
+setDOMOps({
+  createElement(tag) {
+    created.push(tag);
+    return createElement(tag);
+  },
+});
+
+const extra = { title: "a spread keeps this element on the runtime path" };
+const App = cc(() => <ul {...extra}><li>a</li></ul>);
+mount(App, document.body.appendChild(document.createElement("div")));
+resetDOMOps();
+console.log(created); // ["ul", "li"]
+```
+
+## Pitfalls
+
+- **Global state**: overrides apply to every app on the page until `resetDOMOps()`. Reset in test teardown.
+- Hoisted templates create their elements by cloning parsed HTML, not with `createElement`: counting created elements only sees the runtime path.
+
+## Related
+
+- renderer/llms.template.txt — hoisted templates

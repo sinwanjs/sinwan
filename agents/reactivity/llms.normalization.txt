@@ -1,0 +1,58 @@
+# sinwan/reactivity — normalization
+
+> Source: src/reactivity/normalization.ts · Import: `sinwan/reactivity` · Types: dist/reactivity/normalization.d.ts
+
+## Purpose
+
+Helpers for values that may or may not be reactive. In Sinwan a prop or child can arrive as a plain value, a signal, a computed, or a zero-argument getter (the compiler wraps reactive props as `() => expr`). `resolve` turns any of these into the plain value; `unwrap` only calls getters and keeps signals as signals. The renderer, the component props layer and the compiled output use them; library code that accepts "a value or something reactive" should too.
+
+## API
+
+### `resolve<T>(value: T | Signal<T> | Computed<T> | (() => T)): T` — public
+
+Returns the plain value. Repeatedly (up to 9 levels) reads signals/computeds via `.value` and calls **zero-argument** functions. Functions that take arguments (event handlers, render props) are returned as they are. Reads are tracked when called inside an effect.
+
+### `unwrap<T>(value: T): T` — public
+
+Calls zero-argument functions repeatedly (up to 9 levels) and stops at anything else, **including signals and computeds**, which are returned as objects. The compiler uses it for member access on props (`user.name` where `user` may be a getter): `unwrap(user).name`, `unwrap(count).value`.
+
+### `isReactive(value: unknown): value is Signal<any> | Computed<any> | Function` — public
+
+True for a signal, a computed, or **any function** (including event handlers and functions with parameters).
+
+## How it works
+
+Both loop with a depth cap of 8 (9 iterations) to follow chains such as a prop getter that returns a signal that holds the value. The zero-argument rule (`fn.length === 0`) is what separates a getter from a callback.
+
+## Examples
+
+```ts
+import { signal, computed, resolve, unwrap, isReactive } from "sinwan/reactivity";
+
+const count = signal(2);
+const doubled = computed(() => count.value * 2);
+
+console.log(resolve(5)); // 5
+console.log(resolve(count)); // 2
+console.log(resolve(doubled)); // 4
+console.log(resolve(() => count)); // 2: getter, then signal
+
+console.log(unwrap(() => count) === count); // true: getter called, signal kept
+
+const onClick = (event: unknown) => event;
+console.log(resolve(onClick) === onClick); // true: has a parameter, not called
+
+console.log(isReactive(onClick)); // true: any function counts
+```
+
+## Pitfalls
+
+- **A zero-argument function is treated as a getter and called.** `resolve(() => doSomething())` runs `doSomething`. A callback prop with no parameters (`onClose={() => close()}`) must not go through `resolve`; the same rule is why the compiler warns about zero-argument arrow props (SW101 in DIAGNOSTICS.md).
+- **`isReactive` is true for every function**, so it cannot tell a getter from a callback. Check `typeof value === "function" && value.length === 0` when that matters.
+- Use `unwrap`, not `resolve`, before accessing a property of the reactive object itself: `resolve(count).value` reads `.value` on a number (`undefined`).
+- Chains deeper than 9 levels stop and return the intermediate value.
+
+## Related
+
+- reactivity/llms.signal.txt, reactivity/llms.computed.txt — `isSignal`, `isComputed`
+- component/llms.live-props.txt — live props (`unwrap` on every prop read)

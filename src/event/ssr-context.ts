@@ -28,6 +28,16 @@ export interface SSRContext {
   pendingFetches: Set<Promise<unknown>>;
   /** Base URL for resolving relative fetch URLs during SSR */
   baseUrl?: string;
+  /** The render's abort signal (`cacheSignal()` in `sinwan/react`), if one was given. */
+  signal?: AbortSignal;
+  /** Per-request storage of `cache()` functions (`sinwan/react`), keyed by function. */
+  caches?: WeakMap<object, unknown>;
+  /**
+   * Resource hints (`preload`, `preconnect`… from `sinwan/react`) for the
+   * document's `<head>`, by key: set when the render collects head elements
+   * (`hoistHead`, `renderShell`).
+   */
+  hints?: Map<string, string>;
 }
 
 /**
@@ -40,6 +50,7 @@ export function createSSRContext(): SSRContext {
     state: new Map(),
     fetchCache: new Map(),
     pendingFetches: new Set(),
+    caches: new WeakMap(),
   };
 }
 

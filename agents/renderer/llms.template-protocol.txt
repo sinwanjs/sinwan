@@ -1,0 +1,48 @@
+# sinwan/renderer — template-protocol
+
+> Source: src/renderer/template-protocol.ts · Import: `sinwan/renderer/web` (types) · Types: dist/renderer/template-protocol.d.ts
+
+## Purpose
+
+The contract between the compiler and the template runtime: the shape of a compiled template and of its slot markers. Both sides share these definitions so the format cannot drift.
+
+## API
+
+### `interface TemplateDef` — public
+
+`{ html: string; slots: TemplateSlot[] }`. `html` is the static markup with `<!--s:N-->` comments where dynamic children go and empty `name=""` placeholders for some attributes. `slots` are in the same order as the `dynamics` array passed to `_$createTemplate`.
+
+### `interface TemplateSlot` — public
+
+- `path: number[]` — child indexes from the template's root element (`[]` is the root itself; `[1]` its second child node, text and comments included).
+- `type: "child" | "attr" | "event" | "ref"`.
+- `name?: string` — the attribute or event name (`"class"`, `"onclick"`).
+
+### `interface TemplateSlotProtocol` — public; `DEFAULT_TEMPLATE_SLOT_PROTOCOL` — public
+
+`{ slotPrefix: "s", encodeSlot(index) → "s:index", decodeSlot(comment) → index | null }`.
+
+## How it works
+
+For `<p>count: {n.value}<b>{n.value * 2}</b></p>` the compiler emits `html: "<p>count: <!--s:0--><b></b></p>"`: the first child slot is the marker at path `[1]`; the second is the `<b>` at path `[2]`, whose only content is the value (no marker needed). Attribute, event and ref slots point at their element.
+
+## Examples
+
+```ts
+import { DEFAULT_TEMPLATE_SLOT_PROTOCOL as protocol, type TemplateDef } from "sinwan/renderer/web";
+
+const def: TemplateDef = {
+  html: `<ul><!--${protocol.encodeSlot(0)}--></ul>`,
+  slots: [{ path: [0], type: "child" }],
+};
+const marker = document.createComment(protocol.encodeSlot(0));
+console.log(def.html, protocol.decodeSlot(marker), protocol.decodeSlot(document.createComment("x"))); // "<ul><!--s:0--></ul>" 0 null
+```
+
+## Pitfalls
+
+- Paths count every child node (text and comments), not only elements: whitespace text in hand-written HTML shifts them.
+
+## Related
+
+- renderer/llms.template.txt — how slots are bound

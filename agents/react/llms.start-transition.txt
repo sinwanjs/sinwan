@@ -1,0 +1,47 @@
+# sinwan/react — start-transition
+
+> Source: src/react/start-transition.ts · Import: `sinwan/react` · Types: dist/react/start-transition.d.ts
+
+## Purpose
+
+`startTransition(callback)` without a component: run updates in one batch, marked as a transition (for `addTransitionType` and `useDeferredValue`), as an action that `useOptimistic` waits for. No pending state; use `useTransition` for that.
+
+## API
+
+### `startTransition(callback: () => void | Promise<void>): void` — public
+
+Clears the transition types unless already inside a transition, then runs `callback` synchronously as an action: inside `batch` and the transition marker, and counted as running until a returned promise settles (`useOptimistic` keeps its optimistic updates until then). The function itself returns nothing; the batch and marker cover only the synchronous part.
+
+## How it works
+
+`runAction(callback)` (react/_internal/llms._internal.txt).
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { startTransition, addTransitionType, getActiveTransitionTypes } from "sinwan/react";
+import { signal, effect } from "sinwan/reactivity";
+
+const page = signal("home");
+const views: string[] = [];
+effect(() => {
+  views.push(page.value);
+});
+
+startTransition(() => {
+  addTransitionType("navigate");
+  page.value = "about";
+  page.value = "contact"; // batched: the effect sees only the last value
+});
+console.log(views.join(" → "), [...getActiveTransitionTypes()]); // home → contact [ "navigate" ]
+```
+
+## Pitfalls
+
+- Work after an `await` inside the callback is not part of the transition (not batched, no marker).
+
+## Related
+
+- react/llms.use-transition.txt
+- reactivity/llms.batch.txt — `batch`

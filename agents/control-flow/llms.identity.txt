@@ -1,0 +1,55 @@
+# sinwan/control-flow — identity
+
+> Source: src/control-flow/identity.ts · Import: `sinwan/control-flow` (factories and `*Props` types, through each component's client module) · Types: dist/control-flow/identity.d.ts
+
+## Purpose
+
+The element factories and prop types of every control-flow primitive, without any DOM code. `Show(props)` returns a plain element `{ tag: SHOW_TYPE, props, children: [] }`; the renderer decides how to draw it. The server renderers import this file, so server bundles do not load the client renderers, and `tag === Show` matches across server and client.
+
+## API
+
+Factories, each with its tag predicate. All factories are public through `sinwan/control-flow` (each component's `client.ts` re-exports the same function and registers its renderer), except `Suspense`, `Activity` and `ViewTransition`, which are public through `sinwan/react`. The predicates are internal.
+
+| Factory | Props type | Predicate | Doc |
+| --- | --- | --- | --- |
+| `Show` | `ShowProps<T>` | `isShowElement` | components/show/llms.show.txt |
+| `For` | `ForProps<T>` | `isForElement` | components/for/llms.for.txt |
+| `Index` | `IndexProps<T>` | `isIndexElement` | components/index/llms.index.txt |
+| `Switch` | `SwitchProps<T>` | `isSwitchElement` | components/switch/llms.switch.txt |
+| `Match` | `MatchProps<T>` | `isMatchElement` | components/match/llms.match.txt |
+| `Key` | `KeyProps<T>` | `isKeyElement` | components/key/llms.key.txt |
+| `Dynamic` | `DynamicProps<P>`, `DynamicTag<P>` | `isDynamicElement` | components/dynamic/llms.dynamic.txt |
+| `Portal` | `PortalProps` | `isPortalElement` | components/portal/llms.portal.txt |
+| `ErrorBoundary` | `ErrorBoundaryProps` | `isErrorBoundaryElement` | components/error-boundary/llms.error-boundary.txt |
+| `Suspense` | `SuspenseProps` | `isSuspenseElement` | components/suspense/llms.suspense.txt |
+| `Activity` | `ActivityProps`, `ActivityMode` | `isActivityElement` | components/activity/llms.activity.txt |
+| `ViewTransition` | `ViewTransitionProps` | `isViewTransitionElement` | components/view-transition/llms.view-transition.txt |
+| `Virtual` | `VirtualProps<T>` | `isVirtualElement` | components/virtual/llms.virtual.txt |
+
+`Visible` is not here: it expands to an ordinary element (components/visible/llms.visible.txt).
+
+Every `when`, `each`, `mode`, `component` and `mount` prop is typed `Reactive<…>`: a value, a signal, a computed or a getter. In JSX write the read directly (`when={open.value}`); the compiler passes a getter.
+
+## How it works
+
+A factory copies the props into an element with its symbol tag (llms.const.txt). `Activity` also fills in the default `mode: "visible"`. Nothing renders until the element reaches a renderer: the client registry (llms.registry.txt), a server renderer, or the hydration walker.
+
+## Examples
+
+```ts
+import { For, Show } from "sinwan/control-flow";
+
+const element = Show({ when: () => true, fallback: "…", children: "hi" });
+console.log(typeof element.tag, element.props.fallback); // "symbol" "…"
+console.log(For({ each: [], children: () => null }).tag === Symbol.for("Sinwan.For")); // true
+```
+
+## Pitfalls
+
+- Use JSX or call the factory; do not build `{ tag: … }` objects by hand.
+- Calling a factory in plain code (not JSX) skips the compiler: pass reactive props as getters yourself (`when: () => open.value`), or the value is read once.
+
+## Related
+
+- control-flow/llms.index.txt — what `sinwan/control-flow` exports
+- control-flow/llms.const.txt — the tags

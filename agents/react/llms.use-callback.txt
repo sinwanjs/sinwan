@@ -1,0 +1,49 @@
+# sinwan/react — use-callback
+
+> Source: src/react/use-callback.ts · Import: `sinwan/react` · Types: dist/react/use-callback.d.ts
+
+## Purpose
+
+`useCallback` for React-style code. Sinwan components run once, so a function defined in the body already keeps its identity for the component's life; `useCallback` returns your function.
+
+## API
+
+### `useCallback<T extends (...args: any[]) => any>(callback: T, deps?: GetterDependencyList): T` — public
+
+Returns `callback` (through `useMemo` when `deps` is given). The function reads state through getters, so it never sees stale values.
+
+## How it works
+
+`deps === undefined` → `callback`; otherwise `useMemo(() => callback, deps)` (react/llms.use-memo.txt), which is computed once.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useCallback, useState } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+function Likes() {
+  const [likes, setLikes] = useState(0);
+  const like = useCallback(() => setLikes(likes() + 1), []); // no stale `likes`: it is a getter
+  return <button onClick={like}>{likes}</button>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Likes />);
+const button = el.querySelector("button")!;
+button.click();
+await nextTick();
+button.click();
+await nextTick();
+console.log(button.textContent); // 2
+```
+
+## Pitfalls
+
+- Not needed for performance in Sinwan: components are not re-rendered, so children never receive a "new" function.
+
+## Related
+
+- react/llms.use-memo.txt
+- react/llms.use-effect-event.txt

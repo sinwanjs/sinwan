@@ -112,6 +112,7 @@ export type {
   OptimisticReducer,
   ActionStateAction,
   FormStatus,
+  FormStatusGetters,
   UseTitleOptions,
 } from "./_types/hooks.ts";
 export { STATE_GETTER_MARKER } from "./_types/hooks.ts";

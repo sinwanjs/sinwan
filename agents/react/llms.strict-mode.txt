@@ -1,0 +1,50 @@
+# sinwan/react — strict-mode
+
+> Source: src/react/strict-mode.ts · Import: `sinwan/react` · Types: dist/react/strict-mode.d.ts
+
+## Purpose
+
+`<StrictMode>` is accepted so React entry files run unchanged. It renders its children and does nothing else: no double setup, no double effects, no warnings.
+
+## API
+
+### `StrictMode(props: StrictModeProps): SinwanElement` — public
+
+Returns a fragment of `props.children`.
+
+### `interface StrictModeProps` — public (type)
+
+`{ children? }`.
+
+## How it works
+
+A component returning `{ tag: "", children: [children] }`, marked with the strict-mode symbol.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, StrictMode } from "sinwan/react";
+
+let setups = 0;
+function App() {
+  setups++;
+  return <h1>Shop</h1>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);
+console.log(el.textContent, setups); // Shop 1
+```
+
+## Pitfalls
+
+- Bugs that React's double invocation would reveal (effects without cleanup) are not revealed; Sinwan's own development diagnostics (`SW2xx`, `../DIAGNOSTICS.md`) cover other mistakes.
+
+## Related
+
+- react/llms.create-root.txt

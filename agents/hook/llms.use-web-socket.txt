@@ -1,0 +1,92 @@
+# sinwan/hook — use-web-socket
+
+> Source: src/hook/use-web-socket.ts · Import: `sinwan/hook` · Types: dist/hook/use-web-socket.d.ts
+
+## Purpose
+
+A reactive WebSocket client: the connection status and the last message are signals, messages sent before the socket is open are queued, it can reconnect with backoff and keep the connection alive with a heartbeat, it reconnects when a reactive URL changes, it can send and receive files, and it closes when the calling component unmounts.
+
+## API
+
+### `useWebSocket<T>(url, options?): UseWebSocketReturn<T>` — public
+
+`url: MaybeReactive<string | URL>`. Connects at once in the browser (`immediate`), never during server rendering.
+
+### `interface UseWebSocketOptions<T>` — public
+
+- `immediate` (default `true`) — connect now; otherwise call `open()`.
+- `autoClose` (default `true`) — close when the calling component unmounts.
+- `autoReconnect: boolean | WebSocketReconnectOptions` (default `false`) — reconnect after an unexpected close (not after `close()`).
+- `heartbeat: boolean | WebSocketHeartbeatOptions` — send a ping while open; close (and reconnect) when nothing arrives in time.
+- `parse(message)` — turns each message into `data` (validate untrusted input here). A message it throws on is skipped and the error goes to `error`. Default: the raw message.
+- `bufferLimit` (default 100) — messages queued while not open; 0 disables queueing.
+- `protocols`, `binaryType` (default `"arraybuffer"`), `files: FileTransferOptions | false` (llms.transfer.txt), `WebSocket` (a different constructor), and the callbacks `onConnected`, `onDisconnected`, `onError`, `onMessage` (raw events).
+
+### `interface WebSocketReconnectOptions` — public
+
+`retries` (a number or `(attempt) => boolean`, default unlimited), `delay` (ms or `(attempt) => ms`, default `defaultReconnectDelay`), `onFailed()`.
+
+### `defaultReconnectDelay(attempt): number` — public
+
+1 s, 2 s, 4 s, … up to 30 s.
+
+### `interface WebSocketHeartbeatOptions` — public
+
+`message` (default `"ping"`), `interval` (default 30 000 ms), `pongTimeout` (default 10 000 ms; any message counts as an answer), `responseMessage` (a message equal to it is a pong and is not delivered as data).
+
+### `interface UseWebSocketReturn<T>` — public
+
+- Signals: `status: Signal<WebSocketStatus>`, `isOpen`, `data: Signal<T | null>` (the last parsed message), `error`, `ws` (the socket while one exists), `retries`, `transfers` (files).
+- `send(message, buffer = true): boolean` — sends now when open, else queues (`false` when dropped). `sendJson(value)` — `JSON.stringify` first.
+- `open()` — connect (or reconnect) and re-enable auto-reconnect. `close(code?, reason?)` — close and stop reconnecting until `open()`.
+- Files: `sendFile(blob, meta?)`, `cancelTransfer(id)`, `clearTransfers()`, `onFile(fn)`.
+- Events (each returns an unsubscribe function): `onOpen`, `onMessage` (parsed), `onClose`, `onError`.
+
+### `type WebSocketStatus = "CONNECTING" | "OPEN" | "CLOSING" | "CLOSED"`, `type WebSocketMessage = string | Blob | BufferSource` — public
+
+## How it works
+
+`connect()` replaces any previous socket (only the newest socket's events count). On open: `status` becomes `"OPEN"`, `retries` resets, the queue is flushed, the heartbeat starts. Messages go through the file protocol first (file frames never reach `data`), then the heartbeat's `responseMessage` filter, then `parse`. Blob messages are read in order. On an unexpected close, pending file transfers fail and a reconnect is scheduled while retries allow. A change of a reactive `url` reconnects if a connection is wanted.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { useWebSocket } from "sinwan/hook";
+import { mount } from "sinwan/renderer";
+
+type ServerMessage = { type: "welcome" } | { type: "echo"; text: string };
+let chat!: ReturnType<typeof useWebSocket<ServerMessage>>;
+
+const Chat = cc(() => {
+  chat = useWebSocket<ServerMessage>("ws://localhost:8787/chat", {
+    parse: (message) => JSON.parse(String(message)) as ServerMessage,
+    autoReconnect: { retries: 5 },
+  });
+  return <p>{chat.status.value}: {chat.data.value?.type}</p>;
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+const app = mount(Chat, root);
+chat.send("hello"); // not open yet: queued, sent on open
+await new Promise((resolve) => setTimeout(resolve, 50));
+console.log(root.textContent, JSON.stringify(chat.data.value)); // "OPEN: echo" {"type":"echo","text":"hello"}
+app.unmount(); // autoClose
+await new Promise((resolve) => setTimeout(resolve, 20));
+console.log(chat.status.value); // "CLOSED"
+```
+
+## Pitfalls
+
+- **Messages are strings or binary: parse them.** Without `parse`, `data` is the raw message; `parse` is also the place to validate what a server or peer sends.
+- **`data` only holds the last message.** To keep a history, push in `onMessage` (`onMessage((m) => messages.value = [...messages.value, m])`).
+- **`autoReconnect` is off by default**, and `close()` disables it until `open()`.
+- Outside a component (a store), nothing closes the socket for you: call `close()`.
+- `send` returns `false` when the message was dropped (queue full, or `buffer: false` while not open).
+- The heartbeat needs the server to answer (any message counts); a server that never answers closes the connection every `pongTimeout`.
+
+## Related
+
+- hook/llms.transfer.txt — files over the socket
+- hook/llms.use-web-rtc.txt — `webSocketSignaling` for calls
+- hook/llms.use-fetch.txt — `MaybeReactive`

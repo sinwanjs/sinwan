@@ -1,0 +1,65 @@
+# sinwan/renderer — mount
+
+> Source: src/renderer/mount.ts · Import: `sinwan/renderer` · Types: dist/renderer/mount.d.ts
+
+## Purpose
+
+Puts a Sinwan app on the page. `mount(App, container)` runs the root component, renders it into `container`, fires `onMounted`, and returns an `AppInstance` whose `unmount()` tears it down. `render(node, container)` renders a ready-made JSX tree without a root component. For server-rendered HTML use `hydrate` (sinwan/hydration) instead: both functions here replace the container's content.
+
+## API
+
+### `mount(component, container, props?, options?): AppInstance` — public
+
+- `component`: the root component (`cc(...)` or an exported auto-wrapped one).
+- `container`: an `Element`. **Its current content is removed** (`innerHTML = ""`). If it already holds a Sinwan app, that app is unmounted first.
+- `props`: the root component's props (default `{}`).
+- `options.identifierPrefix`: prefix for `useId` values (several apps on one page).
+- `options.errors`: the root's error callbacks (`RootErrorHandlers`, component/llms.instance.txt), set on the root instance before setup; `createRoot`'s error options (react/llms.create-root.txt).
+- Runs setup (as for every component, llms.render-element.txt), renders, then fires `onMounted` for the whole tree (children first).
+- **Async root** (`cc(async () => …)`): an empty placeholder is inserted at once; the content replaces it when the promise resolves, then `onMounted` runs. A rejection goes to the root's `onError` or is logged.
+- A root whose setup throws: the error goes to its `onError` or is logged, and the returned instance's `unmount` does nothing.
+
+### `render(node, container): AppInstance` — public
+
+Renders a node (JSX element, text, array…) into `container`, replacing its content (and unmounting a previous Sinwan app there). A hidden root instance (a component that renders nothing) becomes the parent of the tree's components, so `onMounted` runs after insertion and `onUnmounted` on `unmount()`.
+
+### `unmountNode(node)` — public (re-exported from llms.unmount.txt)
+
+## How it works
+
+`mount` creates the root `ComponentInstance` (no parent), runs the component with `runComponentSetup` (instance current, effect scope set, untracked), renders the result with `renderElementToDOM` / `renderNodeToDOM`, stores the app on the container (`__sinwan_app__`) and fires `fireMountedHooks(root)`. `unmount()` fires the unmount hooks (children first, effects disposed), unmounts the DOM tree (bindings, events, refs) and empties the container if the app is still the one stored there.
+
+## Examples
+
+```tsx
+import { cc, onMounted, onUnmounted } from "sinwan/component";
+import { mount } from "sinwan/renderer";
+
+const log: string[] = [];
+const App = cc<{ name: string }>((props) => {
+  onMounted(() => log.push("mounted"));
+  onUnmounted(() => log.push("unmounted"));
+  return <h1>Hello {props.name}</h1>;
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+root.innerHTML = "<p>old content</p>";
+const app = mount(App, root, { name: "Ada" });
+console.log(root.textContent); // "Hello Ada": the old content is gone
+app.unmount();
+console.log(JSON.stringify(root.innerHTML), log); // "" ["mounted", "unmounted"]
+```
+
+## Pitfalls
+
+- **`mount` wipes the container.** For HTML rendered by the server, call `hydrate(App, container)` (sinwan/hydration) so the existing DOM is reused.
+- **Mount into an element that is in the document.** Most events are delegated to the document (llms.events.txt): an app mounted into a detached element receives no clicks until the element is attached.
+- JSX evaluated outside a component (the argument of `render(<App />, el)`, a module-level constant) is built when it is first rendered, so its components get the right parent (llms.template.txt). Before 2.6.1, `render()` never fired `onMounted`/`onUnmounted`.
+- Calling `mount` twice on the same container replaces the first app (its unmount hooks run).
+
+## Related
+
+- renderer/llms.render-element.txt — how components and elements are created
+- renderer/llms.unmount.txt — what unmount cleans
+- component/llms.lifecycle.txt — hook timing
+- renderer/llms.types.txt — `AppInstance`

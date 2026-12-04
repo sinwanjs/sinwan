@@ -1,0 +1,62 @@
+# sinwan/react — use-sync-external-store
+
+> Source: src/react/use-sync-external-store.ts · Import: `sinwan/react` · Types: dist/react/use-sync-external-store.d.ts
+
+## Purpose
+
+`useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)` reads a store that lives outside Sinwan (a Redux/Zustand-style store, `navigator.onLine`, `matchMedia`) and follows its changes.
+
+## API
+
+### `useSyncExternalStore<T>(subscribe: (onStoreChange: () => void) => () => void, getSnapshot: () => T, getServerSnapshot?: () => T): StateGetter<T>` — public
+
+- `subscribe(onChange)` must return an unsubscribe function. It is called after mount; unsubscribed on unmount.
+- `getSnapshot()` is read at setup, again after mount, and on each `onChange` (the value is replaced only when it is not `Object.is`-equal).
+- Returns a state getter: pass it whole to JSX (`{status}`) or call it (`status() === "online"`).
+- On the server, the getter reads `getServerSnapshot()`; without it, throws `[sinwan/react] useSyncExternalStore: \`getServerSnapshot\` is required for server rendering…`.
+
+## How it works
+
+A signal in a hook slot holds the snapshot; `subscribe` writes it; the getter is `createStateGetter(signal)`.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useSyncExternalStore } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+// A tiny external store.
+let online = true;
+const listeners = new Set<() => void>();
+const store = {
+  subscribe(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); },
+  getSnapshot: () => (online ? "online" : "offline"),
+  set(value: boolean) { online = value; listeners.forEach((l) => l()); },
+};
+
+function Status() {
+  const isOnline = useSyncExternalStore(store.subscribe, store.getSnapshot, () => "online");
+  return <p title={isOnline() === "online" ? "Connected" : "Offline"}>{isOnline}</p>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Status />);
+const p = el.querySelector("p")!;
+console.log(p.textContent, p.title); // online Connected
+store.set(false);
+await nextTick();
+console.log(p.textContent, p.title); // offline Offline
+```
+
+## Pitfalls
+
+- **The result is a function**: call it in code (`isOnline() === "online"`); TypeScript reports a bare comparison.
+- `true`/`false` render as nothing in JSX (as in React): map a boolean snapshot to text.
+- Provide `getServerSnapshot` for any component rendered on the server.
+- Before 2.6.1 it was typed `T` while returning a getter in the browser (so `value ? … : …` was always the first branch), and the plain value on the server.
+
+## Related
+
+- reactivity/llms.signal.txt — a signal is already an external store
+- react/llms.use-state.txt — state getters

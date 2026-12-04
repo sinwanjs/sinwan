@@ -1,0 +1,54 @@
+# sinwan/react — use-insertion-effect
+
+> Source: src/react/use-insertion-effect.ts · Import: `sinwan/react` · Types: dist/react/use-insertion-effect.d.ts
+
+## Purpose
+
+`useInsertionEffect` for CSS-in-JS libraries: insert `<style>` tags before anything reads layout. In Sinwan it runs synchronously where it is called, during setup.
+
+## API
+
+### `useInsertionEffect(effect: EffectCallback, deps?: GetterDependencyList): void` — public
+
+Synchronous first run where it is called, during setup (before the component's DOM, and so before every `useLayoutEffect`); re-run (cleanup first) when a state getter in `deps` changes, or on any read signal without `deps`; cleanup on unmount; nothing on the server (no warning).
+
+## How it works
+
+A Sinwan `effect` created during setup.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useInsertionEffect } from "sinwan/react";
+
+function useStyle(css: string) {
+  useInsertionEffect(() => {
+    const tag = document.createElement("style");
+    tag.textContent = css;
+    document.head.appendChild(tag);
+    return () => tag.remove();
+  }, []);
+}
+
+function Button() {
+  useStyle(".btn { color: rebeccapurple }");
+  return <button class="btn">Buy</button>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+const root = createRoot(el);
+root.render(<Button />);
+console.log(document.head.querySelectorAll("style").length); // 1
+root.unmount();
+console.log(document.head.querySelectorAll("style").length); // 0
+```
+
+## Pitfalls
+
+- It runs during setup, before the component's DOM exists (as React runs insertion effects before DOM changes): do not read refs in it. `useLayoutEffect` runs later, at mount.
+
+## Related
+
+- react/llms.use-layout-effect.txt
+- jsx/llms.enhanced-elements.txt — `<style href precedence>`, de-duplicated styles

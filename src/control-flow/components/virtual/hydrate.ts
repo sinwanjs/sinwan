@@ -4,8 +4,7 @@ import type {
   MountedNode,
 } from "../../../renderer/types.ts";
 import { effect } from "../../../reactivity/effect.ts";
-import { resolve, signal } from "../../../reactivity/index.ts";
-import { readyIndex } from "../../../common/list-accessors.ts";
+import { resolve, signal, type Signal } from "../../../reactivity/index.ts";
 import { renderElementToDOM } from "../../../renderer/render-element.ts";
 import { removeMountedNode } from "../../../renderer/unmount.ts";
 import {
@@ -93,8 +92,12 @@ export function hydrateVirtual(
   };
 
   const children: MountedNode[] = [];
+  // One index signal per row, so `index()` follows a kept row when it moves.
+  const indexSignals: Signal<number>[] = [];
   for (let i = startIndex; i < endIndex; i++) {
-    const child = renderChild(list[i], readyIndex(i));
+    const indexSignal = signal(i);
+    indexSignals.push(indexSignal);
+    const child = renderChild(list[i], () => indexSignal.value);
     children.push(
       hydrateNode(
         {
@@ -114,15 +117,27 @@ export function hydrateVirtual(
     mounted: MountedNode;
     wrapperEl: HTMLElement;
     currentIndex: number;
+    item: unknown;
+    indexSignal: Signal<number>;
   }
-  const keyMap = new Map<string | number | symbol, VirtualEntry>();
+  // Same row identity as the client renderer: the `by` key (default: the
+  // item itself), and a row is kept only while its item is the same object.
+  const rowKey = (item: unknown, i: number): unknown =>
+    keyFn ? (keyFn(item, i) ?? i) : item;
+  const keyMap = new Map<unknown, VirtualEntry>();
   for (let i = startIndex; i < endIndex; i++) {
-    const key = keyFn ? (keyFn(list[i], i) ?? i) : i;
+    const key = rowKey(list[i], i);
     const m = children[i - startIndex];
     if (m.type !== "element") continue;
     const wrapperEl = (m as MountedElement).node as HTMLElement;
     if (!wrapperEl) continue;
-    keyMap.set(key, { mounted: m, wrapperEl, currentIndex: i });
+    keyMap.set(key, {
+      mounted: m,
+      wrapperEl,
+      currentIndex: i,
+      item: list[i],
+      indexSignal: indexSignals[i - startIndex]!,
+    });
   }
 
   const contentMounted: MountedElement = {
@@ -186,21 +201,23 @@ export function hydrateVirtual(
 
       // Keyed node reuse: keep existing nodes, create only new ones, remove old ones
       const newChildren: MountedNode[] = [];
-      const newKeyMap = new Map<string | number | symbol, VirtualEntry>();
+      const newKeyMap = new Map<unknown, VirtualEntry>();
 
       for (let i = newStart; i < newEnd; i++) {
-        const key = keyFn ? (keyFn(currentList[i], i) ?? i) : i;
+        const key = rowKey(currentList[i], i);
         const entry = keyMap.get(key);
-        if (entry) {
+        if (entry && entry.item === currentList[i]) {
           if (entry.currentIndex !== i) {
             entry.wrapperEl.style.top = `${i * itemHeight}px`;
             entry.currentIndex = i;
+            entry.indexSignal.value = i;
           }
           newChildren.push(entry.mounted);
           keyMap.delete(key);
           newKeyMap.set(key, entry);
         } else {
-          const childNode = renderChild!(currentList[i], readyIndex(i));
+          const indexSignal = signal(i);
+          const childNode = renderChild!(currentList[i], () => indexSignal.value);
           const wrapped: SinwanElement = {
             tag: "div",
             props: {
@@ -220,6 +237,8 @@ export function hydrateVirtual(
             mounted: rendered,
             wrapperEl,
             currentIndex: i,
+            item: currentList[i],
+            indexSignal,
           });
         }
       }

@@ -1,0 +1,89 @@
+# sinwan/react — _client
+
+> Source: src/react/_client.ts · Import: `sinwan/react` · Types: dist/react/_client.d.ts
+
+## Purpose
+
+The browser half of `sinwan/react`: hooks, roots, client components, DOM helpers and hook types. Everything here is re-exported by `sinwan/react` (llms.index.txt); you never import `_client` directly. Most hooks also run during server rendering (they return their initial state); the effect hooks do nothing there.
+
+## API
+
+Every export, and the doc that documents it:
+
+| Export | Doc |
+| --- | --- |
+| `useState` | llms.use-state.txt |
+| `useReducer` | llms.use-reducer.txt |
+| `useRef` | llms.use-ref.txt |
+| `useMemo` | llms.use-memo.txt |
+| `useCallback` | llms.use-callback.txt |
+| `useId` | llms.use-id.txt |
+| `useContext` | llms.use-context.txt |
+| `useDebugValue` | llms.use-debug-value.txt |
+| `useEffect` | llms.use-effect.txt |
+| `useLayoutEffect` | llms.use-layout-effect.txt |
+| `useInsertionEffect` | llms.use-insertion-effect.txt |
+| `useEffectEvent` | llms.use-effect-event.txt |
+| `useTitle`, `UseTitleOptions` | llms.use-title.txt |
+| `useSyncExternalStore` | llms.use-sync-external-store.txt |
+| `useDeferredValue` | llms.use-deferred-value.txt |
+| `useTransition` | llms.use-transition.txt |
+| `startTransition` | llms.start-transition.txt |
+| `useOptimistic` | llms.use-optimistic.txt |
+| `useActionState` | llms.use-action-state.txt |
+| `useImperativeHandle` | llms.use-imperative-handle.txt |
+| `useFormStatus`, `FormStatus`, `FormStatusGetters` | llms.use-form-status.txt |
+| `Profiler`, `ProfilerProps`, `ProfilerOnRender` | llms.profiler.txt |
+| `StrictMode`, `StrictModeProps` | llms.strict-mode.txt |
+| `Suspense`, `SuspenseProps` | llms.suspense.txt |
+| `createPortal` | llms.create-portal.txt |
+| `flushSync` | llms.flush-sync.txt |
+| `preconnect`, `prefetchDNS`, `preload`, `preloadModule`, `preinit`, `preinitModule`, `PreloadOptions`, `PreloadModuleOptions`, `PreinitOptions`, `PreinitModuleOptions` | llms.resource-hints.txt |
+| `createRoot`, `Root`, `CreateRootOptions` | llms.create-root.txt |
+| `hydrateRoot`, `HydrateRootOptions` (alias of `CreateRootOptions`) | llms.hydrate-root.txt |
+| `act` | llms.act.txt |
+| `Activity`, `ActivityProps`, `ActivityMode` | llms.activity.txt |
+| `ViewTransition`, `unstable_ViewTransition`, `unstable_startViewTransition`, `ViewTransitionProps`, `ViewTransitionInstance`, `ViewTransitionEventCallback`, `ViewTransitionClassValue`, `PseudoElement` | llms.view-transition.txt |
+| `hydrateIslands`, `IslandRegistry`, `HydrateIslandsOptions`, `HydratedIsland` | hydration/llms.islands.txt |
+| `Dispatch`, `SetStateAction`, `StateUpdater`, `Reducer`, `ReducerWithoutAction`, `ReducerState`, `ReducerAction`, `EffectCallback`, `GetterDependencyList`, `StateGetter`, `TransitionFunction`, `TransitionStartFunction`, `OptimisticReducer`, `ActionStateAction` (types), `STATE_GETTER_MARKER` (value) | _types/llms._types.txt |
+| `$$sinwanReplace`, `$$sinwanRefresh` | internal (below) |
+
+### `$$sinwanReplace(oldComponent, newComponent)`, `$$sinwanRefresh()` — internal
+
+The Fast Refresh runtime (`replaceComponent`, `rerenderRefreshRoots` from src/hmr): the footer that the Bun/Vite plugins inject in development calls them to record a hot-swapped component and re-render every root created with `createRoot`/`hydrateRoot`. Not for application code.
+
+## How it works
+
+Plain re-exports from the files listed, plus `hydrateIslands` (src/hydration/islands.ts) and the HMR registry.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, Suspense, useState, useTransition } from "sinwan/react";
+
+function Save() {
+  const [saved, setSaved] = useState(false);
+  const [isPending, startTransition] = useTransition();
+  return (
+    <button disabled={isPending} onClick={() => startTransition(() => setSaved(true))}>
+      {saved() ? "Saved" : "Save"}
+    </button>
+  );
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Suspense fallback={<p>…</p>}><Save /></Suspense>);
+el.querySelector("button")!.click();
+await Promise.resolve();
+console.log(el.textContent); // Saved
+```
+
+## Pitfalls
+
+- "Client" is the React name for these; several run on the server too (`useState`, `useId`, `useContext`, `Suspense`, `Activity`). Effects, refs, `flushSync`, `createRoot` and `hydrateRoot` do not.
+
+## Related
+
+- react/llms.index.txt — the rules that differ from React
+- react/llms._shared.txt, react/llms._server.txt

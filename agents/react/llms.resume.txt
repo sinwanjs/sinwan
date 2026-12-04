@@ -1,0 +1,43 @@
+# sinwan/react — resume
+
+> Source: src/react/resume.ts · Import: `sinwan/react` · Types: dist/react/resume.d.ts
+
+## Purpose
+
+React's `resume` continues a render that a `prerender` postponed. Sinwan's renderer never postpones (every prerender is complete), so `resume` and `resumeToPipeableStream` simply render the tree again.
+
+## API
+
+### `resume(node: ReactNode, _postponedState: unknown, options?: ResumeOptions): Promise<ReactReadableStream>` — public
+
+`renderToReadableStream(node, options)`; the postponed state is ignored.
+
+### `resumeToPipeableStream(node: ReactNode, _postponedState: unknown, options?: ResumeToPipeableStreamOptions): PipeableStream` — public
+
+`renderToPipeableStream(node, options)`; the postponed state is ignored.
+
+## How it works
+
+Direct delegation (react/llms.render-to-readable-stream.txt, react/llms.render-to-pipeable-stream.txt).
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { prerender, resume } from "sinwan/react";
+
+const page = <main><h1>Docs</h1></main>;
+const { postponed } = await prerender(page);
+console.log(postponed); // null
+const stream = await resume(page, postponed);
+console.log((await new Response(stream).text()).replace(/<!--[^>]*-->/g, "")); // <main><h1>Docs</h1></main>
+```
+
+## Pitfalls
+
+- Nothing is reused from the prerender: it is a full render. Serve the prerendered HTML instead when it is enough.
+
+## Related
+
+- react/llms.prerender.txt
+- react/llms.resume-and-prerender.txt

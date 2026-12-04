@@ -1,0 +1,119 @@
+# sinwan/component — island
+
+> Source: src/component/island.ts · Import: `sinwan/component` · Types: dist/component/island.d.ts
+
+## Purpose
+
+Islands are partial hydration: the server renders a whole page as static HTML, and only the components wrapped with `island()` become interactive in the browser. Each island is rendered with its own hydration markers inside a wrapper tag that names the component and carries its props as JSON; on the client `hydrateIslands(registry)` (sinwan/hydration) hydrates just those wrappers. The rest of the page ships no JavaScript work.
+
+## API
+
+### `island<P extends Record<string, unknown> = {}>(component: SinwanComponent<P>, options?: IslandOptions): SinwanComponent<P>` — public
+
+Returns a wrapper component to use in server-rendered JSX in place of `component`. Props are read like `cc` props (a reactive prop passed as a getter gives its current value; `onX` callbacks are left alone), and a Signal or Computed prop is serialized as its current value. Rendering it produces an island element (not the component's output); the server renderers turn it into `<tag data-sinwan-island="name" data-sinwan-island-props="{json}">…</tag>` with the component's hydratable HTML inside. Throws `TypeError` if `component` is not a function. The wrapper's `name` is `island(<name>)`.
+
+### `interface IslandOptions` — public
+
+- `name?: string` — the registry key used at hydration. Default: the component's display name (`cc(function Counter() {...})` → `"Counter"`), else its function name. An anonymous component (`cc(() => ...)`) gets `island_<n>` and a development warning (SW209): the client cannot know that name.
+- `tag?: string` — the wrapper tag. Default `"div"`.
+- `serializeProps?: (props: unknown) => string` — default `JSON.stringify(props ?? {})`. A throw here is a server error.
+
+### `interface IslandMeta` — public
+
+`{ component, name, tag, serializeProps }`, resolved from the options; stored on the island element.
+
+### `interface IslandElement` — internal
+
+The element shape `island` renders: `tag: ISLAND_TAG`, `props.__island` (the meta) and `props.__props` (the props, without `children`).
+
+### `isIslandElement(value: unknown): value is IslandElement` — public
+
+True when `value.tag === ISLAND_TAG`. Used by the renderers.
+
+### `ISLAND_TAG` (symbol), `ISLAND_ATTR = "data-sinwan-island"`, `ISLAND_PROPS_ATTR = "data-sinwan-island-props"` — public
+
+The sentinel tag and the two attributes shared by the server renderers and `hydrateIslands`.
+
+### `ISLAND_PATH_ATTR = "data-sinwan-island-path"` — internal
+
+The island's `useId` tree position on the server (`"0.0.0"`), written on the wrapper; `hydrateIslands` gives the island's root that position, so ids inside it match the server's.
+
+### `islandPropsJson(meta, props): string` — internal
+
+`meta.serializeProps(props)`, rethrowing a failure as `island(<name>): failed to serialise props — …`.
+
+### `islandWrapperElement(island: IslandElement): SinwanElement` — internal
+
+The wrapper element (`<tag data-sinwan-island data-sinwan-island-props>`) around the island's component, for the client: `mount` renders it and `hydrate` adopts the server's wrapper. The component runs under a root that sees no `provide()` from the page. Props that do not serialize leave out the props attribute.
+
+### `markIslandHydrated(element)`, `isIslandHydrated(element): boolean` — internal
+
+Remember the island wrappers that are live (mounted, hydrated by `hydrate`, or by `hydrateIslands`), so `hydrateIslands` skips them.
+
+### `escapeIslandPropsJson(json: string): string` — internal
+
+Escapes the props JSON for a double-quoted attribute (`&`, `"`, `<`, `>`, U+2028, U+2029, NUL).
+
+## How it works
+
+An island is its own app. Every server renderer (`renderToString`, `streamPage`, `renderToHydratableString`, `streamHydratablePage`, the shell) detects island elements and renders the component with a fresh marker context (indices restart at 0 per island), so islands hydrate independently and in any order; the island sees no `provide()` from the page. `children` is dropped from the serialized props. On the client, `hydrateIslands(registry, root?)` finds each `[data-sinwan-island]`, looks the name up in `registry`, parses the props and calls `hydrate(component, element, props)`; it returns `{ name, element, instance }` for each. Since 2.6.1, `mount` renders an island (its wrapper and component, live) and `hydrate` hydrates the islands inside the page it hydrates; `hydrateIslands` skips islands that are already live.
+
+## Examples
+
+```tsx
+// counter.tsx — shared by the server and the browser
+import { cc } from "sinwan/component";
+import { signal } from "sinwan/reactivity";
+
+export const Counter = cc<{ start: number }>(({ start }) => {
+  const count = signal(start);
+  return <button onclick={() => count.value++}>{count.value}</button>;
+});
+```
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cc, island } from "sinwan/component";
+import { renderToHydratableString } from "sinwan/server";
+import { Counter } from "./counter.tsx";
+
+const CounterIsland = island(Counter, { name: "counter" });
+const Page = cc(() => (
+  <main>
+    <h1>Static heading</h1>
+    <CounterIsland start={3} />
+  </main>
+));
+
+console.log(await renderToHydratableString(Page));
+// <main><h1>Static heading</h1><div data-sinwan-island="counter" data-sinwan-island-props="{&quot;start&quot;:3}" data-sinwan-island-path="0.0.0"><button data-sinwan-ev="click:0"><!--sinwan-t:0-->3<!--/sinwan-t--></button></div></main>
+```
+
+```tsx
+// client.tsx — the page above is already in the document
+import { hydrateIslands } from "sinwan/hydration";
+import { nextTick } from "sinwan/reactivity";
+import { Counter } from "./counter.tsx";
+
+const islands = hydrateIslands({ counter: Counter }); // the original component, by name
+document.querySelector("button")!.click();
+await nextTick();
+console.log(islands.map((i) => i.name), document.querySelector("button")!.textContent); // ["counter"] "4"
+```
+
+## Pitfalls
+
+- **Pass `name`** (or use a named function: `cc(function Counter() {...})`). `island(cc(() => ...))` gets a generated `island_<n>` name that your client registry cannot know (SW209). Before 2.6.1 every unnamed `cc` island was called `"component"`.
+- **Island props are a snapshot taken on the server, as JSON.** Reactive props and signals give their value at render time; later changes on the server do not reach the client. Functions (callbacks), dates, maps and class instances do not survive `JSON.stringify`: pass plain data, or use `serializeProps`. Before 2.6.1 a reactive prop was dropped.
+- `children` are not serialized; the island renders its own content.
+- Register the **original** component in `hydrateIslands` (`{ counter: Counter }`), not the island wrapper.
+- **An island does not see the page's `provide()`** (on the server and the client): share state with module-level signals, or pass it as props.
+- Before 2.6.1, `mount` rendered an island as nothing and `hydrate` left islands static.
+- **Render on the server without a DOM.** Compiled JSX builds DOM nodes when a global `document` exists (a test with happy-dom, for example), and the server renderers cannot serialize those.
+
+## Related
+
+- component/llms.create.txt — `cc`
+- component/llms.live-props.txt — why reactive props are getters
+- hydration/llms.islands.txt — `hydrateIslands`
+- server/llms.index.txt — the server renderers

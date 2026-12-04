@@ -1,0 +1,67 @@
+# sinwan/react — use-optimistic
+
+> Source: src/react/use-optimistic.ts · Import: `sinwan/react` · Types: dist/react/use-optimistic.d.ts
+
+## Purpose
+
+`useOptimistic(state, reducer)` shows a change before the server confirms it: `addOptimistic(action)` applies `reducer` at once, and the UI goes back to the confirmed state when the action that made the change has finished.
+
+## API
+
+### `useOptimistic<S, A = S>(passthrough: S | (() => S), reducer?: OptimisticReducer<S, A>): [StateGetter<S>, (action: A) => void]` — public
+
+- `passthrough`: the confirmed state. **Pass a getter** (`todos` from `useState`, `() => list.value`) so its changes are seen; a plain value is read once.
+- `reducer(current, action)` returns the optimistic state; without it, `action` is the new state (or a `prev => next` function).
+- Returns `[get, addOptimistic]`: `get()` is the confirmed state with the pending optimistic actions applied on top, in order (tracked).
+- The optimistic actions are dropped:
+  - when every running action has finished, if they were added during one (a `startTransition` callback, a `useActionState` action, a form action; react/_internal/llms._internal.txt);
+  - outside an action, when the confirmed state changes.
+- On the server: the confirmed state.
+
+## How it works
+
+A hook slot keeps the pending actions and a `computed` over `passthrough` and them; an `effect` watches the confirmed state.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, startTransition, useOptimistic, useState } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+const save = (text: string) => new Promise<string>((resolve) => setTimeout(() => resolve(text), 10));
+
+let send!: (text: string) => void;
+function Messages() {
+  const [messages, setMessages] = useState(["Hi"]);
+  const [shown, addOptimistic] = useOptimistic(messages, (list: string[], text: string) => [...list, `${text} (sending…)`]);
+  send = (text) =>
+    startTransition(async () => {
+      addOptimistic(text);
+      const saved = await save(text);
+      setMessages([...messages(), saved]);
+    });
+  return <ul>{shown().map((m) => <li>{m}</li>)}</ul>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Messages />);
+const items = () => [...el.querySelectorAll("li")].map((li) => li.textContent).join(" | ");
+send("Hello");
+await nextTick();
+console.log(items()); // Hi | Hello (sending…)
+await new Promise((resolve) => setTimeout(resolve, 20));
+console.log(items()); // Hi | Hello
+```
+
+## Pitfalls
+
+- Call `addOptimistic` inside an action (`startTransition`, a form action, next to a `useActionState` dispatch): outside one, the optimistic value stays until the confirmed state changes.
+- A plain `passthrough` (`useOptimistic(todos(), …)`) is a snapshot: once the action ends, the UI goes back to that old value. Pass the getter.
+- `{shown().map(…)}` rebuilds every item on a change; for long lists use `<For>` (control-flow/components/for/llms.for.txt).
+- Before 2.6.1, the optimistic state never went back (neither after the action nor when the confirmed state changed), and it was not reactive in a file without `useState`/`signal`/`cc`.
+
+## Related
+
+- react/llms.use-action-state.txt — the action that confirms
+- react/llms.use-transition.txt

@@ -1,0 +1,86 @@
+# sinwan/event — ssr-context
+
+> Source: src/event/ssr-context.ts · Import: `sinwan/event` (`getSSRFetchData` and `FetchCacheEntry` from `sinwan/server`) · Types: dist/event/ssr-context.d.ts
+
+## Purpose
+
+The server request context: per-request state (an event bus, a free-form `state` map, the `useFetch` cache and pending requests, the `baseUrl`). The server renderers create one per render (server/llms.component.txt) and install it only while a component's setup runs, so code in a component body on the server can reach its own request's data, and two requests never share it. In a browser there is no context: every function here returns `null` or the fallback.
+
+## API
+
+### `interface SSRContext` — public (type)
+
+`{ eventBus: SinwanEventBus (the request's bus, used by `useEvent` on the server); state: Map<string, unknown>; fetchCache: Map<string, FetchCacheEntry>; pendingFetches: Set<Promise<unknown>>; baseUrl?: string; signal?: AbortSignal; caches?: WeakMap<object, unknown>; hints?: Map<string, string> }`. Since 2.6.1, for `sinwan/react`: `signal` is the render's abort signal (`cacheSignal()`, the renderers' `signal` option), `caches` holds the request's `cache()` results (always created), `hints` the resource hints (`preload`…) for the `<head>` (created when the render collects head elements). `state` is free for application and library use (Sinwan stores its per-request "stylesheets already written" sets there, under `sinwan:` keys).
+
+### `interface FetchCacheEntry` — public (type)
+
+`{ data: unknown; statusCode: number | null; error: unknown | null }`: one `useFetch` result, as `out.fetchData` and `__SINWAN_DATA__` carry it.
+
+### `createSSRContext(): SSRContext` — public
+
+A fresh context (new bus, empty maps).
+
+### `getSSRContext(): SSRContext | null` — public
+
+The context installed right now: during a server render, inside a component's setup; otherwise `null`. Always `null` in a browser (when `window` exists).
+
+### `setSSRContext(context: SSRContext | null): SSRContext | null` — public, low-level
+
+Install a context (in the global slot `Symbol.for("sinwan.ssrContext")`, shared across bundles) and return the previous one. Does nothing in a browser (returns `null`).
+
+### `withSSRContext<T>(context, fn: () => T): T` — public
+
+Install `context`, run `fn`, restore the previous one, synchronously: an async `fn` loses it at its first `await`.
+
+### `getCurrentEventBus(fallback: SinwanEventBus): SinwanEventBus` — public
+
+The installed context's bus, else `fallback`. In a component body on the server it is the request's bus.
+
+### `getSSRFetchData(): Record<string, FetchCacheEntry> | null` — public (from `sinwan/server`)
+
+The installed context's fetch cache as an object; `null` when empty or outside a context. After a render, use the renderer's `out` option instead (server/llms.component.txt).
+
+## How it works
+
+The context lives in one global slot. The server runner sets it around each component's setup (synchronously) and restores the previous value right after, so concurrent requests interleaving at `await`s never see each other's context. `useFetch` reads it once when it starts a request (hook/llms.use-fetch.txt). Before 2.6.1 a render kept its context installed for its whole duration, so concurrent renders could read each other's.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cc } from "sinwan/component";
+import { createSSRContext, getSSRContext, withSSRContext, getCurrentEventBus, globalEventBus } from "sinwan/event";
+import { renderToString } from "sinwan/server";
+
+// Inside a component body during a server render, the request's context is active.
+const Probe = cc(() => {
+  const context = getSSRContext();
+  context?.state.set("seen", true);
+  const bus = getCurrentEventBus(globalEventBus);
+  return <p>{context ? "request context" : "none"} / {bus === globalEventBus ? "global bus" : "request bus"}</p>;
+});
+console.log(await renderToString(<Probe />)); // <p>request context / request bus</p>
+console.log(getSSRContext()); // null: only while a component's setup runs
+
+// Your own server code (outside a render) can install one for a synchronous call:
+const context = createSSRContext();
+const inside = withSSRContext(context, () => getSSRContext() === context);
+const afterAwait = await withSSRContext(context, async () => {
+  await Promise.resolve();
+  return getSSRContext() === context;
+});
+console.log(inside, afterAwait); // true false: not kept across await
+```
+
+## Pitfalls
+
+- **Read it in the component body, before any `await`**: after an `await` (in an async component, in an event handler, in an effect that runs later) there is no context.
+- **The context is per render, not per HTTP request**: two renders for one request (a page and a fragment) get two contexts. Pass request data as props.
+- **The hooks use the request's bus on the server** (event/llms.use-event.txt): emit on `getSSRContext()?.eventBus` to reach them during a render.
+- In a browser `setSSRContext` and `withSSRContext` install nothing: client code cannot simulate a server context while `window` exists.
+
+## Related
+
+- server/llms.component.txt — how the renderers create and install the context
+- hook/llms.use-fetch.txt — `useFetch` on the server
+- event/llms.bus.txt — the bus in `eventBus`

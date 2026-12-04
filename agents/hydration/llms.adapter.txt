@@ -1,0 +1,62 @@
+# sinwan/hydration — adapter
+
+> Source: src/hydration/adapter.ts · Import: `sinwan/hydration` (type only) · Types: dist/hydration/adapter.d.ts
+
+## Purpose
+
+`HydrationAdapter` is the interface behind the hydration marker format: how to write component, event and reactive-text markers, how to parse them, and how to strip them. Sinwan ships one implementation, `DEFAULT_HYDRATION_ADAPTER` (llms.markers.txt). A custom adapter is only for HTML whose markers were written or rewritten by something else; most apps never need one.
+
+## API
+
+### `interface HydrationAdapter` — public
+
+- `readonly componentAttr: string`, `readonly eventAttr: string` — attribute names (`data-sinwan-id`, `data-sinwan-ev`); the walker removes both from hydrated elements.
+- Writing: `emitComponentMarker(index)`, `emitEventMarker(bindings: [event, index][])` (both return `name="value"`), `emitTextOpenMarker(index)`, `emitTextCloseMarker()`, `emitFunctionOpenMarker()`, `emitFunctionCloseMarker()` (return the whole comment, `<!--…-->`).
+- Parsing: `parseComponentMarker(el): number | null`, `parseEventMarker(value): [event, index][]`, `parseTextOpenMarker(comment): number` (`-1` when not a marker), `isTextCloseMarker(comment)`, `isFunctionOpenMarker(comment)`, `isFunctionCloseMarker(comment)`.
+- `stripMarkers(html): string` — remove every marker from an HTML string.
+
+## How it works
+
+`hydrate(App, container, props, { adapter })` puts the adapter on the walker's cursor, and every marker check during that hydration goes through it (text and block markers, the attributes to remove). The server renderers do not take an adapter: they always write the default format. The `sinwan-h` (trusted HTML) and `sinwan-a` (async content) markers are not part of the interface.
+
+## Examples
+
+```tsx
+// client.tsx — the browser
+import { cc } from "sinwan/component";
+import { hydrate, DEFAULT_HYDRATION_ADAPTER, type HydrationAdapter } from "sinwan/hydration";
+import { signal, nextTick } from "sinwan/reactivity";
+
+// HTML whose text markers were renamed by a post-processor (sinwan-t → t).
+const shortText: HydrationAdapter = {
+  ...DEFAULT_HYDRATION_ADAPTER,
+  emitTextOpenMarker: (index) => `<!--t:${index}-->`,
+  emitTextCloseMarker: () => "<!--/t-->",
+  parseTextOpenMarker: (node) => (node.data.startsWith("t:") ? Number(node.data.slice(2)) : -1),
+  isTextCloseMarker: (node) => node.data === "/t",
+};
+
+const count = signal(1);
+const Counter = cc(() => <button onclick={() => count.value++}>Count: {count.value}</button>);
+
+const container = document.body.appendChild(document.createElement("div"));
+container.innerHTML = `<button data-sinwan-ev="click:0">Count: ${shortText.emitTextOpenMarker(0)}1${shortText.emitTextCloseMarker()}</button>`;
+const button = container.querySelector("button")!;
+hydrate(Counter, container, {}, { adapter: shortText });
+button.click();
+await nextTick();
+console.log(button === container.querySelector("button"), container.innerHTML);
+// true <button>Count: 2</button>
+```
+
+## Pitfalls
+
+- **The server always writes the default format.** The client's adapter must match the HTML: when it does not, the markers are not recognized and the server's text stays next to the client's (the example's HTML hydrated without `adapter` shows `Count: 2<!--t:0-->1` after the click).
+- **Spread `DEFAULT_HYDRATION_ADAPTER`** and override only what changes: every method is called.
+- `hydrateIslands` always uses the default adapter.
+
+## Related
+
+- hydration/llms.markers.txt — the default format and `DEFAULT_HYDRATION_ADAPTER`
+- hydration/llms.hydrate.txt — the `adapter` option
+- hydration/llms.walk.txt — where the adapter is used

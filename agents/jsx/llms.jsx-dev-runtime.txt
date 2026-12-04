@@ -1,0 +1,39 @@
+# sinwan/jsx-dev-runtime — jsx-dev-runtime
+
+> Source: src/jsx/jsx-dev-runtime.ts · Import: `sinwan/jsx-dev-runtime` (used automatically with `"jsx": "react-jsxdev"`) · Types: dist/jsx/jsx-dev-runtime.d.ts (re-exported by dist/jsx-dev-runtime.d.ts)
+
+## Purpose
+
+The development JSX entry. With `"jsx": "react-jsxdev"` (and `"jsxImportSource": "sinwan"`), TypeScript imports `jsxDEV` and `Fragment` from `sinwan/jsx-dev-runtime` instead of `jsx`/`jsxs` from `sinwan/jsx-runtime`. It builds the same elements and records where each one was written.
+
+## API
+
+### `jsxDEV`, `Fragment`, `JSX` — public (re-exports)
+
+From `src/jsx/jsx-runtime.ts` (llms.jsx-runtime.txt): `jsxDEV(type, props, key, isStaticChildren, source?, self?)` builds the element like `jsx` and, when `source` is given, sets `element.__source = { fileName, lineNumber, columnNumber }`. `Fragment` is the fragment tag; `JSX` the JSX type namespace.
+
+## How it works
+
+The file only re-exports. TypeScript passes the source position of each JSX expression as `source`. sinwan-compiler compiles most JSX to templates, so only the elements it leaves to the runtime (components, spreads, enhanced tags) go through `jsxDEV`.
+
+## Examples
+
+```tsx
+// any environment
+import { jsxDEV, Fragment } from "sinwan/jsx-dev-runtime";
+
+const el = jsxDEV("b", { children: "x" }, undefined, false, { fileName: "page.tsx", lineNumber: 3, columnNumber: 5 });
+console.log(el.tag, el.children, JSON.stringify(Reflect.get(el, "__source")));
+// b ["x"] {"fileName":"page.tsx","lineNumber":3,"columnNumber":5}
+console.log(jsxDEV(Fragment, { children: ["a", "b"] }, undefined, true).children); // ["ab"]
+```
+
+## Pitfalls
+
+- **Use one JSX mode per build**: `react-jsx` for production builds, `react-jsxdev` for development, both with `jsxImportSource: "sinwan"`. Sinwan's development diagnostics (`SW1xx`/`SW2xx`) do not depend on this mode: they come from the `development` build of the package and from sinwan-compiler (dev/llms.warn.txt).
+- `__source` is attached but nothing in Sinwan reads it yet.
+
+## Related
+
+- jsx/llms.jsx-runtime.txt — `jsx`, `jsxs`, `jsxDEV`
+- dev/llms.warn.txt — development warnings

@@ -1,6 +1,7 @@
 import { useSignalSlot, createStateGetter } from "./_internal/bridge.ts";
 import { onMounted, onUnmounted } from "../component/lifecycle.ts";
 import { isServer } from "./_internal/is-server.ts";
+import type { StateGetter } from "./_types/hooks.ts";
 
 /**
  * React-compatible `useSyncExternalStore` — `[CLIENT]`.
@@ -10,8 +11,9 @@ import { isServer } from "./_internal/is-server.ts";
  * state authored outside the component (Zustand-shaped stores, browser
  * APIs, sinwan signals you don't own, etc.).
  *
- * SSR: safe — returns `getServerSnapshot()` when available, otherwise
- * `getSnapshot()`.
+ * Returns a state getter: pass it whole to JSX, or call it (`value()`).
+ *
+ * SSR: the getter returns `getServerSnapshot()`; without it, throws.
  * Reactivity: bridge — internally allocates a Sinwan signal that re-emits
  * the snapshot whenever `subscribe` fires.
  *
@@ -34,10 +36,10 @@ export function useSyncExternalStore<T>(
   subscribe: (onStoreChange: () => void) => () => void,
   getSnapshot: () => T,
   getServerSnapshot?: () => T,
-): T {
+): StateGetter<T> {
   if (isServer()) {
     if (getServerSnapshot) {
-      return getServerSnapshot();
+      return createStateGetter(useSignalSlot<T>(getServerSnapshot));
     }
     throw new Error(
       "[sinwan/react] useSyncExternalStore: `getServerSnapshot` is required " +
@@ -62,5 +64,5 @@ export function useSyncExternalStore<T>(
     if (unsubscribe) unsubscribe();
   });
 
-  return createStateGetter(sig) as unknown as T;
+  return createStateGetter(sig);
 }

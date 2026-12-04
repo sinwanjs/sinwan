@@ -1,0 +1,56 @@
+# sinwan/control-flow — registry
+
+> Source: src/control-flow/registry.ts · Import: none (internal) · Types: dist/control-flow/registry.d.ts
+
+## Purpose
+
+Connects control-flow tags to their client renderers. Each primitive's `client.ts` registers itself when its module loads, so the core renderer (`src/renderer/render-control-flow.ts`) has no import of `For`, `Show`, … An app bundle therefore contains only the primitives it imports (tree-shaking).
+
+## API
+
+All internal.
+
+### `type ControlFlowBlockRenderer`
+
+`(element, block, parent, namespace, owner) => CleanupFn`. Renders between a reactive block's two comment anchors (`Show`, `For`, `Switch`, `Key`, `ErrorBoundary`, `Suspense`, `Virtual`, …) and returns its cleanup.
+
+### `type ControlFlowDirectRenderer`
+
+`(element, parent, anchor, namespace) => MountedNode`. Mounts without block anchors (`Portal`).
+
+### `registerControlFlowBlock(tag, render, factory?)`, `registerControlFlowDirect(tag, render, factory?)`
+
+Register a renderer for `tag`. With `factory` (the public `Show`, `For`, … function), JSX that uses the factory as a component (`<For …>` compiles to an element whose tag is the `For` function) is expanded to the tagged element without creating a component instance.
+
+### `registerControlFlowFactory(factory, expand)`
+
+A factory-only expansion (`Visible` → an ordinary element).
+
+### `expandRegisteredFactory(element): SinwanElement | null`
+
+Expands an element whose tag is a registered factory; `null` otherwise. Called by the renderer before treating a function tag as a component.
+
+### `getControlFlowEntry(tag)`, `isControlFlowElement(element)`
+
+Look up the registered renderer for a tag; used by the renderer's dispatch.
+
+## How it works
+
+Two maps: tag → `{ mode: "block" | "direct", render }`, and factory function → expander. Server rendering and hydration do not use this registry: they import each primitive's `ssr.ts` / `hydrate.ts` directly.
+
+## Examples
+
+```ts
+import { For } from "sinwan/control-flow"; // importing registers For's client renderer
+
+console.log(typeof For); // "function"
+```
+
+## Pitfalls
+
+- A primitive renders only on the client after its module is imported. Import it from `sinwan/control-flow` (as you do for JSX); do not construct `{ tag: FOR_TYPE }` elements by hand.
+
+## Related
+
+- control-flow/llms.const.txt — the tags
+- control-flow/llms.index.txt — the public entry

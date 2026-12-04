@@ -1,0 +1,40 @@
+# sinwan/react — _static
+
+> Source: src/react/_static.ts · Import: `sinwan/react` · Types: dist/react/_static.d.ts
+
+## Purpose
+
+React DOM's static (prerender) APIs, for build-time HTML generation. Re-exported by `sinwan/react`.
+
+## API
+
+| Export | Doc |
+| --- | --- |
+| `prerender`, `prerenderToNodeStream` | llms.prerender.txt |
+| `resumeAndPrerender`, `resumeAndPrerenderToNodeStream` | llms.resume-and-prerender.txt |
+| `PrerenderOptions`, `PrerenderResult`, `PrerenderToNodeStreamResult`, `PostponedState`, `BootstrapScriptDescriptor` | _types/llms._types.txt |
+
+## How it works
+
+Re-exports. Sinwan renders completely in one pass, so `postponed` is always `null`.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { prerenderToNodeStream } from "sinwan/react";
+
+const { prelude, postponed } = await prerenderToNodeStream(<h1>About</h1>);
+let html = "";
+for await (const chunk of prelude) html += String(chunk);
+console.log(html, postponed); // <h1>About</h1> null
+```
+
+## Pitfalls
+
+- Write the result to files at build time; there is nothing to resume later.
+
+## Related
+
+- react/llms.prerender.txt
+- server/llms.renderer.txt

@@ -1,0 +1,62 @@
+# sinwan/control-flow — Visible
+
+> Source: src/control-flow/components/visible/ (client.ts, factory.ts, hydrate.ts, index.ts, ssr.ts) · Import: `sinwan/control-flow` · Types: dist/control-flow/components/visible/*.d.ts
+
+## Purpose
+
+Shows or hides **one element** with CSS (`display: none`) instead of mounting and unmounting it. The element and its children are always in the DOM, so toggling is cheap and keeps everything inside as it is. Good for hints, small panels and anything toggled often.
+
+## API
+
+### `Visible(props: VisibleProps): SinwanElement` — public
+
+Returns an ordinary element (tag `as`), not a control-flow element.
+
+### `interface VisibleProps` — public
+
+- `when: Reactive<unknown>` — truthy shows the element.
+- `as?: string` — the tag, default `"span"`.
+- `style?: Reactive<Record<string, string | number | null | undefined> | string | null | undefined>` — merged with the visibility rule.
+- `children?: SinwanNode`; any other prop (`class`, `id`, events) is passed to the element.
+
+### `expandVisibleElement(element)` — internal (factory.ts, re-exported by client.ts)
+
+### `resolveVisibleRenderNode(element)` — internal (ssr.ts); `expandVisibleForHydrate(element)` — internal (hydrate.ts)
+
+## How it works
+
+`Visible` builds the element with a computed `style`: the given style when `when` is truthy, the same style plus `display: none` otherwise. The renderer updates the style when `when` or `style` change. Used in JSX, the factory is registered (`registerControlFlowFactory`), so `<Visible>` expands to that element on the client, the server and in hydration alike.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { Visible } from "sinwan/control-flow";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const shown = signal(false);
+const App = cc(() => (
+  <Visible when={shown.value} as="p" class="hint" style={{ color: "red" }}>
+    hint
+  </Visible>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+const hint = root.querySelector("p")!;
+console.log(hint.style.display); // "none"
+shown.value = true;
+await nextTick();
+console.log(hint.style.display, hint === root.querySelector("p")); // "" true
+```
+
+## Pitfalls
+
+- The content is always mounted: components inside run their setup and effects even while hidden. Use `Show` for expensive or hidden-by-default content.
+- A `display` in `style` is replaced by `none` while hidden and kept while visible.
+
+## Related
+
+- control-flow/components/show/llms.show.txt — mount only when needed
+- control-flow/components/activity/llms.activity.txt — hide a subtree and pause its effects

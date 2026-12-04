@@ -1,0 +1,46 @@
+# sinwan/react — act
+
+> Source: src/react/act.ts · Import: `sinwan/react` · Types: dist/react/act.d.ts
+
+## Purpose
+
+`act(scope)` is the test helper of React Testing Library-style tests: run some updates, then wait until Sinwan's effects and microtasks have settled, so the DOM can be asserted.
+
+## API
+
+### `act<T>(scope: () => T | Promise<T>): Promise<T>` — public
+
+- Requires `globalThis.IS_REACT_ACT_ENVIRONMENT = true`; otherwise throws `The current testing environment is not configured to support act(...)…`.
+- Runs `scope`, awaits its result, then flushes the effect queue and waits a tick, five times, then flushes once more. Resolves to `scope`'s result; rejects with what it threw.
+
+## How it works
+
+`flushSync()` and `nextTick()` from the scheduler (reactivity/llms.scheduler.txt).
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { act, createRoot, useState } from "sinwan/react";
+
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+
+function Toggle() {
+  const [on, setOn] = useState(false);
+  return <button onClick={() => setOn(!on())}>{on() ? "On" : "Off"}</button>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Toggle />);
+await act(() => el.querySelector("button")!.click());
+console.log(el.textContent); // On
+```
+
+## Pitfalls
+
+- It waits a fixed number of ticks, not for timers or network: advance fake timers or await the request yourself.
+- `await nextTick()` is usually enough in Sinwan tests; `act` is for code shared with React tests.
+
+## Related
+
+- reactivity/llms.scheduler.txt — `flushSync`, `nextTick`

@@ -1,0 +1,55 @@
+# sinwan/react — lazy
+
+> Source: src/react/lazy.ts · Import: `sinwan/react` · Types: dist/react/lazy.d.ts
+
+## Purpose
+
+`lazy(() => import("./Big.tsx"))` makes a component whose code is loaded the first time it renders. Inside a `<Suspense>` boundary the fallback shows meanwhile; without one, its place stays empty until the code is there. Server renders wait for the module, and hydration keeps the server HTML until the browser has loaded it.
+
+## API
+
+### `lazy<C extends ComponentType<any>>(load: () => Promise<{ default: C }>): LazyExoticComponent<C>` — public
+
+- `load` is called once, on first render; the module's `default` export is the component.
+- Before it resolves, rendering throws the promise: the component suspends (component/llms.suspend.txt) and renders `default(props)` once loaded. If loading failed: throws the error (to `onError` / an `ErrorBoundary`; a server render rejects with it).
+- Carries `$$typeof` (lazy symbol), `_result` (the load state) and `displayName = "Lazy"`.
+
+## How it works
+
+A closure `{ status, promise, result, error }` shared by every use of the lazy component; the thrown promise goes to the Suspense boundary or, without one, the renderer retries the component when it settles (react/llms.use.txt has the same mechanism for data). The loaded component runs inside the lazy component's instance.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, lazy, Suspense } from "sinwan/react";
+
+// In an app: lazy(() => import("./Chart.tsx")). Here the module is simulated.
+const Chart = lazy(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  return { default: (props: { title: string }) => <figure>{props.title} chart</figure> };
+});
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(
+  <Suspense fallback={<p>Loading chart…</p>}>
+    <Chart title="Sales" />
+  </Suspense>,
+);
+console.log(el.textContent); // Loading chart…
+await new Promise((resolve) => setTimeout(resolve, 30));
+console.log(el.textContent); // Sales chart
+```
+
+## Pitfalls
+
+- On the server it renders the module's component (the server imports it anyway); the HTML is marked so hydration waits for the browser's copy.
+- Native alternative: an async component, `const Chart = async (props) => { const { Chart } = await import("./Chart.tsx"); return <Chart {...props} />; }`, which works the same way.
+
+- Before 2.6.1: without `<Suspense>` it rendered nothing, forever (logging `[Sinwan] Unhandled component error: Promise`); server renders rejected with `[object Promise]`; `lazy(…)` and `<LazyComponent />` were TypeScript errors.
+
+## Related
+
+- react/llms.suspense.txt
+- react/llms.use.txt
+- component/llms.create.txt — async components

@@ -150,8 +150,9 @@ describe("useLayoutEffect — Usage / Measuring layout", () => {
 
   it("can set state synchronously before paint (two-pass render pattern)", async () => {
     // Covers: Usage / Measuring layout — render, measure, re-render
-    // NOTE: In Sinwan, components run once. useLayoutEffect fires during setup,
-    // so setH(42) updates the signal before the render log reads it.
+    // useLayoutEffect runs right after the DOM is inserted (2.6.1): the body
+    // has logged 0, the effect measures and sets 42, and the DOM shows it
+    // after the flush (before paint in a browser).
     const log: string[] = [];
     let setHeight: any;
 
@@ -174,9 +175,9 @@ describe("useLayoutEffect — Usage / Measuring layout", () => {
     });
 
     mount(App, container);
-    // useLayoutEffect ran synchronously during setup, so the signal was
-    // updated to 42 before the component body reached the render log.
-    expect(log).toEqual(["measure:0", "render:42"]);
+    expect(log).toEqual(["render:0", "measure:0"]);
+    await Promise.resolve();
+    expect(container.textContent).toBe("42");
   });
 });
 

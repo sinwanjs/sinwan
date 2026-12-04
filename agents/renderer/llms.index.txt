@@ -1,0 +1,72 @@
+# sinwan/renderer — index
+
+> Source: src/renderer/index.ts · Import: `sinwan/renderer` · Types: dist/renderer/index.d.ts (re-exported by dist/renderer.d.ts)
+
+## Purpose
+
+The public entry of `sinwan/renderer`: turning JSX into DOM. Apps use one function from it, `mount(App, container)`. The rest explains what JSX produces in the browser: how attributes and events are applied, how children update, how compiled templates work, and how everything is torn down.
+
+## API
+
+`export * from "./core.ts"` (llms.core.txt) and `export * from "./web.ts"` (llms.web.txt). Where each part is documented:
+
+| Topic | Doc |
+| --- | --- |
+| `mount`, `render`, `AppInstance` | llms.mount.txt |
+| Attributes: `class`, `style`, booleans, `aria-*`, properties | llms.set-attribute.txt, llms.attributes.txt |
+| Events: `onclick`, delegation, `stopPropagation` | llms.events.txt |
+| `ref` | llms.apply-ref.txt |
+| Children: text, arrays, reactive values, promises | llms.render-children.txt |
+| Elements, components, SVG, `dangerouslySetInnerHTML` | llms.render-element.txt |
+| Compiled templates (`_$createTemplate`) | llms.template.txt, llms.template-protocol.txt, llms.template-identity.txt |
+| Unmounting | llms.unmount.txt |
+| `domOps` | llms.dom-ops.txt |
+| Mounted records | llms.types.txt |
+| Internal: control-flow dispatch, Suspense boundaries | llms.render-control-flow.txt, llms.suspense-boundary.txt |
+
+## How it works
+
+1. The compiler turns JSX into templates (`_$createTemplate`) where it can, and `jsx()` elements elsewhere (spreads, dynamic tags).
+2. `mount` runs the root component and renders its result: templates are cloned and their slots bound; `jsx()` elements go through `renderElementToDOM`; components run their setup once.
+3. Reactive reads in JSX became getters at compile time; each one becomes a small effect that updates one text node, attribute or block. Nothing re-renders as a whole.
+4. Unmounting disposes those effects, removes listeners and refs, and fires the components' unmount hooks.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { signal } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const count = signal(0);
+const Counter = cc(() => (
+  <button class={count.value > 2 ? "many" : "few"} onclick={() => count.value++}>
+    {count.value}
+  </button>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+const app = mount(Counter, root);
+const button = root.querySelector("button")!;
+for (let i = 0; i < 3; i++) button.click();
+await Promise.resolve();
+console.log(button.textContent, button.className); // "3" "many": the same button, updated in place
+app.unmount();
+```
+
+## Pitfalls
+
+The mistakes that matter most, each explained in its doc:
+
+- `className` = `class`; `style` numbers get `px` unless unitless; `innerHTML`/`dangerouslySetInnerHTML` insert trusted HTML as content (llms.set-attribute.txt).
+- `stopPropagation()` also stops native listeners; a handler chosen by reactive state is picked at event time (compiler 1.5.1) (llms.events.txt).
+- `ref` callbacks run before the element is in the document (llms.apply-ref.txt).
+- `{list.value.map(…)}` rebuilds every item; strings are never HTML (llms.render-children.txt).
+- `mount` wipes the container; use `hydrate` for server HTML (llms.mount.txt).
+- Several of these were bugs fixed in 2.6.1 with sinwan-compiler 1.5.1 (each doc says what changed).
+
+## Related
+
+- llms.txt (package root) — how Sinwan works overall, and the index of every doc
+- component/llms.index.txt — components
+- control-flow/llms.index.txt — conditions and lists

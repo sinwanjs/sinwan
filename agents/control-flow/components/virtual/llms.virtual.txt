@@ -1,0 +1,80 @@
+# sinwan/control-flow — Virtual
+
+> Source: src/control-flow/components/virtual/ (client.ts, hydrate.ts, index.ts, ssr.ts, window.ts) · Import: `sinwan/control-flow` · Types: dist/control-flow/components/virtual/*.d.ts
+
+## Purpose
+
+A windowed list for long, fixed-height rows: only the rows visible in a scrolling box (plus a few around them) are mounted. Ten thousand rows cost about as much as the dozen on screen.
+
+## API
+
+### `Virtual<T>(props: VirtualProps<T>): SinwanElement` — public
+
+### `interface VirtualProps<T>` — public
+
+- `each: Reactive<readonly T[]>`.
+- `children?: (item: T, index: () => number) => SinwanNode` — **one root element per row** (it is positioned absolutely).
+- `itemHeight: number`, `containerHeight: number` — pixels, positive, **read once at mount** (SW206).
+- `by?: (item: T, index: number) => string | number | symbol` — row key, default the item.
+- `overscan?: number` — extra rows rendered above and below the visible ones (default 3).
+- `minRendered?: number` — render at least this many rows (default 0).
+- `fallback?: SinwanNode` — while the list is empty.
+
+### `isVirtualElement(element)`, `VIRTUAL_TYPE` — internal
+
+### `renderVirtualBlock(element, block, parent, namespace, owner)` — internal (client.ts)
+
+### `computeVirtualWindow(options): { startIndex, endIndex }` — internal (window.ts)
+
+The visible range for a scroll position, with `overscan` and `minRendered`. Shared by the client, the server and hydration.
+
+### `type VirtualRenderPlan`, `resolveVirtualPlan(element)`, `renderVirtualHtml(…)`, `streamVirtualHtml(…)` — internal (ssr.ts)
+
+### `hydrateVirtual(element, cursor)` — internal (hydrate.ts)
+
+## How it works
+
+**Client** (`client.ts`): `Virtual` creates its own scroll box, `<div style="overflow:auto; height:{containerHeight}px">`, with an inner `position: relative` div whose height is `list length × itemHeight`. A scroll listener updates a signal; one effect computes the window and mounts the rows in it. Each row root gets `position: absolute`, `top: index × itemHeight`, `height: itemHeight`, `left/right: 0`. Rows that stay in the window are kept when their key **and** item are unchanged (as in `For`), and their `index()` signal is updated; rows that leave it are unmounted.
+
+**Server** (`ssr.ts`): the same boxes and the rows of the first window (scroll position 0); each row is wrapped in a positioned `<div>`. **Hydration** (`hydrate.ts`): attaches to those wrappers, then listens to scrolling and keeps using wrappers for new rows; rows are kept by the same rule as on the client (since 2.6.1; before, a hydrated list without `by` kept rows by position and could show old items). So a hydrated list has a wrapper per row, a client-rendered one positions the row root itself: do not depend on the row's parent in CSS.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { Virtual } from "sinwan/control-flow";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const rows = signal(Array.from({ length: 10_000 }, (_, i) => ({ id: i, label: `row ${i}` })));
+
+const App = cc(() => (
+  <Virtual each={rows.value} by={(row) => row.id} itemHeight={20} containerHeight={100}>
+    {(row) => <div class="row">{row.label}</div>}
+  </Virtual>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+console.log(root.querySelectorAll(".row").length); // 8: 5 visible + 3 overscan below
+
+const box = root.firstElementChild as HTMLElement; // the scroll box Virtual created
+box.scrollTop = 4000;
+box.dispatchEvent(new Event("scroll"));
+await nextTick();
+console.log(root.querySelector(".row")!.textContent); // "row 197": the window moved
+```
+
+## Pitfalls
+
+- **Rows must all have `itemHeight`.** Variable-height content overflows or leaves gaps; there is no measuring.
+- **Return one element per row.** Text or fragments cannot be positioned and pile up at the top.
+- `itemHeight` and `containerHeight` are read once: changing them later has no effect (remount with `Key`).
+- `Virtual` creates the scroll box itself; style the rows, or put `Virtual` inside a container you style.
+- `index()` follows a kept row when items are inserted or removed before it (since 2.6.1; it used to keep the old position).
+- Keep item objects stable, as with `For`: a new object with the same key remounts the row.
+
+## Related
+
+- control-flow/components/for/llms.for.txt — the same row keeping rules
+- DIAGNOSTICS.md (package root) — SW206

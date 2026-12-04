@@ -95,135 +95,24 @@ describe("ViewTransition — Usage / Enter and Exit", () => {
     expect(styleAttr).toContain("my-transition");
     expect(wrapper?.textContent).toBe("wrapped");
   });
+});
 
-  it("supports enter and exit class props", () => {
-    const App = cc(() =>
-      ViewTransition({
-        name: "item",
-        enter: "slide-up",
-        exit: "slide-down",
-        children: el("div", {}, "animated"),
-      }),
-    );
+// ─── React's class and event props (not supported, 2.6.1) ──────────────────
+
+describe("ViewTransition — React's class and event props", () => {
+  it("are not in the props type, and do not break rendering when passed anyway", () => {
+    const props = {
+      name: "item",
+      enter: "slide-up",
+      onEnter: () => {},
+      children: el("div", {}, "animated"),
+    };
+    // @ts-expect-error `enter`/`onEnter` are not ViewTransition props.
+    const typed: Parameters<typeof ViewTransition>[0] = { name: "x", enter: "slide-up" };
+    void typed;
+    const App = cc(() => ViewTransition(props));
     mount(App, container);
     expect(container.textContent).toContain("animated");
-  });
-
-  it("supports default class prop", () => {
-    const App = cc(() =>
-      ViewTransition({
-        name: "item",
-        default: "none",
-        children: el("div", {}, "default-none"),
-      }),
-    );
-    mount(App, container);
-    expect(container.textContent).toContain("default-none");
-  });
-});
-
-// ─── Usage / Customizing animations with types ──────────────────────────────
-
-describe("ViewTransition — Usage / Typed classes", () => {
-  it("accepts object values for enter with transition types", () => {
-    const App = cc(() =>
-      ViewTransition({
-        name: "nav",
-        enter: {
-          forward: "slide-left",
-          default: "auto",
-        },
-        children: el("div", {}, "typed"),
-      }),
-    );
-    mount(App, container);
-    expect(container.textContent).toContain("typed");
-  });
-
-  it("accepts object values for default with transition types", () => {
-    const App = cc(() =>
-      ViewTransition({
-        name: "nav",
-        default: {
-          "navigation-back": "slide-right",
-          "navigation-forward": "slide-left",
-        },
-        children: el("div", {}, "typed-default"),
-      }),
-    );
-    mount(App, container);
-    expect(container.textContent).toContain("typed-default");
-  });
-});
-
-// ─── Usage / Animating with JavaScript ───────────────────────────────────────
-
-describe("ViewTransition — Usage / JavaScript events", () => {
-  it("accepts onEnter callback", () => {
-    const onEnter = (_instance: any, _types: string[]) => {};
-    const App = cc(() =>
-      ViewTransition({
-        name: "item",
-        onEnter,
-        children: el("div", {}, "enter"),
-      }),
-    );
-    mount(App, container);
-    expect(container.textContent).toContain("enter");
-  });
-
-  it("accepts onExit callback", () => {
-    const onExit = (_instance: any, _types: string[]) => {};
-    const App = cc(() =>
-      ViewTransition({
-        name: "item",
-        onExit,
-        children: el("div", {}, "exit"),
-      }),
-    );
-    mount(App, container);
-    expect(container.textContent).toContain("exit");
-  });
-
-  it("accepts onUpdate callback", () => {
-    const onUpdate = (_instance: any, _types: string[]) => {};
-    const App = cc(() =>
-      ViewTransition({
-        name: "item",
-        onUpdate,
-        children: el("div", {}, "update"),
-      }),
-    );
-    mount(App, container);
-    expect(container.textContent).toContain("update");
-  });
-
-  it("accepts onShare callback", () => {
-    const onShare = (_instance: any, _types: string[]) => {};
-    const App = cc(() =>
-      ViewTransition({
-        name: "item",
-        onShare,
-        children: el("div", {}, "share"),
-      }),
-    );
-    mount(App, container);
-    expect(container.textContent).toContain("share");
-  });
-
-  it("accepts all event callbacks together", () => {
-    const App = cc(() =>
-      ViewTransition({
-        name: "item",
-        onEnter: () => {},
-        onExit: () => {},
-        onUpdate: () => {},
-        onShare: () => {},
-        children: el("div", {}, "all-events"),
-      }),
-    );
-    mount(App, container);
-    expect(container.textContent).toContain("all-events");
   });
 });
 

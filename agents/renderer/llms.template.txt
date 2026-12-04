@@ -1,0 +1,108 @@
+# sinwan/renderer — template
+
+> Source: src/renderer/template.ts · Import: `sinwan/renderer/web` (compiler output; apps do not call it) · Types: dist/renderer/template.d.ts
+
+## Purpose
+
+The runtime of compiled JSX. The compiler turns each static HTML structure into a module-level `TemplateDef` (an HTML string plus slots) and each render into `_$createTemplate(def, dynamics)`. The runtime parses the HTML once per document, clones it for each render, and binds the dynamic values into the slots. This is why Sinwan renders fast and why most elements never go through `renderElementToDOM`.
+
+## API
+
+### `_$createTemplate(def: TemplateDef, dynamics: unknown[]): SinwanTemplateResult | SinwanServerTemplateResult` — public (compiler output)
+
+- In the browser: clones the parsed template and binds each slot with the value at the same index in `dynamics`, returning a `SinwanTemplateResult` (a fragment plus disposers) that `renderNodeToDOM` inserts.
+- With no `document` (server) or during hydration: returns a `SinwanServerTemplateResult` (`def` + `dynamics`) for the server renderers and the hydration walker.
+- While `Activity`/`Key` replays a setup (`instance._replayingSetup`): returns an empty result, because the existing DOM is kept (component/llms.instance.txt).
+- Outside any component (JSX at module level, the argument of `render(<App />, el)`): returns a result that builds its DOM on first use (reading `fragment`/`disposers`, mounting), so it is built under whatever renders it and its components get a parent.
+
+Slot binding, by `TemplateSlot.type` (llms.template-protocol.txt):
+- `child`: a zero-argument function, signal or computed becomes a reactive child (text updated in place, other content swapped, llms.render-children.txt); any other value renders once. The slot is a `<!--s:N-->` marker, or an element whose only content is the value.
+- `attr`: `setSingleAttribute` (llms.set-attribute.txt); a getter becomes an effect. `class` and `className` use `assignClassName`. `innerHTML` / `dangerouslySetInnerHTML` set the content.
+- `event`: the handler is bound **once** (llms.events.txt); the compiler passes it as written.
+- `ref`: `applyRef` (llms.apply-ref.txt).
+
+### `setHydrationMode(value)` — public (used by `hydrate`); `isHydrationMode()` — public (`sinwan/renderer/web`)
+
+While true, `_$createTemplate` returns server results so hydration can bind to existing DOM. `isHydrationMode()` is `true` during a whole `hydrate()` (component setup included): a component can tell it is hydrating server HTML, for example to suspend on a lazy load (throw its promise, so hydration waits and keeps the server DOM) instead of rendering a loading view. Code that switches the mode temporarily restores the previous value with it.
+
+### `isUnbuiltTemplate(result): boolean` — internal
+
+True for a deferred template (JSX created outside any component) whose DOM was never built. Hydration binds such a result's `def` and `dynamics` to the server DOM in place instead of building it: this is how the JSX an async component returns after `hydrate()` keeps the server's nodes.
+
+### `bindElementSlot(slot, target, value, disposers)` — internal
+
+Binds one attribute, event or ref slot to an element (the rules above). Used by live templates and by hydration, which binds the same slots to the server's elements.
+
+### `getTemplateContent(def): DocumentFragment` — internal
+
+The parsed, never mutated content of a template (cached per document): hydration walks it next to the server DOM.
+
+### `liveTemplateFrom(result: SinwanServerTemplateResult): SinwanTemplateResult` — internal
+
+A live template built from a server result's `def` and `dynamics`. JSX created while hydrating is a server result; when it is rendered later on the client (a `Show` fallback after a toggle), `renderNodeToDOM` builds it with this.
+
+### `templateToMount(result): SinwanTemplateResult` — internal
+
+The result itself on its first mount, then a fresh copy built from the same `def` and `dynamics` (a result mounted again, a `Show` fallback after a toggle, one JSX value used twice).
+
+### `walkToSlot(root, path, def): Node` — internal
+
+Follows `path` (child indexes) from the template root; throws a descriptive error for an invalid path.
+
+### Re-exports — public
+
+`SINWAN_TEMPLATE`, `SINWAN_SERVER_TEMPLATE`, `isTemplateResult`, `isServerTemplateResult`, `isBindingDescriptor`, `_$bindText`, `_$bindAttr`, `_$bindStyle`, `_$bindClass`, `SinwanTemplateResult`, `SinwanServerTemplateResult` (llms.template-identity.txt).
+
+## How it works
+
+**Hydration** (src/hydration/walk.ts) keeps the server's nodes: it walks the parsed template next to the server DOM, matches each element by tag and binds its slots with `bindElementSlot`, takes static text (splitting text the parser merged with a slot's text), and lets each child slot consume exactly the nodes the server rendered for it (reactive text between `sinwan-t` markers, components, control flow). If the server HTML does not match, what was done is undone, the template is rendered again on the client and replaces those server nodes, and SW210 warns in development. Before 2.6.1 every template with an attribute, event, component or no slot at all was replaced.
+
+Parsed `<template>` elements and compiled slot resolvers are cached per `TemplateDef` and per `document`. SVG roots (`<path>`, `<g>`, …) are parsed inside `<svg>` so they get the SVG namespace. Building a template runs untracked and without an effect scope: its bindings are owned by the mounted nodes, not by the component. Child components inside a template mount while it is built, under the current component.
+
+## Examples
+
+```ts
+import { _$createTemplate, type TemplateDef } from "sinwan/renderer/web";
+import { renderNodeToDOM } from "sinwan/renderer";
+import { signal, nextTick } from "sinwan/reactivity";
+
+// What the compiler emits for:
+//   <p class={n.value > 0 ? "pos" : "neg"} onclick={() => n.value++}>count: {n.value}<b>{n.value * 2}</b></p>
+const def: TemplateDef = {
+  html: "<p>count: <!--s:0--><b></b></p>",
+  slots: [
+    { path: [], type: "attr", name: "class" },
+    { path: [], type: "event", name: "onclick" },
+    { path: [1], type: "child" }, // the <!--s:0--> marker
+    { path: [2], type: "child" }, // the <b>: its only content
+  ],
+};
+const n = signal(1);
+const result = _$createTemplate(def, [
+  () => (n.value > 0 ? "pos" : "neg"),
+  () => n.value++,
+  () => n.value,
+  () => n.value * 2,
+]);
+
+const host = document.body.appendChild(document.createElement("div"));
+renderNodeToDOM(result, host);
+const p = host.querySelector("p")!;
+p.click();
+await nextTick();
+console.log(p.className, p.textContent); // "pos" "count: 24"
+```
+
+## Pitfalls
+
+- **Do not write `_$createTemplate` calls by hand in app code**: they are compiler output, and the slot format may change with the compiler. Write JSX.
+- **Event slots are bound once**: an event value that changes with state does not rebind (llms.events.txt).
+- A static `style` object or class is written into the template HTML at compile time; only dynamic values reach the runtime.
+- Elements with a spread, or some member-expression components, are not hoisted (compiler diagnostic SW112): they use the runtime path (llms.render-element.txt), which behaves the same but is slower.
+
+## Related
+
+- renderer/llms.template-protocol.txt — `TemplateDef`, slots
+- renderer/llms.template-identity.txt — result types, binding descriptors
+- renderer/llms.web.txt — the entry the compiler imports
+- DIAGNOSTICS.md (package root) — SW112

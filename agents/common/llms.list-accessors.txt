@@ -1,0 +1,46 @@
+# sinwan/common — list-accessors
+
+> Source: src/common/list-accessors.ts · Import: internal (server rendering and hydration of `For`, `Index`, `Virtual`) · Types: dist/common/list-accessors.d.ts
+
+## Purpose
+
+The fixed `index()` and `item()` accessors that list rows get on the server and during hydration. In the browser a row's index is a signal (it changes when items move); on the server a row never moves, so a constant function is enough.
+
+## API
+
+### `bindIndex(i: number): () => number`, `bindItem<T>(item: T): () => T` — internal
+
+A function returning `i` (or `item`).
+
+### `readyIndex(i: number): () => number`, `readyItem<T>(item: T): () => T` — internal
+
+The same, called once before being returned (so test coverage counts the accessor even when a row ignores it). Used by the list components' server and hydration code.
+
+## How it works
+
+Closures over a constant.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { For, Index } from "sinwan/control-flow";
+import { renderToString } from "sinwan/server";
+
+const fruits = ["apple", "kiwi"];
+console.log(await renderToString(
+  <ol>
+    <For each={fruits}>{(fruit, index) => <li>{index() + 1}. {fruit}</li>}</For>
+    <Index each={fruits}>{(fruit, i) => <li>{i}: {fruit()}</li>}</Index>
+  </ol>,
+));
+// <ol><li>1. apple</li><li>2. kiwi</li><li>0: apple</li><li>1: kiwi</li></ol>
+```
+
+## Pitfalls
+
+- In row code, always call the accessor (`index()`, `item()` for `Index`): the same code runs in the browser, where it is reactive.
+
+## Related
+
+- control-flow/components/for/llms.for.txt, control-flow/components/index/llms.index.txt

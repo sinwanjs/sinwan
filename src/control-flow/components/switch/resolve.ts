@@ -19,7 +19,19 @@ import { isElementLike } from "../../shared/isElementLike.ts";
 import { normalizeContent } from "../../shared/normalizeContent.ts";
 import { createDynamicElement } from "../dynamic/element.ts";
 import {
+  Activity,
+  Dynamic,
+  ErrorBoundary,
+  For,
+  Index,
+  Key,
   Match,
+  Portal,
+  Show,
+  Suspense,
+  Switch,
+  ViewTransition,
+  Virtual,
   isDynamicElement,
   isForElement,
   isIndexElement,
@@ -49,15 +61,42 @@ const CONTROL_FLOW_TYPES: ReadonlySet<unknown> = new Set([
   VIEW_TRANSITION_TYPE,
 ]);
 
-/** True for a built-in control-flow element (what a Match wrapper returns). */
-export function isControlFlowResult(value: unknown): value is SinwanElement {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    "tag" in value &&
-    CONTROL_FLOW_TYPES.has((value as SinwanElement).tag)
-  );
+/**
+ * The control-flow factories. In JSX, `<Match when={…}>` compiles to an
+ * element whose tag is the `Match` function itself; calling the factory
+ * gives the symbol-tagged element (`{ tag: MATCH_TYPE }`).
+ */
+const CONTROL_FLOW_FACTORIES: ReadonlySet<unknown> = new Set<unknown>([
+  Match,
+  Show,
+  For,
+  Index,
+  Key,
+  Switch,
+  Dynamic,
+  Portal,
+  Virtual,
+  ErrorBoundary,
+  Suspense,
+  Activity,
+  ViewTransition,
+]);
+
+/**
+ * `value` as a built-in control-flow element, or `null`. Accepts both forms:
+ * the factory result (`Match(props)`, symbol tag) and the JSX form
+ * (`<Match>`, factory function as tag), which is converted.
+ */
+export function asControlFlowElement(value: unknown): SinwanElement | null {
+  if (!isElementLike(value)) return null;
+  if (CONTROL_FLOW_TYPES.has(value.tag)) return value;
+  if (CONTROL_FLOW_FACTORIES.has(value.tag)) {
+    const factory = value.tag as (props: Record<string, unknown>) => SinwanElement;
+    return factory(value.props);
+  }
+  return null;
 }
+
 
 /**
  * Turns a component child into what Switch should inspect: the control-flow
@@ -70,7 +109,7 @@ function callComponent(element: SinwanElement): SinwanElement {
   const expanded = (element.tag as (p: Record<string, unknown>) => unknown)(
     element.props,
   );
-  return isControlFlowResult(expanded) ? expanded : element;
+  return asControlFlowElement(expanded) ?? element;
 }
 
 /** The `<Switch>` fallback, as a branch key that stays equal across runs. */

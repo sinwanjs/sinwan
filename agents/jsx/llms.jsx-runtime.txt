@@ -1,0 +1,99 @@
+# sinwan/jsx-runtime — jsx-runtime
+
+> Source: src/jsx/jsx-runtime.ts · Import: `sinwan/jsx-runtime` (the JSX import source: `"jsxImportSource": "sinwan"`) · Types: dist/jsx/jsx-runtime.d.ts (re-exported by dist/jsx-runtime.d.ts)
+
+## Purpose
+
+The JSX factory. With `"jsx": "react-jsx"` and `"jsxImportSource": "sinwan"`, TypeScript and sinwan-compiler turn JSX into calls to `jsx`/`jsxs` from here, or (for most elements) into compiled templates (`_$createTemplate`, renderer/llms.template.txt). `jsx()` builds a plain description of an element (`SinwanElement`: `{ tag, props, children }`); it never runs components and never touches the DOM. The renderers (client, server, hydration) do. You rarely call it by hand; read this to know what an element is and which props are special.
+
+## API
+
+### `jsx(type, props, key?): SinwanElement`, `jsxs(type, props, key?): SinwanElement` — public (compiler output)
+
+The same function (`jsxs` is what TypeScript calls for several static children). `type` is a tag name (`"div"`), a component, or `Fragment`:
+
+- **Intrinsic tag** → `{ tag: "div", props: <props without children>, children }`. Enhanced tags (`form`, `input`, `button`, `select`, `textarea`, `option`, `progress`, `link`, `meta`, `script`, `style`, `title`) first go through their enhancer (llms.enhanced-elements.txt), which may change the props or the content, or replace the element.
+- **Component** → `{ tag: Component, props, children }`: `props` keeps `children` (components read `props.children`). The component is **not called** here: the renderer creates its instance and runs its body, so lifecycle hooks and `provide`/`inject` work.
+- **`Fragment`** (`<>…</>`) → `{ tag: "", props: {}, children }`.
+- Any other `type` (an unknown symbol) → an empty-tag fragment of its children.
+- `key` (the third argument TypeScript passes for `key={…}`) is **dropped**: Sinwan does not reconcile by key. Lists keep rows with `<For by={…}>` (control-flow/components/for/llms.for.txt).
+
+### `jsxDEV(type, props, key, isStaticChildren, source?, self?): SinwanElement` — public (compiler output)
+
+`jsx`, plus `element.__source = source` (`JSXSource`: `{ fileName, lineNumber, columnNumber }`) when given. Re-exported by `sinwan/jsx-dev-runtime` (llms.jsx-dev-runtime.txt).
+
+### `Fragment: FragmentTag` — public
+
+The tag of `<>…</>` and `<Fragment>` (also exported by `sinwan/react`). A symbol at runtime.
+
+### `type FragmentTag` — public (type)
+
+`symbol & { (props: { children?: SinwanNode }): SinwanNode }`: the symbol, with a component signature so `<Fragment>…</Fragment>` type-checks (as React's types do; before 2.6.1 it was a TS2604 error). It is a tag only: never call it.
+
+### `normalizeChildren(children: unknown): SinwanNode[]` — public, low-level
+
+`null`/`undefined`/booleans → `[]`; an array is flattened (any depth), its `null`/`undefined`/booleans are dropped (they render nothing), and adjacent strings/numbers are merged into one string (`["Hello ", false, "world", 1]` → `["Hello world1"]`), the way the HTML parser merges text, so hydration finds one text node; anything else → `[children]`.
+
+### `HtmlEscapedString`, `raw(html)` — public
+
+The trusted-HTML string class and its constructor, shared with `safeHtml()` in `sinwan/component` (component/llms.index.txt). A child that is an `HtmlEscapedString` is inserted as HTML by every renderer. Never pass user input.
+
+### `JSX` namespace — public (types)
+
+`JSX.Element = SinwanNode`, `JSX.IntrinsicAttributes` (`key`, `ref`), `JSX.ElementChildrenAttribute` (`children`), `JSX.IntrinsicElements` (every HTML and SVG tag with its props, and any custom element tag with a dash, llms.jsx-types.txt). TypeScript reads it through `jsxImportSource`.
+
+### `JSXSource` — public (type)
+
+`{ fileName: string; lineNumber: number; columnNumber: number }`.
+
+### `registerEnhancedElements(registry)`, `jsxIntrinsic(type, props): SinwanElement` — internal
+
+`enhanced-elements.ts` registers its enhancers here when the runtime loads (a side-effect import at the end of this file). `jsxIntrinsic` builds an intrinsic element without the enhancers (used to avoid recursion).
+
+## How it works
+
+`jsx` normalizes `props.children` (llms above) and returns the element object; that is all. sinwan-compiler compiles most JSX to templates instead: an element tree whose tags are all intrinsic and whose props have no spread becomes one `_$createTemplate` call, with dynamic values in slots. It calls `jsx()` for components, for elements with a spread (`{...props}`), and for enhanced tags with an enhanced prop (`<form action={fn}>`, `<select value>`, `<title>`…); such a call becomes a child slot of the surrounding template. Reactive reads in JSX (`{count.value}`) are wrapped by the compiler as zero-argument getters, which the renderers bind as reactive slots.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { cc } from "sinwan/component";
+import { jsx, jsxs, Fragment, normalizeChildren } from "sinwan/jsx-runtime";
+import { render } from "sinwan/renderer";
+import { signal, nextTick } from "sinwan/reactivity";
+
+// What compiled JSX calls when it cannot use a template (a spread, a component, an enhanced tag):
+const Badge = cc((props: { label: string }) => jsx("b", { class: "badge", children: props.label }));
+const count = signal(1);
+const tree = jsxs("section", {
+  id: "s",
+  children: ["Items: ", () => count.value, jsx(Badge, { label: "new" }), jsxs(Fragment, { children: ["a", "b"] })],
+});
+console.log(tree.tag, Object.keys(tree.props), tree.children.length); // section ["id"] 4
+
+const root = document.body.appendChild(document.createElement("div"));
+render(tree, root);
+count.value = 2;
+await nextTick();
+console.log(root.innerHTML.replace(/<!--[^>]*-->/g, "")); // <section id="s">Items: 2<b class="badge">new</b>ab</section>
+
+console.log(normalizeChildren([["x", 1], null, false, "y"])); // ["x1y"]  (null/false dropped, text merged)
+console.log(jsx("p", { children: "k" }, "row-1").props); // {}  (the key argument is dropped)
+```
+
+## Pitfalls
+
+- **Write JSX, not `jsx()` calls.** Compiled JSX is faster (templates) and gets the compiler's reactive wrapping; a hand-written `jsx("p", { children: count.value })` reads the signal once.
+- **`key` does nothing.** It is dropped; use `<For each by>` to keep list rows.
+- **A component is not called by `jsx()`**: do not call components as functions either (`Badge({ label })`), or their body runs without an instance (lifecycle hooks throw, `provide`/`inject` break). Render `<Badge label="…" />`.
+- Before 2.6.1, `null`/`false` between text children (`["Hello ", false, "world"]`, on the runtime path or in an array in a template slot) broke hydration: the walker counted them as nodes, and warned in production.
+- `jsxDEV` attaches `__source` in every build; nothing in Sinwan reads it yet.
+
+## Related
+
+- llms.txt (package root) — how Sinwan works overall, and the index of every doc
+- jsx/llms.jsx-types.txt — what each tag accepts
+- jsx/llms.enhanced-elements.txt — the special tags
+- renderer/llms.template.txt — compiled templates
+- renderer/llms.render-element.txt — how an element becomes DOM

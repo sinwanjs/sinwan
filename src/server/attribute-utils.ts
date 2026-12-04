@@ -1,3 +1,6 @@
+import { HTML_CONTENT_PROPS } from "../common/html-content.ts";
+import { HEAD_ELEMENT_PROP, SELECT_VALUE_PROP } from "../common/element-markers.ts";
+import { styleValueToString } from "../common/style-value.ts";
 import { escapeHtml } from "../common/escaper.ts";
 import { booleanAttributeValue } from "../common/boolean-attributes.ts";
 
@@ -33,6 +36,14 @@ export function renderServerAttribute(key: string, value: unknown): string {
   // JSX writes the label association attribute as htmlFor; render the
   // standard HTML attribute name.
   if (key === "htmlFor") key = "for";
+  // `className` (the DOM property name) is an alias of `class`.
+  if (key === "className") key = "class";
+  // `innerHTML` / `dangerouslySetInnerHTML` are content, not attributes: the
+  // element renderers write them inside the element.
+  if (HTML_CONTENT_PROPS.has(key)) return "";
+  // Markers of the enhanced tags (head element, select value): read by the
+  // element renderers, never attributes.
+  if (key === HEAD_ELEMENT_PROP || key === SELECT_VALUE_PROP) return "";
   // Uncontrolled form defaults are JSX props; HTML uses value/checked.
   if (key === "defaultValue") key = "value";
   if (key === "defaultChecked") key = "checked";
@@ -116,7 +127,7 @@ function stringifyStyle(value: object): string {
     if (Object.prototype.hasOwnProperty.call(obj, key)) {
       const val = obj[key];
       if (val != null && val !== false) {
-        parts.push(`${toKebabCase(key)}:${String(val)}`);
+        parts.push(`${toKebabCase(key)}:${styleValueToString(key, val)}`);
       }
     }
   }
@@ -127,4 +138,26 @@ function toKebabCase(value: string): string {
   return value.includes("-")
     ? value
     : value.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`);
+}
+
+// ─── Element helpers shared by the server renderers ─────────
+
+/**
+ * Mark the `<option>`s of a server-rendered `<select>` whose value (its
+ * `value` attribute, else its text) is one of `values` as `selected`, so the
+ * server HTML shows the select's value before hydration.
+ */
+export function markSelectedOptions(html: string, values: unknown): string {
+  if (!Array.isArray(values) || values.length === 0) return html;
+  const wanted = new Set(values.map((value) => escapeHtml(String(value))));
+  return html.replace(
+    /<option\b([^>]*)>([\s\S]*?)<\/option>/g,
+    (match: string, attrs: string, inner: string) => {
+      if (/\sselected(?=[\s=>]|$)/.test(attrs)) return match;
+      const valueAttr = /\svalue="([^"]*)"/.exec(attrs)?.[1];
+      const text = inner.replace(/<!--[\s\S]*?-->|<[^>]+>/g, "").trim();
+      const value = valueAttr ?? text;
+      return wanted.has(value) ? `<option${attrs} selected>${inner}</option>` : match;
+    },
+  );
 }

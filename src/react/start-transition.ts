@@ -1,16 +1,13 @@
-import {
-  runInBatch,
-  withTransition,
-  inTransition,
-} from "./_internal/scheduler.ts";
+import { runAction, inTransition } from "./_internal/scheduler.ts";
 import { clearTransitionTypes } from "./add-transition-type.ts";
 
 /**
  * React-compatible top-level `startTransition` — `[CLIENT]`.
  *
  * Imperatively run a transition outside of any component. Mirrors React's
- * standalone export. Sinwan executes the callback inside a batch and tags
- * the active transition so `addTransitionType` works.
+ * standalone export. Sinwan runs the callback as an action: inside a batch,
+ * tagged as a transition (so `addTransitionType` works), and counted as
+ * running until a returned promise settles (`useOptimistic` waits for it).
  *
  * SSR: safe.
  * Reactivity: bridge.
@@ -26,5 +23,5 @@ export function startTransition(callback: () => void | Promise<void>): void {
   if (!inTransition()) {
     clearTransitionTypes();
   }
-  withTransition(() => runInBatch(() => callback()));
+  runAction(() => callback());
 }

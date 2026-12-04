@@ -1,0 +1,43 @@
+# sinwan/react — _type
+
+> Source: src/react/_type.ts · Import: `sinwan/react` · Types: dist/react/_type.d.ts
+
+## Purpose
+
+Re-exports every React-compatible type from `_types/` so `import type { ReactNode, FC, Dispatch } from "sinwan/react"` works. Sinwan does not depend on `react` or `@types/react`; these are its own declarations.
+
+## API
+
+`export * from "./_types/index.ts"`: the types of `core.ts`, `hooks.ts`, `context.ts`, `server.ts`, `static.ts` (and the `STATE_GETTER_MARKER` value), all documented in _types/llms._types.txt. This includes types no barrel lists by name, such as `LegacyRef`, `ReactChild`, `ReactText`, `JSXElementConstructor`, `PropsWithRef`, `PropsWithoutRef`, `ProviderProps`, `ConsumerProps`, `Usable`, `FormStatusPending`, `DebugValueFormatter`, `ChildrenContainer`.
+
+## How it works
+
+A type barrel; at runtime it contributes only `STATE_GETTER_MARKER`.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, type FC, type PropsWithChildren, type ReactNode } from "sinwan/react";
+
+const Card: FC<PropsWithChildren<{ title: ReactNode }>> = (props) => (
+  <article>
+    <h2>{props.title}</h2>
+    {props.children}
+  </article>
+);
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Card title="Tea">Green, 4 €</Card>);
+console.log(el.textContent); // TeaGreen, 4 €
+```
+
+## Pitfalls
+
+- Before 2.6.1, `FC`/`FunctionComponent`/`ComponentType`, `ExoticComponent`, `JSXElementConstructor` and the context component types returned `ReactElement | SinwanElement | null` (or `unknown`), so such components could not be used as JSX elements; they return `SinwanNode` now.
+- `ReactNode` is Sinwan's `SinwanNode`; it also accepts getter functions (reactive children).
+- Types from `@types/react` are not compatible with these; do not mix them.
+
+## Related
+
+- react/_types/llms._types.txt

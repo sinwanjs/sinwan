@@ -16,7 +16,12 @@
  * variants) — the marker wrapper is identical in all of them.
  */
 
-import type { SinwanComponent, SinwanElement } from "../types.ts";
+import type { SinwanComponent, SinwanElement, SinwanNode } from "../types.ts";
+import { isComputed } from "../reactivity/computed.ts";
+import { isSignal } from "../reactivity/signal.ts";
+import { devWarn } from "../dev/warn.ts";
+import { createLiveProps } from "./live-props.ts";
+import { getCurrentInstance, shareTreeIds } from "./instance.ts";
 
 /** Sentinel tag used for island elements — recognised by every renderer. */
 export const ISLAND_TAG = Symbol("sinwan.island");
@@ -27,10 +32,42 @@ export const ISLAND_ATTR = "data-sinwan-island";
 /** Attribute carrying the JSON-encoded props for an island. */
 export const ISLAND_PROPS_ATTR = "data-sinwan-island-props";
 
+/**
+ * The island's position in the server's component tree, so `useId` inside it
+ * gives the same ids when `hydrateIslands` hydrates it as its own root.
+ */
+export const ISLAND_PATH_ATTR = "data-sinwan-island-path";
+
+/** Island wrappers already hydrated (by `hydrate` or `hydrateIslands`). */
+const hydratedIslands = new WeakSet<Element>();
+
+/** Remember that `element` (an island wrapper) is hydrated. */
+export function markIslandHydrated(element: Element): void {
+  hydratedIslands.add(element);
+}
+
+/** Whether `element` (an island wrapper) is already hydrated. */
+export function isIslandHydrated(element: Element): boolean {
+  return hydratedIslands.has(element);
+}
+
+/** The island's props as JSON, with a clear error when they cannot be serialized. */
+export function islandPropsJson(meta: IslandMeta, props: Record<string, unknown>): string {
+  try {
+    return meta.serializeProps(props);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(`island(${meta.name}): failed to serialise props — ${message}`);
+  }
+}
+
 let autoId = 0;
 
 export interface IslandOptions {
-  /** Public name used to look the component up at hydration time. */
+  /**
+   * Public name used to look the component up at hydration time. Default:
+   * the component's display name (`cc(function Counter() {...})` → "Counter").
+   */
   name?: string;
   /** HTML tag emitted around the island. Defaults to `"div"`. */
   tag?: string;
@@ -77,7 +114,7 @@ export function island<P extends Record<string, unknown> = {}>(
 
   const meta: IslandMeta = {
     component,
-    name: options.name ?? component.name ?? `island_${++autoId}`,
+    name: options.name ?? defaultIslandName(component),
     tag: options.tag ?? "div",
     serializeProps: options.serializeProps ?? defaultSerialize,
   };
@@ -86,11 +123,16 @@ export function island<P extends Record<string, unknown> = {}>(
     // Strip framework-injected `children` from the serialised props — they
     // are already rendered into the island's hydration markers and would
     // explode `JSON.stringify` if they contained JSX.
+    //
+    // Reactive props arrive as getters (`start={count.value}` is passed as
+    // `() => count.value`): read them through the live-props view, as `cc`
+    // does, so the current value is serialised instead of a dropped function.
     const cleanProps: Record<string, unknown> = {};
     if (props) {
+      const live = createLiveProps(props as Record<string, unknown>);
       for (const key of Object.keys(props)) {
         if (key === "children") continue;
-        cleanProps[key] = (props as Record<string, unknown>)[key];
+        cleanProps[key] = serializableValue(live[key]);
       }
     }
 
@@ -123,6 +165,34 @@ export function isIslandElement(value: unknown): value is IslandElement {
   );
 }
 
+const UNNAMED = new Set(["", "component", "AnonymousComponent"]);
+
+/**
+ * The name an island is registered under when `options.name` is omitted:
+ * the `cc` display name, else the function name. `cc` returns a function
+ * named "component", so `component.name` alone would give every `cc` island
+ * the same name.
+ */
+function defaultIslandName(component: SinwanComponent<any>): string {
+  const display: unknown = Reflect.get(component, "_displayName");
+  if (typeof display === "string" && !UNNAMED.has(display)) return display;
+  if (!UNNAMED.has(component.name)) return component.name;
+  const name = `island_${++autoId}`;
+  if (typeof __DEV__ !== "undefined" && __DEV__) {
+    devWarn(
+      "SW209",
+      `island() got an anonymous component and named it "${name}", which the client registry cannot know. Pass { name }, or define the component with a named function: cc(function Counter() {...}).`,
+    );
+  }
+  return name;
+}
+
+/** A Signal or Computed prop is serialised as its current value. */
+function serializableValue(value: unknown): unknown {
+  if (isSignal(value) || isComputed(value)) return value.peek();
+  return value;
+}
+
 function defaultSerialize(props: unknown): string {
   return JSON.stringify(props ?? {});
 }
@@ -140,4 +210,46 @@ export function escapeIslandPropsJson(json: string): string {
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029")
     .replace(/\0/g, "");
+}
+
+/**
+ * An island's root on the client: its own app, so it sees no `provide()`
+ * from the page (as on the server), and invisible to `useId` numbering so
+ * the island's ids match the server's.
+ */
+function IslandRoot(props: { island: IslandElement }): SinwanNode {
+  const instance = getCurrentInstance();
+  if (instance) {
+    instance.provides = Object.create(null);
+    if (instance.parent) shareTreeIds(instance, instance.parent);
+  }
+  const { __island, __props } = props.island.props;
+  return { tag: __island.component, props: __props, children: [] };
+}
+
+/**
+ * The wrapper element of an island (`<div data-sinwan-island=… >`) around its
+ * component, as the server renders it. `mount` renders it; `hydrate` adopts
+ * the server's wrapper. Either way the wrapper is marked as live, so
+ * `hydrateIslands` leaves it alone.
+ */
+export function islandWrapperElement(island: IslandElement): SinwanElement {
+  const { __island, __props } = island.props;
+  const attrs: Record<string, unknown> = {
+    [ISLAND_ATTR]: __island.name,
+    ref: (el: Element | null) => {
+      if (el) markIslandHydrated(el);
+    },
+  };
+  try {
+    attrs[ISLAND_PROPS_ATTR] = islandPropsJson(__island, __props);
+  } catch {
+    // Props that do not serialize only matter to hydrateIslands on the server's HTML.
+  }
+  const root: SinwanElement = {
+    tag: IslandRoot as unknown as SinwanElement["tag"],
+    props: { island },
+    children: [],
+  };
+  return { tag: __island.tag, props: { ...attrs, children: root }, children: [root] };
 }

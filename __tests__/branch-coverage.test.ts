@@ -53,15 +53,16 @@ describe("SinwanEventBus namespace patterns", () => {
     expect(seen).toEqual(["user:login=a"]);
   });
 
-  it("clear(event) also drops the namespace patterns that match it", () => {
+  it("clear(event) removes that event's listeners only; namespace patterns stay", () => {
     const bus = new SinwanEventBus();
     const seen: string[] = [];
+    bus.on("user:login", () => seen.push("direct"));
     bus.onNamespace("user:*", () => seen.push("wildcard"));
     bus.onNamespace("admin:*", () => seen.push("admin"));
     bus.clear("user:login");
     bus.emit("user:login");
     bus.emit("admin:login");
-    expect(seen).toEqual(["admin"]);
+    expect(seen).toEqual(["wildcard", "admin"]);
   });
 });
 

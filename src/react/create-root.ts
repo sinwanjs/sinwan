@@ -21,6 +21,7 @@ import {
   registerRefreshRoot,
   resolveLatestComponent,
 } from "../hmr/component-registry.ts";
+import type { RootErrorHandlers } from "../component/instance.ts";
 
 export interface Root {
   render(children: ReactNode | SinwanComponent<any>): void;
@@ -28,19 +29,73 @@ export interface Root {
 }
 
 export interface CreateRootOptions {
+  /** Prefix for `useId` values (`hydrateRoot`: the server's). */
   identifierPrefix?: string;
+  /**
+   * An error no `onError` or `ErrorBoundary` handled. Replaces the default
+   * `[Sinwan] Unhandled component error` log.
+   */
   onUncaughtError?: (
     error: unknown,
     errorInfo?: { componentStack?: string },
   ) => void;
+  /** An error an `ErrorBoundary` (or an `onError` handler) caught. */
   onCaughtError?: (
     error: unknown,
     errorInfo?: { componentStack?: string },
   ) => void;
+  /**
+   * Hydration found server HTML that did not match and rendered that part
+   * again (`hydrateRoot`).
+   */
   onRecoverableError?: (
     error: unknown,
     errorInfo?: { componentStack?: string },
   ) => void;
+}
+
+/** The root error options as the renderer's error handlers. */
+export function rootErrorHandlers(options?: CreateRootOptions): RootErrorHandlers | undefined {
+  if (!options?.onUncaughtError && !options?.onCaughtError && !options?.onRecoverableError) {
+    return undefined;
+  }
+  return {
+    uncaught: options.onUncaughtError,
+    caught: options.onCaughtError,
+    recoverable: options.onRecoverableError,
+  };
+}
+
+/** The component a `render` argument stands for: a component, or a JSX element's component. */
+export function rootComponentOf(children: unknown): Function | null {
+  if (typeof children === "function") return children;
+  if (children && typeof children === "object" && "tag" in children) {
+    const tag = (children as { tag: unknown }).tag;
+    if (typeof tag === "function") return tag;
+  }
+  return null;
+}
+
+/** Names that do not identify a component. */
+const GENERIC_NAMES = new Set(["", "anonymous", "component", "AnonymousComponent", "Root", "HydratedRoot"]);
+
+function componentName(component: Function): string {
+  return (component as { _displayName?: string })._displayName || component.name || "";
+}
+
+/**
+ * Whether the next root component is a new version of the previous one, so
+ * a development `render` keeps its state (Fast Refresh): the same function,
+ * its hot-swapped replacement, or a function with the same name (a module
+ * evaluated again). Any other component is mounted fresh.
+ */
+export function isSameRootComponent(prev: Function | null, next: Function | null): boolean {
+  if (!prev || !next) return false;
+  if (prev === next) return true;
+  const latest = resolveLatestComponent(prev);
+  if (latest === next || latest === resolveLatestComponent(next)) return true;
+  const name = componentName(prev);
+  return !GENERIC_NAMES.has(name) && name === componentName(next);
 }
 
 /**
@@ -80,6 +135,8 @@ export function createRoot(
 
   let app: AppInstance | null = null;
   let unmounted = false;
+  let current: Function | null = null;
+  const errors = rootErrorHandlers(options);
 
   // DEV only: register a Fast Refresh re-render for this root so per-component
   // HMR edits (injected by the Vite/Bun plugin) can re-run the tree in place,
@@ -101,13 +158,22 @@ export function createRoot(
         throw new Error("[sinwan/react] Cannot update an unmounted root.");
       }
 
-      const cmp = toComponent(children);
+      const cmp = toComponent(children, "Root");
+      const previous = current;
+      current = rootComponentOf(children);
 
-      // HMR fast path (DEV only): if a root is already mounted, hot-swap the
-      // component function on the existing ComponentInstance to preserve
-      // hook_slots / signal_slots (state). Dead-code-eliminated in production,
-      // where render() keeps its original unmount + remount behaviour.
-      if (typeof __DEV__ !== "undefined" && __DEV__ && app && app._instance) {
+      // HMR fast path (DEV only): rendering a new version of the mounted
+      // root component hot-swaps it on the existing ComponentInstance to
+      // keep hook_slots / signal_slots (state). Another component is mounted
+      // fresh. Dead-code-eliminated in production, where render() always
+      // unmounts and mounts.
+      if (
+        typeof __DEV__ !== "undefined" &&
+        __DEV__ &&
+        app &&
+        app._instance &&
+        isSameRootComponent(previous, current)
+      ) {
         const swapped = hotSwapRootInstance(app._instance, cmp, container);
         if (swapped) {
           app.root = app._instance.element!;
@@ -121,6 +187,7 @@ export function createRoot(
       }
       app = mount(cmp, container, undefined, {
         identifierPrefix: options?.identifierPrefix,
+        errors,
       });
     },
     unmount() {
@@ -339,15 +406,16 @@ export function hotSwapRootInstance(
   }
 }
 
-function toComponent(
+/** A `render` argument as a root component: a component as is, JSX wrapped in one named `name`. */
+export function toComponent(
   children: ReactNode | SinwanComponent<any>,
+  name: string,
 ): SinwanComponent<{}> {
   if (typeof children === "function") {
     return children as SinwanComponent<{}>;
   }
-  const cmp: SinwanComponent<{}> = (() =>
-    children as unknown as SinwanElement) as SinwanComponent<{}>;
+  const cmp: SinwanComponent<{}> = () => children as SinwanNode;
   cmp._SinwanComponent = true;
-  cmp._displayName = "Root";
+  cmp._displayName = name;
   return cmp;
 }

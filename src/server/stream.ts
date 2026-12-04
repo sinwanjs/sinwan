@@ -1,22 +1,25 @@
 /**
  * SinwanJS View Module — Streaming SSR
  *
- * Progressive HTML streaming using Bun's native ReadableStream.
- * Streams chunks as they resolve without waiting for full tree.
+ * Progressive HTML streaming using a `ReadableStream`. Each piece is written
+ * as soon as it is known, in document order: an element's open tag, its
+ * children, its close tag; a compiled template's static HTML up to each
+ * child slot, then the slot. Async components and `useFetch` requests are
+ * awaited where they stand, after everything before them has been sent. The
+ * bytes are the same as the string renderers' (`renderToString`,
+ * `renderToHydratableString`).
  */
 
+import { propsHtmlContent } from "../common/html-content.ts";
 import type { SinwanNode, SinwanElement, SinwanComponent } from "../types.ts";
-import { HtmlEscapedString, escapeHtml } from "../common/escaper.ts";
-import { renderServerAttribute } from "./attribute-utils.ts";
-import { isSignal } from "../reactivity/signal.ts";
-import { isComputed } from "../reactivity/computed.ts";
-import { isEventProp, toEventName } from "../renderer/events.ts";
+import { HtmlEscapedString } from "../common/escaper.ts";
 import {
   Dynamic,
   ErrorBoundary,
   For,
   Index,
   Key,
+  Match,
   Portal,
   Switch,
   Show,
@@ -50,85 +53,117 @@ import { resolveSwitchRenderNode } from "../control-flow/components/switch/ssr.t
 import { resolveViewTransitionRenderNode } from "../control-flow/components/view-transition/ssr.ts";
 import { streamVirtualHtml } from "../control-flow/components/virtual/ssr.ts";
 import { resolveVisibleRenderNode } from "../control-flow/components/visible/ssr.ts";
+import type { ComponentInstance } from "../component/instance.ts";
 import {
-  createComponentInstance,
-  getCurrentInstance,
-  setCurrentInstance,
-} from "../component/instance.ts";
-import { DEFAULT_HYDRATION_ADAPTER as adapter } from "../hydration/markers.ts";
+  DEFAULT_HYDRATION_ADAPTER as adapter,
+  ASYNC_MARKER_CLOSE,
+  ASYNC_MARKER_OPEN,
+  SUSPENDED_MARKER_CLOSE,
+  suspendedMarkerOpen,
+} from "../hydration/markers.ts";
+import { ISLAND_TAG, isIslandElement, type IslandElement } from "../component/island.ts";
 import {
-  ISLAND_TAG,
-  ISLAND_ATTR,
-  ISLAND_PROPS_ATTR,
-  isIslandElement,
-  escapeIslandPropsJson,
-  type IslandElement,
-} from "../component/island.ts";
-import { renderToHydratableString as renderHydratableComponent } from "./hydration-markers.ts";
-import { resolve } from "../reactivity/index.ts";
+  createMarkerCounters,
+  renderHydratableAttributes,
+  renderIslandHtml,
+  renderNodeH,
+  renderServerTemplateChild,
+  splitServerTemplate,
+  type HydrationContext,
+  type HydrationMarkerCounters,
+} from "./hydration-markers.ts";
+import {
+  VOID_ELEMENTS,
+  renderAttributes,
+  renderNodeS,
+  staticTemplateChild,
+} from "./renderer.ts";
+import { isServerTemplateResult } from "../renderer/template-identity.ts";
+import { HEAD_ELEMENT_PROP } from "../common/element-markers.ts";
+import type { TemplateDef } from "../renderer/template-protocol.ts";
+import {
+  createServerHost,
+  createServerRender,
+  finishServerRender,
+  runServerComponent,
+  type ServerRender,
+  type ServerRenderOptions,
+} from "./component.ts";
 
-const STATE_GETTER_MARKER = Symbol.for("sinwan.state_getter");
-
+/** Where a stream is: the owning component, the render, its marker counters (`null`: static HTML) and its writer. */
 export interface HydratableStreamContext {
-  componentIndex: number;
-  textIndex: number;
-  eventIndex: number;
+  owner: ComponentInstance;
+  render: ServerRender;
+  markers: HydrationMarkerCounters | null;
+  write: (html: string) => void;
+  /** Called when the stream reaches a `<Suspense>` boundary (the end of React's "shell"). */
+  onBoundary?: () => void;
 }
 
-function createHydratableStreamContext(): HydratableStreamContext {
-  return { componentIndex: 0, textIndex: 0, eventIndex: 0 };
+const ASYNC_OPEN = `<!--${ASYNC_MARKER_OPEN}-->`;
+const ASYNC_CLOSE = `<!--${ASYNC_MARKER_CLOSE}-->`;
+const SUSPENDED_CLOSE = `<!--${SUSPENDED_MARKER_CLOSE}-->`;
+
+/** The open suspended marker of a component (hydratable streams). */
+function suspendedOpen(instance: ComponentInstance): string {
+  return instance.idPath === undefined ? "" : `<!--${suspendedMarkerOpen(instance.idPath)}-->`;
 }
 
 function ssrReset(): void {
   void 0;
 }
 
-function hydrationHostComponent(): null {
-  return null;
-}
-
-// Void elements that don't have closing tags
-const VOID_ELEMENTS = new Set([
-  "area",
-  "base",
-  "br",
-  "col",
-  "embed",
-  "hr",
-  "img",
-  "input",
-  "link",
-  "meta",
-  "param",
-  "source",
-  "track",
-  "wbr",
-]);
+/** Thrown into the render when the reader cancels the stream. */
+class StreamCancelled extends Error {}
 
 /**
- * Stream a page to a ReadableStream.
+ * A stream that runs `run` with a fresh server render; the render is torn
+ * down when the stream ends, fails or is cancelled.
+ */
+export function renderStream(
+  options: ServerRenderOptions | undefined,
+  run: (render: ServerRender, write: (html: string) => void) => Promise<void>,
+): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let cancelled = false;
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const render = createServerRender(options);
+      const write = (html: string) => {
+        if (cancelled) throw new StreamCancelled("stream cancelled");
+        if (html) controller.enqueue(encoder.encode(html));
+      };
+      try {
+        await run(render, write);
+        controller.close();
+      } catch (error) {
+        if (!cancelled) controller.error(error);
+      } finally {
+        finishServerRender(render);
+      }
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+}
+
+/**
+ * Stream a page component without hydration markers.
  */
 export function streamPage<D extends object = {}>(
   page: SinwanComponent<D>,
   data: D,
+  options?: ServerRenderOptions,
 ): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-
-  return new ReadableStream({
-    async start(controller) {
-      try {
-        // Resolve the page component
-        const element = await page(data);
-
-        // Stream the element tree
-        await streamNode(element, controller, encoder);
-
-        // Close the stream
-        controller.close();
-      } catch (error) {
-        controller.error(error);
-      }
-    },
+  return renderStream(options, async (render, write) => {
+    const { instance, result } = await runServerComponent(
+      page,
+      data as Record<string, unknown>,
+      null,
+      render,
+    );
+    await streamComponentResult(result, { owner: instance, render, markers: null, write });
   });
 }
 
@@ -138,161 +173,207 @@ export function streamPage<D extends object = {}>(
 export function streamHydratablePage(
   component: SinwanComponent<any>,
   props?: Record<string, unknown>,
-  options?: { identifierPrefix?: string },
+  options?: ServerRenderOptions,
 ): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-  const ctx = createHydratableStreamContext();
-  const prefix = options?.identifierPrefix ?? "";
-
-  return new ReadableStream({
-    async start(controller) {
-      try {
-        await streamHydratableComponent(
-          component,
-          props ?? {},
-          controller,
-          encoder,
-          ctx,
-          true,
-          prefix,
-        );
-        controller.close();
-      } catch (error) {
-        controller.error(error);
-      }
-    },
+  return renderStream(options, async (render, write) => {
+    await streamHydratableComponentInto(component, props ?? {}, render, write);
   });
 }
 
+/** `streamHydratablePage` into an existing render and writer (used by `streamShell`). */
+export async function streamHydratableComponentInto(
+  component: SinwanComponent<any>,
+  props: Record<string, unknown>,
+  render: ServerRender,
+  write: (html: string) => void,
+): Promise<void> {
+  const { instance, result, suspended } = await runServerComponent(component, props, null, render);
+  if (suspended) write(suspendedOpen(instance));
+  await streamComponentResult(result, {
+    owner: instance,
+    render,
+    markers: createMarkerCounters(),
+    write,
+  });
+  if (suspended) write(SUSPENDED_CLOSE);
+}
+
 /**
- * Stream a raw node tree with hydration markers.
+ * Stream a raw node tree with hydration markers, under a hidden root instance.
  */
 export function streamHydratableNode(
   node: SinwanNode,
-  options?: { identifierPrefix?: string },
+  options?: ServerRenderOptions,
+  hooks?: { onBoundary?: () => void },
 ): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-  const ctx = createHydratableStreamContext();
-  const prefix = options?.identifierPrefix ?? "";
-
-  return new ReadableStream({
-    async start(controller) {
-      try {
-        // Create a temporary root instance so useId works correctly even when
-        // the rendered tree is a plain function component, and so child
-        // components inherit an identifierPrefix.
-        const dummy = createComponentInstance(
-          hydrationHostComponent as unknown as SinwanComponent<any>,
-          {},
-          null,
-        );
-        dummy.identifierPrefix = prefix;
-        hydrationHostComponent();
-        const prev = setCurrentInstance(dummy);
-        try {
-          await streamHydratableNodeToController(
-            node,
-            controller,
-            encoder,
-            ctx,
-          );
-        } finally {
-          setCurrentInstance(prev);
-        }
-        controller.close();
-      } catch (error) {
-        controller.error(error);
-      }
-    },
+  return renderStream(options, async (render, write) => {
+    await streamNodeTo(node, {
+      owner: createServerHost(render),
+      render,
+      markers: createMarkerCounters(),
+      write,
+      onBoundary: hooks?.onBoundary,
+    });
   });
 }
 
-/**
- * Stream a node tree to a controller.
- */
-async function streamNode(
+// ─── Writer ────────────────────────────────────────────────
+
+/** Render a node to a string with the matching string renderer. */
+function renderToHtml(node: SinwanNode, scope: HydratableStreamContext): Promise<string> {
+  if (scope.markers) {
+    const ctx: HydrationContext = { markers: scope.markers, owner: scope.owner, render: scope.render };
+    return renderNodeH(node, ctx);
+  }
+  return renderNodeS(node, { owner: scope.owner, render: scope.render });
+}
+
+function isElementNode(node: unknown): node is SinwanElement {
+  return (
+    node != null &&
+    typeof node === "object" &&
+    !Array.isArray(node) &&
+    !(node instanceof HtmlEscapedString) &&
+    "tag" in node
+  );
+}
+
+async function streamNodeTo(
   node: SinwanNode,
-  controller: ReadableStreamDefaultController<Uint8Array>,
-  encoder: TextEncoder,
+  scope: HydratableStreamContext,
+  isComponentRoot = false,
 ): Promise<void> {
-  // Handle null/undefined/boolean
-  if (node == null || typeof node === "boolean") {
-    return;
-  }
+  if (node == null || typeof node === "boolean") return;
 
-  // Handle strings (escape them)
-  if (typeof node === "string") {
-    controller.enqueue(encoder.encode(escapeHtml(node)));
-    return;
-  }
-
-  // Handle numbers
-  if (typeof node === "number") {
-    controller.enqueue(encoder.encode(String(node)));
-    return;
-  }
-
-  // Handle pre-escaped HTML
-  if (node instanceof HtmlEscapedString) {
-    controller.enqueue(encoder.encode(node.value));
-    return;
-  }
-
-  // Handle reactive containers — stream the escaped current value
-  if (isSignal(node) || isComputed(node)) {
-    controller.enqueue(encoder.encode(escapeHtml(String((node as any).value))));
-    return;
-  }
-
-  // Handle React-compatible state getters (useState / useReducer)
-  if (typeof node === "function" && (node as any)[STATE_GETTER_MARKER]) {
-    controller.enqueue(encoder.encode(escapeHtml(String((node as any)()))));
-    return;
-  }
-
-  // Plain function getter (0-arity) — resolve and stream as text
-  if (typeof node === "function" && (node as any).length === 0) {
-    controller.enqueue(encoder.encode(escapeHtml(String((node as any)()))));
-    return;
-  }
-
-  // Handle arrays - stream each child
   if (Array.isArray(node)) {
-    for (const child of node) {
-      await streamNode(child, controller, encoder);
-    }
+    for (const child of node) await streamNodeTo(child, scope);
     return;
   }
 
-  // Handle async nodes (Promise<SinwanNode>)
   if (node instanceof Promise) {
-    const resolved = await Promise.resolve(node as unknown);
-    await streamNode(resolved as SinwanNode, controller, encoder);
+    const resolved = (await node) as SinwanNode;
+    if (scope.markers) scope.write(ASYNC_OPEN);
+    await streamNodeTo(resolved, scope);
+    if (scope.markers) scope.write(ASYNC_CLOSE);
     return;
   }
 
-  // Handle elements
-  await streamElement(node as SinwanElement, controller, encoder);
+  if (isServerTemplateResult(node)) {
+    await streamTemplate(node.def, node.dynamics, scope);
+    return;
+  }
+
+  if (isElementNode(node)) {
+    await streamHydratableElement(node, scope, isComponentRoot);
+    return;
+  }
+
+  // Text, signals, getters, trusted HTML, binding descriptors.
+  scope.write(await renderToHtml(node, scope));
+}
+
+/** What a component returned: its root element gets the component marker. */
+async function streamComponentResult(
+  result: unknown,
+  scope: HydratableStreamContext,
+): Promise<void> {
+  if (result instanceof Promise) {
+    const resolved: unknown = await result;
+    if (scope.markers) scope.write(ASYNC_OPEN);
+    await streamComponentResult(resolved, scope);
+    if (scope.markers) scope.write(ASYNC_CLOSE);
+    return;
+  }
+  if (isElementNode(result)) {
+    await streamHydratableElement(result, scope, true);
+    return;
+  }
+  await streamNodeTo(result as SinwanNode, scope);
+}
+
+/** A compiled template: static HTML up to each child slot, then the slot. */
+async function streamTemplate(
+  def: TemplateDef,
+  dynamics: unknown[],
+  scope: HydratableStreamContext,
+): Promise<void> {
+  const markers = scope.markers;
+  const pieces = splitServerTemplate(
+    def,
+    dynamics,
+    markers
+      ? (eventName) => ` ${adapter.eventAttr}="${eventName}:${markers.eventIndex++}"`
+      : () => "",
+  );
+  scope.write(pieces.html[0]!);
+  for (let i = 0; i < pieces.values.length; i++) {
+    await streamTemplateChild(pieces.values[i], scope);
+    scope.write(pieces.html[i + 1]!);
+  }
+}
+
+async function streamTemplateChild(value: unknown, scope: HydratableStreamContext): Promise<void> {
+  const node = scope.markers ? value : staticTemplateChild(value);
+  if (
+    Array.isArray(node) ||
+    node instanceof Promise ||
+    isServerTemplateResult(node) ||
+    isElementNode(node)
+  ) {
+    await streamNodeTo(node as SinwanNode, scope);
+    return;
+  }
+  if (scope.markers) {
+    scope.write(
+      await renderServerTemplateChild(value, {
+        markers: scope.markers,
+        owner: scope.owner,
+        render: scope.render,
+      }),
+    );
+    return;
+  }
+  scope.write(await renderToHtml(node as SinwanNode, scope));
+}
+
+/** A resolved control-flow node: a single element keeps the component-root flag. */
+function streamResolved(
+  node: SinwanNode,
+  scope: HydratableStreamContext,
+  isComponentRoot: boolean,
+): Promise<void> {
+  return streamNodeTo(node, scope, isComponentRoot && isElementNode(node));
 }
 
 /**
- * Stream an element to the controller.
+ * Stream an element: islands, control flow, components and intrinsic
+ * elements (open tag, children, close tag).
  */
-async function streamElement(
+export async function streamHydratableElement(
   element: SinwanElement,
-  controller: ReadableStreamDefaultController<Uint8Array>,
-  encoder: TextEncoder,
+  scope: HydratableStreamContext,
+  isComponentRoot: boolean,
 ): Promise<void> {
   const { tag, props, children } = element;
+  const hydratable = scope.markers !== null;
 
   if (tag === ISLAND_TAG || isIslandElement(element)) {
-    await streamIsland(element as IslandElement, controller, encoder);
+    scope.write(await renderIslandHtml(element as IslandElement, scope.owner, scope.render));
     return;
   }
 
   if (tag === "") {
+    if (!hydratable || !isComponentRoot) {
+      await streamNodeTo(children, scope);
+      return;
+    }
+    // The first intrinsic element of a component's fragment gets the marker.
+    let rootMarked = false;
     for (const child of children) {
-      await streamNode(child, controller, encoder);
+      const isRoot =
+        !rootMarked && isElementNode(child) && typeof child.tag === "string";
+      if (isRoot) rootMarked = true;
+      await streamNodeTo(child, scope, isRoot);
     }
     return;
   }
@@ -306,647 +387,129 @@ async function streamElement(
     tag === Dynamic ||
     tag === Portal ||
     tag === ErrorBoundary ||
-    tag === Virtual
+    tag === Virtual ||
+    tag === Match
   ) {
-    await streamElement((tag as Function)(props), controller, encoder);
+    await streamHydratableElement((tag as Function)(props), scope, isComponentRoot);
     return;
   }
 
   if (tag === Visible) {
-    await streamElement(resolveVisibleRenderNode(element), controller, encoder);
+    await streamHydratableElement(resolveVisibleRenderNode(element), scope, isComponentRoot);
     return;
   }
 
   if (isShowElement(element)) {
-    await streamNode(resolveShowRenderNode(element), controller, encoder);
+    await streamResolved(resolveShowRenderNode(element), scope, isComponentRoot);
     return;
   }
 
   if (isForElement(element)) {
-    for (const node of resolveForRenderNodes(element)) {
-      await streamNode(node, controller, encoder);
-    }
+    for (const node of resolveForRenderNodes(element)) await streamNodeTo(node, scope);
     return;
   }
 
   if (isSwitchElement(element)) {
-    await streamNode(resolveSwitchRenderNode(element), controller, encoder);
+    await streamResolved(resolveSwitchRenderNode(element), scope, isComponentRoot);
     return;
   }
 
   if (isMatchElement(element)) {
-    await streamNode(resolveMatchRenderNode(element), controller, encoder);
+    await streamResolved(resolveMatchRenderNode(element), scope, isComponentRoot);
     return;
   }
 
   if (isIndexElement(element)) {
-    for (const node of resolveIndexRenderNodes(element)) {
-      await streamNode(node, controller, encoder);
-    }
+    for (const node of resolveIndexRenderNodes(element)) await streamNodeTo(node, scope);
     return;
   }
 
   if (isKeyElement(element)) {
-    await streamNode(resolveKeyRenderNode(element), controller, encoder);
+    await streamResolved(resolveKeyRenderNode(element), scope, isComponentRoot);
     return;
   }
 
   if (isDynamicElement(element)) {
     const dynamic = renderDynamicElement(element);
-    if (dynamic) {
-      await streamElement(dynamic, controller, encoder);
-    }
+    if (dynamic) await streamHydratableElement(dynamic, scope, isComponentRoot);
     return;
   }
 
   if (isPortalElement(element)) {
-    enqueue(controller, encoder, renderPortalElement(element));
+    scope.write(renderPortalElement(element));
     return;
   }
 
   if (isErrorBoundaryElement(element)) {
-    await renderErrorBoundaryNode(element, ssrReset, (node) =>
-      streamNode(node, controller, encoder),
+    // Rendered whole before it is sent: a child that throws halfway must not
+    // leave its first half in the response next to the fallback.
+    scope.write(
+      await renderErrorBoundaryNode(element, ssrReset, (node) => renderToHtml(node, scope)),
     );
     return;
   }
 
   if (isVirtualElement(element)) {
-    await streamVirtualHtml(
-      element,
-      (html) => enqueue(controller, encoder, html),
-      (node) => streamNode(node, controller, encoder),
-    );
+    await streamVirtualHtml(element, scope.write, (node) => streamNodeTo(node, scope));
     return;
   }
 
   if (isSuspenseElement(element)) {
-    await streamNode(resolveSuspenseRenderNode(element), controller, encoder);
+    scope.onBoundary?.();
+    await streamNodeTo(resolveSuspenseRenderNode(element), scope);
     return;
   }
 
   if (isViewTransitionElement(element)) {
-    await streamNode(
-      resolveViewTransitionRenderNode(element),
-      controller,
-      encoder,
-    );
+    await streamResolved(resolveViewTransitionRenderNode(element), scope, isComponentRoot);
     return;
   }
 
   if (isActivityElement(element)) {
-    await streamElement(
-      renderActivityElement(element),
-      controller,
-      encoder,
-    );
-    return;
-  }
-
-  // Handle functional components
-  if (typeof tag === "function") {
-    const result = await tag(props);
-    await streamNode(result, controller, encoder);
-    return;
-  }
-
-  // Handle intrinsic HTML elements
-  if (typeof tag === "string") {
-    await streamIntrinsicElement(tag, props, children, controller, encoder);
-    return;
-  }
-
-  // Fallback
-  await streamNode(children, controller, encoder);
-}
-
-/**
- * Stream an intrinsic HTML element.
- */
-async function streamIntrinsicElement(
-  tag: string,
-  props: Record<string, unknown>,
-  children: SinwanNode[],
-  controller: ReadableStreamDefaultController<Uint8Array>,
-  encoder: TextEncoder,
-): Promise<void> {
-  const attrs = renderAttributes(props);
-
-  // Check for dangerous inner HTML
-  const dangerous = props.dangerouslySetInnerHTML as
-    | { __html?: string }
-    | undefined;
-
-  // Void elements have no children and no closing tag
-  if (VOID_ELEMENTS.has(tag)) {
-    const html = attrs ? `<${tag}${attrs}>` : `<${tag}>`;
-    controller.enqueue(encoder.encode(html));
-    return;
-  }
-
-  // Opening tag
-  const openTag = attrs ? `<${tag}${attrs}>` : `<${tag}>`;
-  controller.enqueue(encoder.encode(openTag));
-
-  // Children or dangerous HTML
-  if (dangerous && typeof dangerous.__html === "string") {
-    controller.enqueue(encoder.encode(dangerous.__html));
-  } else {
-    await streamNode(children, controller, encoder);
-  }
-
-  // Closing tag
-  controller.enqueue(encoder.encode(`</${tag}>`));
-}
-
-/**
- * Render HTML attributes from props.
- */
-function renderAttributes(props: Record<string, unknown>): string {
-  let attrs = "";
-
-  for (const [key, value] of Object.entries(props)) {
-    if (
-      key === "children" ||
-      key === "key" ||
-      key === "ref" ||
-      key === "dangerouslySetInnerHTML" ||
-      isEventProp(key)
-    ) {
-      continue;
-    }
-
-    const resolvedValue = resolve(value);
-    if (resolvedValue == null) continue;
-
-    attrs += renderServerAttribute(key, resolvedValue);
-  }
-
-  return attrs;
-}
-
-async function streamHydratableNodeToController(
-  node: SinwanNode,
-  controller: ReadableStreamDefaultController<Uint8Array>,
-  encoder: TextEncoder,
-  ctx: HydratableStreamContext,
-  isComponentRoot = false,
-): Promise<void> {
-  if (node == null || typeof node === "boolean") {
-    return;
-  }
-
-  if (typeof node === "string") {
-    enqueue(controller, encoder, escapeHtml(node));
-    return;
-  }
-
-  if (typeof node === "number") {
-    enqueue(controller, encoder, String(node));
-    return;
-  }
-
-  if (node instanceof HtmlEscapedString) {
-    enqueue(controller, encoder, node.value);
-    return;
-  }
-
-  if (isSignal(node) || isComputed(node)) {
-    const idx = ctx.textIndex++;
-    enqueue(
-      controller,
-      encoder,
-      `${adapter.emitTextOpenMarker(idx)}${escapeHtml(String((node as any).value))}${adapter.emitTextCloseMarker()}`,
-    );
-    return;
-  }
-
-  if (typeof node === "function" && (node as any)[STATE_GETTER_MARKER]) {
-    const idx = ctx.textIndex++;
-    enqueue(
-      controller,
-      encoder,
-      `${adapter.emitTextOpenMarker(idx)}${escapeHtml(String((node as any)()))}${adapter.emitTextCloseMarker()}`,
-    );
-    return;
-  }
-
-  // Plain function getter (0-arity) — resolve and stream as text
-  if (typeof node === "function" && (node as any).length === 0) {
-    const idx = ctx.textIndex++;
-    enqueue(
-      controller,
-      encoder,
-      `${adapter.emitTextOpenMarker(idx)}${escapeHtml(String((node as any)()))}${adapter.emitTextCloseMarker()}`,
-    );
-    return;
-  }
-
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      await streamHydratableNodeToController(child, controller, encoder, ctx);
-    }
-    return;
-  }
-
-  if (node instanceof Promise) {
-    const resolved = await Promise.resolve(node as unknown);
-    await streamHydratableNodeToController(
-      resolved as SinwanNode,
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
-    return;
-  }
-
-  await streamHydratableElement(
-    node as SinwanElement,
-    controller,
-    encoder,
-    ctx,
-    isComponentRoot,
-  );
-}
-
-export async function streamHydratableElement(
-  element: SinwanElement,
-  controller: ReadableStreamDefaultController<Uint8Array>,
-  encoder: TextEncoder,
-  ctx: HydratableStreamContext,
-  isComponentRoot: boolean,
-): Promise<void> {
-  const { tag, props, children } = element;
-
-  if (tag === ISLAND_TAG || isIslandElement(element)) {
-    await streamIsland(element as IslandElement, controller, encoder);
-    return;
-  }
-
-  if (tag === "") {
-    let rootMarked = false;
-    for (const child of children) {
-      const isRoot =
-        isComponentRoot &&
-        !rootMarked &&
-        child != null &&
-        typeof child === "object" &&
-        "tag" in child &&
-        typeof (child as SinwanElement).tag === "string";
-      if (isRoot) rootMarked = true;
-      if (child != null && typeof child === "object" && "tag" in child) {
-        await streamHydratableElement(
-          child as SinwanElement,
-          controller,
-          encoder,
-          ctx,
-          isRoot,
-        );
-      } else {
-        await streamHydratableNodeToController(child, controller, encoder, ctx);
-      }
-    }
-    return;
-  }
-
-  if (
-    tag === Show ||
-    tag === For ||
-    tag === Switch ||
-    tag === Index ||
-    tag === Key ||
-    tag === Dynamic ||
-    tag === Portal ||
-    tag === ErrorBoundary
-  ) {
-    await streamHydratableElement(
-      (tag as Function)(props),
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
-    return;
-  }
-
-  if (tag === Visible) {
-    await streamHydratableElement(
-      resolveVisibleRenderNode(element),
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
-    return;
-  }
-
-  if (isShowElement(element)) {
-    await streamHydratableNodeToController(
-      resolveShowRenderNode(element),
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
-    return;
-  }
-
-  if (isForElement(element)) {
-    for (const node of resolveForRenderNodes(element)) {
-      await streamHydratableNodeToController(
-        node,
-        controller,
-        encoder,
-        ctx,
-      );
-    }
-    return;
-  }
-
-  if (isSwitchElement(element)) {
-    await streamHydratableNodeToController(
-      resolveSwitchRenderNode(element),
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
-    return;
-  }
-
-  if (isMatchElement(element)) {
-    await streamHydratableNodeToController(
-      resolveMatchRenderNode(element),
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
-    return;
-  }
-
-  if (isIndexElement(element)) {
-    for (const node of resolveIndexRenderNodes(element)) {
-      await streamHydratableNodeToController(
-        node,
-        controller,
-        encoder,
-        ctx,
-      );
-    }
-    return;
-  }
-
-  if (isKeyElement(element)) {
-    await streamHydratableNodeToController(
-      resolveKeyRenderNode(element),
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
-    return;
-  }
-
-  if (isDynamicElement(element)) {
-    const dynamic = renderDynamicElement(element);
-    if (dynamic) {
-      await streamHydratableElement(
-        dynamic,
-        controller,
-        encoder,
-        ctx,
-        isComponentRoot,
-      );
-    }
-    return;
-  }
-
-  if (isPortalElement(element)) {
-    enqueue(controller, encoder, renderPortalElement(element));
-    return;
-  }
-
-  if (isErrorBoundaryElement(element)) {
-    await renderErrorBoundaryNode(element, ssrReset, (node) =>
-      streamHydratableNodeToController(
-        node,
-        controller,
-        encoder,
-        ctx,
-        isComponentRoot,
-      ),
-    );
-    return;
-  }
-
-  if (isVirtualElement(element)) {
-    await streamVirtualHtml(
-      element,
-      (html) => controller.enqueue(encoder.encode(html)),
-      (node) =>
-        streamHydratableNodeToController(node, controller, encoder, ctx),
-    );
-    return;
-  }
-
-  if (isSuspenseElement(element)) {
-    await streamHydratableNodeToController(
-      resolveSuspenseRenderNode(element),
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
-    return;
-  }
-
-  if (isViewTransitionElement(element)) {
-    await streamHydratableNodeToController(
-      resolveViewTransitionRenderNode(element),
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
-    return;
-  }
-
-  if (isActivityElement(element)) {
-    await streamHydratableElement(
-      renderActivityElement(element),
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
+    await streamHydratableElement(renderActivityElement(element), scope, isComponentRoot);
     return;
   }
 
   if (typeof tag === "function") {
-    await streamHydratableComponent(
+    const { instance, result, suspended } = await runServerComponent(
       tag as SinwanComponent<any>,
       props,
-      controller,
-      encoder,
-      ctx,
-      true,
+      scope.owner,
+      scope.render,
     );
+    const marked = suspended && scope.markers !== null && instance.idPath !== undefined;
+    if (marked) scope.write(suspendedOpen(instance));
+    await streamComponentResult(result, { ...scope, owner: instance });
+    if (marked) scope.write(SUSPENDED_CLOSE);
+    return;
+  }
+
+  // Elements that need their whole content first (select options marked,
+  // a title's text) or may move to the head: rendered with the string
+  // renderer, then written.
+  if (
+    typeof tag === "string" &&
+    (tag === "select" || tag === "title" || tag === "textarea" || (scope.render.head && props[HEAD_ELEMENT_PROP] === true))
+  ) {
+    scope.write(await renderToHtml(element, scope));
     return;
   }
 
   if (typeof tag === "string") {
-    await streamHydratableIntrinsic(
-      tag,
-      props,
-      children,
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
+    const attrs = scope.markers
+      ? renderHydratableAttributes(props, scope.markers, isComponentRoot)
+      : renderAttributes(props);
+    scope.write(`<${tag}${attrs}>`);
+    if (VOID_ELEMENTS.has(tag)) return;
+    const contentHtml = propsHtmlContent(props);
+    if (contentHtml !== null) {
+      scope.write(contentHtml);
+    } else {
+      for (const child of children) await streamNodeTo(child, scope);
+    }
+    scope.write(`</${tag}>`);
     return;
   }
 
-  await streamHydratableNodeToController(children, controller, encoder, ctx);
-}
-
-async function streamHydratableComponent(
-  component: SinwanComponent<any>,
-  props: Record<string, unknown>,
-  controller: ReadableStreamDefaultController<Uint8Array>,
-  encoder: TextEncoder,
-  ctx: HydratableStreamContext,
-  isComponentRoot: boolean,
-  identifierPrefix?: string,
-): Promise<void> {
-  const parentInstance = getCurrentInstance();
-  const instance = createComponentInstance(component, props, parentInstance);
-  if (parentInstance) {
-    parentInstance.children.push(instance);
-  }
-  if (identifierPrefix !== undefined) {
-    instance.identifierPrefix = identifierPrefix;
-  }
-
-  const prev = setCurrentInstance(instance);
-  try {
-    const result = await component(props);
-    await streamHydratableNodeToController(
-      result,
-      controller,
-      encoder,
-      ctx,
-      isComponentRoot,
-    );
-  } finally {
-    setCurrentInstance(prev);
-  }
-}
-
-async function streamHydratableIntrinsic(
-  tag: string,
-  props: Record<string, unknown>,
-  children: SinwanNode[],
-  controller: ReadableStreamDefaultController<Uint8Array>,
-  encoder: TextEncoder,
-  ctx: HydratableStreamContext,
-  isComponentRoot: boolean,
-): Promise<void> {
-  const attrs = renderHydratableAttributes(props, ctx, isComponentRoot);
-  const dangerous = props.dangerouslySetInnerHTML as
-    | { __html?: string }
-    | undefined;
-
-  enqueue(controller, encoder, attrs ? `<${tag}${attrs}>` : `<${tag}>`);
-
-  if (VOID_ELEMENTS.has(tag)) {
-    return;
-  }
-
-  if (dangerous && typeof dangerous.__html === "string") {
-    enqueue(controller, encoder, dangerous.__html);
-  } else {
-    for (const child of children) {
-      await streamHydratableNodeToController(child, controller, encoder, ctx);
-    }
-  }
-
-  enqueue(controller, encoder, `</${tag}>`);
-}
-
-function renderHydratableAttributes(
-  props: Record<string, unknown>,
-  ctx: HydratableStreamContext,
-  isComponentRoot: boolean,
-): string {
-  let attrs = "";
-
-  if (isComponentRoot) {
-    attrs += ` ${adapter.emitComponentMarker(ctx.componentIndex++)}`;
-  }
-
-  const eventBindings: [event: string, index: number][] = [];
-
-  for (const [key, value] of Object.entries(props)) {
-    if (
-      key === "children" ||
-      key === "key" ||
-      key === "ref" ||
-      key === "dangerouslySetInnerHTML"
-    ) {
-      continue;
-    }
-
-    if (isEventProp(key)) {
-      eventBindings.push([toEventName(key), ctx.eventIndex++]);
-      continue;
-    }
-
-    const resolvedValue = resolve(value);
-    if (resolvedValue == null) continue;
-
-    attrs += renderServerAttribute(key, resolvedValue);
-  }
-
-  if (eventBindings.length > 0) {
-    attrs += ` ${adapter.emitEventMarker(eventBindings)}`;
-  }
-
-  return attrs;
-}
-
-function enqueue(
-  controller: ReadableStreamDefaultController<Uint8Array>,
-  encoder: TextEncoder,
-  html: string,
-): void {
-  controller.enqueue(encoder.encode(html));
-}
-
-async function streamIsland(
-  element: IslandElement,
-  controller: ReadableStreamDefaultController<Uint8Array>,
-  encoder: TextEncoder,
-): Promise<void> {
-  const { __island, __props } = element.props;
-  const inner = await renderHydratableComponent(__island.component, __props);
-
-  let json: string;
-  try {
-    json = __island.serializeProps(__props);
-  } catch (err) {
-    throw new Error(
-      `island(${__island.name}): failed to serialise props — ${(err as Error).message}`,
-    );
-  }
-
-  const safeName = escapeHtml(__island.name);
-  const safeProps = escapeIslandPropsJson(json);
-  controller.enqueue(
-    encoder.encode(
-      `<${__island.tag} ${ISLAND_ATTR}="${safeName}" ${ISLAND_PROPS_ATTR}="${safeProps}">${inner}</${__island.tag}>`,
-    ),
-  );
+  await streamNodeTo(children, scope);
 }

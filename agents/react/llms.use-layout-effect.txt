@@ -1,0 +1,59 @@
+# sinwan/react — use-layout-effect
+
+> Source: src/react/use-layout-effect.ts · Import: `sinwan/react` · Types: dist/react/use-layout-effect.d.ts
+
+## Purpose
+
+`useLayoutEffect` for React-style code: an effect that runs synchronously right after the component's DOM is in place (refs are set, the browser has not painted yet), to measure elements or adjust before paint; then synchronously when its dependencies change.
+
+## API
+
+### `useLayoutEffect(effect: EffectCallback, deps?: GetterDependencyList): void` — public
+
+- First run: at mount (`onMounted`, synchronous after the DOM is inserted; after hydration too).
+- `deps` given: runs again synchronously (cleanup first) when a state getter in `deps` changes.
+- No `deps`: the effect is created at mount, so it re-runs whenever a signal it read changes.
+- Cleanup on unmount. On the server it does nothing (development builds warn).
+
+## How it works
+
+A Sinwan `effect` tracks the dependencies from setup; the callback first runs in `onMounted`, then from that effect. Without `deps`, the effect is created in `onMounted`.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useLayoutEffect, useRef, useState } from "sinwan/react";
+import { flushSync } from "sinwan/reactivity";
+
+const log: string[] = [];
+let setWidth!: (n: number) => void;
+
+function Panel() {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, set] = useState(100);
+  setWidth = set;
+  useLayoutEffect(() => {
+    log.push(`${box.current?.localName} ${box.current?.style.width}`);
+  }, [width]);
+  return <div ref={box} style={{ width: width() }}>panel</div>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Panel />);
+setWidth(200);
+flushSync(); // the style updates, then the effect re-runs, in the same flush
+console.log(log.join(", ")); // div 100px, div 200px
+```
+
+## Pitfalls
+
+- It runs after the component's own DOM is inserted, before its parent's `onMounted`; a child's layout effect runs before its parent's.
+- Pass state getters in `deps` (react/llms.use-effect.txt).
+- Before 2.6.1 it ran during setup, before the component's elements existed (`ref.current` was `null` in the first run) and before a `useInsertionEffect` declared after it.
+
+## Related
+
+- react/llms.use-effect.txt — dependency rules
+- react/llms.use-insertion-effect.txt
+- component/llms.lifecycle.txt — `onMounted`

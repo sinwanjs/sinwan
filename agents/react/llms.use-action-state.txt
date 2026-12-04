@@ -1,0 +1,63 @@
+# sinwan/react — use-action-state
+
+> Source: src/react/use-action-state.ts · Import: `sinwan/react` · Types: dist/react/use-action-state.d.ts
+
+## Purpose
+
+`useActionState(action, initialState)` keeps the result of an action (a form submission, a "save") as state: dispatching runs `action(previousState, payload)` and stores what it returns, with a pending flag. Dispatches are queued and run one after another, each once.
+
+## API
+
+### `useActionState<S, P>(reducerAction: ActionStateAction<S, P>, initialState: Awaited<S>, permalink?: string): [StateGetter<Awaited<S>>, (payload: P) => Promise<Awaited<S>>, StateGetter<boolean>]` — public
+
+- `reducerAction(previousState, payload)` returns the next state or a promise of it.
+- Returns `[state, dispatch, isPending]`; `state` and `isPending` are state getters (pass them whole to JSX, or call them).
+- `dispatch(payload)` queues the payload and returns a promise of the resulting state. The queue starts in a microtask (synchronous dispatches are grouped) and runs each action once, with the state left by the previous one, as an action (batched, marked as a transition; react/_internal/llms._internal.txt). A queued dispatch counts as a running action from the moment it is queued, so a `useOptimistic` update made next to it stays until it has finished.
+- If an action throws or rejects, its promise rejects, every queued payload rejects with `Error("Action cancelled due to previous error")`, and the state is unchanged.
+- In development, an async action dispatched outside a transition or form action logs React's "An async function with useActionState was called outside of a transition" error.
+- `permalink` is accepted and ignored.
+- Pass `dispatch` to `<form action={…}>`: the form calls it with the `FormData` as a form action (jsx/llms.enhanced-elements.txt).
+
+## How it works
+
+Signals in hook slots for the state and the pending flag, a hook slot for the queue. An async result is awaited before the next item.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useActionState } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+let requests = 0;
+async function addToCart(count: number, quantity: number): Promise<number> {
+  requests++;
+  await new Promise((resolve) => setTimeout(resolve, 5)); // the server call
+  return count + quantity;
+}
+
+let add!: (quantity: number) => Promise<number>;
+function Cart() {
+  const [count, dispatch, isPending] = useActionState(addToCart, 0);
+  add = dispatch;
+  return <p aria-busy={isPending}>{count} in cart{isPending() ? "…" : ""}</p>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Cart />);
+const [first, second] = await Promise.all([add(1), add(2)]);
+await nextTick();
+console.log(first, second, el.textContent, requests); // 1 3 3 in cart 2
+```
+
+## Pitfalls
+
+- **`state` and `isPending` are functions**: call them in code (`state().ok`), pass them whole in JSX.
+- Errors do not reach an error boundary: catch the promise returned by `dispatch`.
+- Before 2.6.1, every dispatch outside a transition called the action twice (a development check ran it in every build: two POSTs per submit), and `state`/`isPending` were typed as values.
+
+## Related
+
+- react/llms.use-form-status.txt — pending state inside a form
+- react/llms.use-optimistic.txt
+- react/llms.use-transition.txt

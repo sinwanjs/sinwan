@@ -1,0 +1,89 @@
+# sinwan/renderer — set-attribute
+
+> Source: src/renderer/set-attribute.ts · Import: none (internal; this is what JSX attributes do) · Types: dist/renderer/set-attribute.d.ts
+
+## Purpose
+
+The single place that writes one JSX attribute to a DOM element, used by both render paths (compiled templates and the runtime). It decides attribute vs property, how `class` and `style` values are read, and what `true`, `false`, `null` mean. This file is the reference for "what does `<input disabled={x}>` produce".
+
+## API
+
+### `setSingleAttribute(el, key, value, state?)` — internal
+
+Rules, in order:
+
+- `htmlFor` is written as `for`; `className` is an alias of `class` (do not pass both: the last write wins).
+- `innerHTML` (a string) and `dangerouslySetInnerHTML` (`{ __html }`) set the element's **content** as HTML (`el.innerHTML`), reactively; they are never attributes.
+- `style` (llms below): a string replaces `style.cssText`; an object (or an array of objects and strings) sets each property; camelCase keys become kebab-case; `--custom` properties are kept; **a number gets `px`** (`fontSize: 12` → `12px`) except for unitless properties (`opacity`, `zIndex`, `flex`, `lineHeight`, `fontWeight`, …), `0` and custom properties (`src/common/style-value.ts`, React's rule); `null`/`false` for one property removes it; `null`, `false`, `true` or `""` for the whole value clears the style. With `state`, properties that disappear between updates are removed.
+- `class` as an object or array: `{ active: on, hidden: !on }`, `["btn", cond && "primary"]` (clsx-style; nested arrays and objects work).
+- `value` on a `<select>` (and `defaultValue`): selects the matching option; an array selects several (`multiple`); `null`/`false` selects none.
+- `defaultValue`, `defaultChecked`: set as properties.
+- `null` or `undefined`: removes the attribute (and resets `value` to `""`, `checked`/`disabled`/… to `false`).
+- `true`/`false`: through `booleanAttributeValue`. `aria-*` attributes are written `"true"`/`"false"`; other `true` → present (`""`), `false` → removed, `data-*` included.
+- `class=""`: removes the attribute.
+- `value`, `checked`, `selected`, `disabled`, `readOnly`, `multiple`, `indeterminate` (`DOM_PROPERTIES`): set as **properties** (no attribute, except a `true` boolean also sets the attribute).
+- Anything else: `setAttribute(key, String(value))`.
+
+### `DOM_PROPERTIES` — internal
+
+The set of props written as properties (above).
+
+### `interface AttributeBindingState` — internal
+
+`{ previousStyleProps: Set<string> }`: what a reactive `style` binding set last time, so removed keys are cleared.
+
+### `assignClassName(el, value)` — internal
+
+Fast `class` update for template slots: `el.className` on HTML elements; the `class` attribute on SVG/MathML (whose `className` is read-only).
+
+## How it works
+
+Pure DOM writes through `domOps` (llms.dom-ops.txt). A fully static `style` object is turned into a CSS string by the compiler (same unit rule) and written into the template HTML, and a static `className` is written as `class`; only dynamic values go through this function. The server uses the same rules (`renderServerAttribute`). Reactive values are resolved by the caller (llms.attributes.txt, llms.template.txt), which calls this again on every change.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const busy = signal(true);
+const App = cc(() => (
+  <form>
+    <button
+      class={{ btn: true, loading: busy.value }}
+      style={{ color: "red", "--gap": "4px", fontSize: "12px" }}
+      disabled={busy.value}
+      aria-busy={busy.value}
+      data-flag={busy.value}
+    >
+      save
+    </button>
+    <label htmlFor="email">Email</label>
+    <input id="email" value="ada@example.com" />
+  </form>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+const button = root.querySelector("button")!;
+const show = () => [...button.attributes].map((a) => `${a.name}=${a.value}`).join(" ");
+console.log(show()); // style=color:red;--gap:4px;font-size:12px disabled= aria-busy=true data-flag= class=btn loading
+busy.value = false;
+await nextTick();
+console.log(show()); // style=color:red;--gap:4px;font-size:12px aria-busy=false class=btn
+console.log(root.querySelector("label")!.getAttribute("for"), root.querySelector("input")!.value); // email ada@example.com
+```
+
+## Pitfalls
+
+- `class` and `className` are the same prop: write one of them. (Before 2.6.1 / sinwan-compiler 1.5.1, `className` rendered a literal `classname` attribute.)
+- `style` numbers follow React's unit rule (`px` unless unitless). A string is used as is: `lineHeight: "20px"`. (Before 2.6.1 / sinwan-compiler 1.5.1, numbers got no unit and browsers ignored them.)
+- **`innerHTML` and `dangerouslySetInnerHTML` insert HTML as is**: only trusted HTML, never user input. They replace the element's children. (Before 2.6.1 / sinwan-compiler 1.5.1 they were written as attributes in compiled JSX.)
+- **`data-x={false}` removes the attribute** (React writes `"false"`). Pass a string (`data-x={String(flag)}`) when the value matters; `aria-*` booleans are written `"true"`/`"false"` already.
+- `value` and `checked` are properties: the HTML attribute is not updated, so `getAttribute("value")` shows nothing; read `el.value`.
+
+## Related
+
+- renderer/llms.attributes.txt — reactive attribute bindings
+- renderer/llms.template.txt — attribute slots in compiled templates

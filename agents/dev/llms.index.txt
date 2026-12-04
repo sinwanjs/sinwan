@@ -1,0 +1,38 @@
+# sinwan/dev — index
+
+> Source: src/dev/index.ts · Import: `sinwan/dev` · Types: dist/dev/index.d.ts (re-exported by dist/dev.d.ts)
+
+## Purpose
+
+The public entry of `sinwan/dev`: the development-warning API that Sinwan and its libraries share. Its calls cost nothing in production.
+
+## API
+
+| Export | Kind | Doc |
+| --- | --- | --- |
+| `devWarn` | print an `SW2xx` warning once | llms.warn.txt |
+| `isDev` | is the development build running | llms.warn.txt |
+| `DevWarningCode` | `SW2${number}` type | llms.warn.txt |
+
+Not exported here (internal): `describeOwner`, `shallowEqual`, `resetDevWarnings` (warn.ts).
+
+## How it works
+
+Sinwan's development bundle (resolved through the `development` export condition) is built with `__DEV__ = true`; the production bundle with `false`, where guarded calls are removed by the minifier.
+
+## Examples
+
+```ts
+import { isDev } from "sinwan/dev";
+
+console.log(isDev()); // true with Sinwan's development build, false with the production build
+```
+
+## Pitfalls
+
+- Guard each `devWarn` call (`process.env.NODE_ENV !== "production"` in libraries and apps), or its message ships in production (llms.warn.txt).
+
+## Related
+
+- llms.txt (package root) — the index of every doc
+- DIAGNOSTICS.md (package root) — every SW code

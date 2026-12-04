@@ -1,0 +1,55 @@
+# sinwan/renderer — apply-ref
+
+> Source: src/renderer/apply-ref.ts · Import: none (internal; `ref` is a JSX prop) · Types: dist/renderer/apply-ref.d.ts
+
+## Purpose
+
+Handles the `ref` prop: gives your code the DOM element. `ref` accepts a callback `(el) => …` or an object `{ current }`.
+
+## API
+
+### `applyRef(el: Element, ref: unknown): CleanupFn | null` — internal (re-exported by render-element.ts)
+
+- Callback: called with the element now; the returned cleanup calls it with `null`.
+- Object with `current`: sets `current = el`; the cleanup sets `current = null`.
+- Anything else: nothing (`null`).
+
+## How it works
+
+The renderer calls `applyRef` while it creates the element, **before the element is inserted into the document**, and keeps the cleanup on the mounted node; unmounting runs it.
+
+## Examples
+
+```tsx
+import { cc, onMounted } from "sinwan/component";
+import { mount } from "sinwan/renderer";
+
+const log: string[] = [];
+const input: { current: HTMLInputElement | null } = { current: null };
+
+const Form = cc(() => {
+  onMounted(() => log.push(`onMounted: in document = ${input.current!.isConnected}`));
+  return (
+    <form>
+      <input ref={input} />
+      <p ref={(el) => log.push(`callback: ${el ? `in document = ${el.isConnected}` : "null"}`)} />
+    </form>
+  );
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+const app = mount(Form, root);
+app.unmount();
+console.log(log, input.current); // ["callback: in document = false", "onMounted: in document = true", "callback: null"] null
+```
+
+## Pitfalls
+
+- **A ref callback runs before the element is in the document**: no layout, `focus()` and measurements do not work there. Do that in `onMounted`, reading the ref object.
+- A ref object is plain, not a signal: reading `input.current` does not track. Use a signal (`ref={(el) => (inputEl.value = el)}`) when an effect must react to the element.
+- The callback is called with `null` on unmount: handle it.
+
+## Related
+
+- component/llms.lifecycle.txt — `onMounted`
+- renderer/llms.render-element.txt

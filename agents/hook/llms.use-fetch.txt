@@ -1,0 +1,124 @@
+# sinwan/hook — use-fetch
+
+> Source: src/hook/use-fetch.ts · Import: `sinwan/hook` · Types: dist/hook/use-fetch.d.ts
+
+## Purpose
+
+`useFetch` requests a URL and exposes the result as signals (`data`, `error`, `statusCode`, `isFetching`, …) that JSX reads directly. It follows VueUse's `useFetch` API: chainable methods for the HTTP method and body type, optional refetch when a reactive URL changes, abort, timeout, and hooks before and after each request. With server rendering it fetches on the server and hands the data to the client, so hydration does not fetch again. `createFetch` makes a preconfigured `useFetch` (base URL, headers, shared hooks).
+
+## API
+
+### `useFetch<T>(url, fetchOptions?, options?): UseFetchReturn<T> & PromiseLike<UseFetchReturn<T>>` — public
+
+- `url: MaybeReactive<string>` — a string, a signal, a computed or a getter (`() => \`/api/users/${id.value}\``).
+- `fetchOptions?: RequestInit` — passed to `fetch` (headers, credentials, …). Optional: `useFetch(url, options)` is accepted too.
+- `options?: UseFetchOptions` (below).
+- Returns the state, the actions and the chain methods; it is also **thenable**: `await useFetch(url)` waits until the request is finished (never rejects; check `error`).
+
+### `interface UseFetchOptions` — public
+
+- `immediate` (default `true`) — start in the next microtask (so chained `.post()` / `.json()` calls apply first). `false`: call `execute()` yourself.
+- `refetch: MaybeReactive<boolean>` (default `false`) — when true, a change of a reactive `url` (or of a signal passed to `.post(payload)`) starts a new request.
+- `initialData` — the value of `data` before the first response (and after an error).
+- `timeout` (ms) — aborts a request that takes longer.
+- `updateDataOnError` (default `false`) — also write the error response body to `data`.
+- `beforeFetch(ctx: BeforeFetchContext)` — runs before each request; return `{ url, options }` to change them, or call `ctx.cancel()`.
+- `afterFetch(ctx: AfterFetchContext)` — runs after a successful response; return `{ data }` to transform it.
+- `onFetchError(ctx: OnFetchErrorContext)` — runs on an error; return `{ error }` and/or `{ data }` to change them (a key you leave out, or an `error` you return unchanged, keeps its value).
+- `fetch` — a different `fetch` implementation.
+
+### `interface UseFetchReturn<T>` — public
+
+- State (signals and computeds): `data: Signal<T | null>`, `error: Signal<any>` (a **message string**: the error's message, or the response's `statusText`), `statusCode: Signal<number | null>`, `response: Signal<Response | null>`, `isFetching`, `isFinished`, `canAbort` (computeds), `aborted: Signal<boolean>`.
+- `execute(throwOnFailed?)` — start the request now (aborting a running one); resolves with the `Response` (or `null`); rejects only with `throwOnFailed`.
+- `abort(reason?)` — abort the running request.
+- Events: `onFetchResponse(fn)`, `onFetchError(fn)`, `onFetchFinally(fn)`; each returns an unsubscribe function (`EventHookOn`).
+- Method: `get()`, `post(payload?, type?)`, `put`, `delete`, `patch`, `head`, `options`. A plain object or array payload is sent as JSON with `Content-Type: application/json`; `type` sets the content type (`"text"` → `text/plain`). Call them **before** the request starts (in the same expression).
+- Body type: `json<J>()`, `text()` (the **default**), `blob()`, `arrayBuffer()`, `formData()`.
+
+### `interface BeforeFetchContext`, `interface AfterFetchContext<T>`, `interface OnFetchErrorContext<T, E>` — public
+
+`{ url, options, cancel }`; `{ response, data, context, execute }`; `{ error, data, response, context, execute }`.
+
+### `createFetch(config?: CreateFetchOptions): typeof useFetch` — public
+
+`config.baseUrl` (reactive allowed) is joined with relative URLs; `config.fetchOptions` are merged (headers merged); `config.options` are the defaults; `config.combination` decides how a call's `beforeFetch`/`afterFetch`/`onFetchError` combine with the defaults: `"chain"` (default, both run) or `"overwrite"` (the call's replaces it).
+
+### `interface CreateFetchOptions` — public
+
+### `type MaybeReactive<T> = T | Signal<T> | Computed<T> | (() => T)` — public
+
+### `type Stoppable = { stop; start; isPending }` — public (the timeout timer's shape)
+
+### `type EventHookOn<T>`, `type Fn` — public (re-exported from llms.shared.txt)
+
+## How it works
+
+`useFetch` creates the signals, then (with `immediate`) queues `execute()` in a microtask, so `isFetching` is `false` and `isFinished` is `true` during the first render. Each `execute` aborts the previous request; an answer that arrives after a newer request started is ignored (it writes nothing and fires no events). Non-2xx responses set `error` to the `statusText` (`"HTTP 404"` when it is empty), `statusCode` to the status and `data` back to `initialData`, whether or not the body parses (with `updateDataOnError`, a body that parses goes to `data`). A body that does not parse on a successful response is an error too (the parse error's message).
+
+**Server rendering:** without `window`, the request runs at once and is registered with the render. Every server renderer waits for the requests a component's setup started, sets the component up again with the data (server/llms.component.txt), and (with `options.out`) returns the results as `out.fetchData`, keyed `"METHOD:url"`. `renderShell` puts them in the page for you; otherwise write `<script id="__SINWAN_DATA__" type="application/json">{"fetchData": …}</script>` yourself. On the client, `useFetch` reads its entry there instead of fetching, and removes it so a later fetch goes to the network. Relative URLs need the renderer's `baseUrl` option on the server. Call `useFetch` before the first `await` of an async component, or the render does not wait for it. Before 2.6.1 only `renderToHydratableString` waited, with one second pass for the whole tree.
+
+Inside a component setup, unmounting aborts a request that is still running (it writes nothing afterwards), and the refetch watcher is disposed with the component.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { Show } from "sinwan/control-flow";
+import { useFetch } from "sinwan/hook";
+import { signal } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+type User = { id: string; name: string };
+const userId = signal("1");
+
+const Profile = cc(() => {
+  const { data, error } = useFetch(() => `http://localhost:8787/api/users/${userId.value}`, {
+    refetch: true, // a new userId starts a new request (the slower old one is ignored)
+  }).json<User>();
+  return (
+    <Show when={data.value || error.value} fallback={<p>loading</p>}>
+      <p>{error.value ? `error: ${error.value}` : data.value?.name}</p>
+    </Show>
+  );
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(Profile, root);
+console.log(root.textContent); // "loading"
+userId.value = "2"; // the request for user 1 (slower) is replaced
+await new Promise((resolve) => setTimeout(resolve, 80));
+console.log(root.textContent); // "Grace"
+```
+
+```ts
+import { createFetch } from "sinwan/hook";
+
+const api = createFetch({
+  baseUrl: "http://localhost:8787/api",
+  fetchOptions: { headers: { Authorization: "Bearer token" } },
+});
+
+const created = await api("/todos").post({ title: "tea" }).json<{ id: number; title: string }>();
+console.log(created.statusCode.value, created.data.value); // 201 { id: 7, title: "tea" }
+
+const missing = await api("/users/99");
+console.log(missing.error.value, missing.statusCode.value, missing.data.value); // "Not Found" 404 null
+```
+
+## Pitfalls
+
+- **Call `.json()` for JSON**: the default body type is text, so `data` would be the raw string.
+- **A reactive URL does not refetch unless `refetch: true`.** Without it, changing `userId` changes nothing; call `execute()` yourself or pass `refetch: true`.
+- **Do not unwrap the signals in the setup** (`const user = useFetch(url).data.value`): the body runs once, so that is `null` forever. Read `data.value` in JSX or a `computed`.
+- **The first render sees `isFetching = false` and `isFinished = true`** (the request starts a microtask later). Base a loading state on the data, as the example does (`when={data.value || error.value}`), not on `isFetching` alone.
+- **`error` is a string** (the message), not an `Error`, and `await useFetch(…)` never rejects: check `error.value`, or use `execute(true)` to get a rejection. Outside a component (a store), call `abort()` yourself when a request is no longer wanted.
+- Before 2.6.1: a non-JSON error body with `.json()` reported a parse error instead of the HTTP error, unmounting did not abort a running request, and `createFetch` with per-call options turned `error` into an `Error` object.
+- `.post()`/`.json()` only apply before the request starts: chain them in the same expression as `useFetch(…)`.
+- There is no cache: two components with the same URL make two requests.
+
+## Related
+
+- hook/llms.index.txt — the other hooks
+- reactivity/llms.signal.txt — the returned signals
+- server/llms.hydration-markers.txt, hydration/llms.hydrate.txt — the server/client handoff

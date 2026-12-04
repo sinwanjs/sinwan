@@ -1,0 +1,62 @@
+# sinwan/react — use-state
+
+> Source: src/react/use-state.ts · Import: `sinwan/react` · Types: dist/react/use-state.d.ts
+
+## Purpose
+
+`useState` for code written the React way. In Sinwan a component body runs once, so `useState` does not re-render anything: it returns a **getter** backed by a signal, and the parts of the DOM that read it update. For new code, a `signal` (reactivity/llms.signal.txt) is the same thing with a plainer API.
+
+## API
+
+### `useState<S>(initial: S | (() => S)): [StateGetter<S>, Dispatch<SetStateAction<S>>]` — public
+
+- `initial`: the value, or a function called once to compute it.
+- Returns `[get, set]`:
+  - `get` is a function: `get()` reads the value (tracked, like `signal.value`). It also converts like the value in arithmetic and template strings (`valueOf`, `toString`), but `typeof get` is `"function"` and `if (get)` is always true.
+  - `set(next)` or `set(prev => next)` writes it; the update is applied to the DOM in a microtask (or now with `flushSync`).
+- Call it at the top level of a component's setup; it throws `[sinwan/react] Hook called outside of a component setup function` elsewhere (an event handler, after an `await`).
+
+## How it works
+
+The first call in a component creates a signal in a hook slot on the component instance (`useSignalSlot`, react/_internal/llms._internal.txt); `set` writes `signal.value` from `signal.peek()` and the action. The getter is `createStateGetter(signal)`: a function marked with `STATE_GETTER_MARKER` so dependency lists (`useEffect(fn, [count])`) can read it. sinwan-compiler knows `useState` from `sinwan/react`, so `{count()}` and `{count() > 0 ? "a" : "b"}` in JSX are made reactive.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useState } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+function Counter() {
+  const [count, setCount] = useState(0);
+  return (
+    <button onClick={() => setCount((c) => c + 1)}>
+      {count} {count() === 1 ? "click" : "clicks"}
+    </button>
+  );
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Counter />);
+const button = el.querySelector("button")!;
+button.click();
+await nextTick();
+console.log(button.textContent); // 1 click
+button.click();
+await nextTick();
+console.log(button.textContent); // 2 clicks
+```
+
+## Pitfalls
+
+- **The state is a function: call it in code.** `count()` reads the value. TypeScript rejects `count + 1`, `count > 0`, `count === 0` and `items.map`, but not `if (count)` (always true) or `` `${count}` `` (works through `toString`). Pass `count` itself (not `count()`) in dependency lists.
+- **The body runs once.** `const doubled = count() * 2` in the body is computed once and never again; write `{count() * 2}` in JSX, or use `computed`.
+- **No re-render to read new values**: inside an event handler `count()` is already the latest value after `setCount(…)` (React's stale closure problem does not exist).
+- Hooks keep their slot order, but conditional hooks are still a mistake: the body runs once, so a hook skipped then never runs.
+
+## Related
+
+- reactivity/llms.signal.txt — the native equivalent
+- react/llms.use-reducer.txt — state with a reducer
+- react/llms.use-effect.txt — dependency lists with getters
+- react/_internal/llms._internal.txt — hook slots and state getters

@@ -265,65 +265,70 @@ describe("TemplateSlotProtocol + _$createTemplate", () => {
   });
 
   it("throws when a compiled resolver path misses the DOM", () => {
+    // Outside a component the template is built on first use (2.6.1).
+    const buildNow = (d: TemplateDef, values: unknown[]) => {
+      const result = _$createTemplate(d, values);
+      return "fragment" in result ? result.fragment : result;
+    };
     const def: TemplateDef = {
       html: "<div></div>",
       slots: [{ path: [0], type: "child" }],
     };
-    expect(() => _$createTemplate(def, ["x"])).toThrow(/invalid slot path/);
+    expect(() => buildNow(def, ["x"])).toThrow(/invalid slot path/);
 
     const empty: TemplateDef = {
       html: "",
       slots: [{ path: [], type: "attr", name: "id" }],
     };
-    expect(() => _$createTemplate(empty, ["x"])).toThrow(/no children/);
+    expect(() => buildNow(empty, ["x"])).toThrow(/no children/);
 
     const miss1: TemplateDef = {
       html: "",
       slots: [{ path: [0], type: "child" }],
     };
-    expect(() => _$createTemplate(miss1, ["x"])).toThrow(/no children/);
+    expect(() => buildNow(miss1, ["x"])).toThrow(/no children/);
 
     const miss2: TemplateDef = {
       html: "<div><span></span></div>",
       slots: [{ path: [0, 1], type: "child" }],
     };
-    expect(() => _$createTemplate(miss2, ["x"])).toThrow(/invalid slot path/);
+    expect(() => buildNow(miss2, ["x"])).toThrow(/invalid slot path/);
 
     const miss2empty: TemplateDef = {
       html: "",
       slots: [{ path: [0, 0], type: "child" }],
     };
-    expect(() => _$createTemplate(miss2empty, ["x"])).toThrow(/no children/);
+    expect(() => buildNow(miss2empty, ["x"])).toThrow(/no children/);
 
     const miss2depth0: TemplateDef = {
       html: "<div></div>",
       slots: [{ path: [1, 0], type: "child" }],
     };
-    expect(() => _$createTemplate(miss2depth0, ["x"])).toThrow(/invalid slot path/);
+    expect(() => buildNow(miss2depth0, ["x"])).toThrow(/invalid slot path/);
 
     const miss3: TemplateDef = {
       html: "<div><a><b></b></a></div>",
       slots: [{ path: [0, 0, 1], type: "child" }],
     };
-    expect(() => _$createTemplate(miss3, ["x"])).toThrow(/invalid slot path/);
+    expect(() => buildNow(miss3, ["x"])).toThrow(/invalid slot path/);
 
     const miss3empty: TemplateDef = {
       html: "",
       slots: [{ path: [0, 0, 0], type: "child" }],
     };
-    expect(() => _$createTemplate(miss3empty, ["x"])).toThrow(/no children/);
+    expect(() => buildNow(miss3empty, ["x"])).toThrow(/no children/);
 
     const miss3depth0: TemplateDef = {
       html: "<div></div>",
       slots: [{ path: [1, 0, 0], type: "child" }],
     };
-    expect(() => _$createTemplate(miss3depth0, ["x"])).toThrow(/invalid slot path/);
+    expect(() => buildNow(miss3depth0, ["x"])).toThrow(/invalid slot path/);
 
     const miss3depth1: TemplateDef = {
       html: "<div><a></a></div>",
       slots: [{ path: [0, 1, 0], type: "child" }],
     };
-    expect(() => _$createTemplate(miss3depth1, ["x"])).toThrow(/invalid slot path/);
+    expect(() => buildNow(miss3depth1, ["x"])).toThrow(/invalid slot path/);
   });
 
   it("renders reactive object children through parent-fill slots", async () => {

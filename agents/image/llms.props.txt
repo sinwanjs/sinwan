@@ -1,0 +1,81 @@
+# sinwan/image — props
+
+> Source: src/image/props.ts · Import: `sinwan/image` (`resetImageConfig` is internal) · Types: dist/image/props.d.ts
+
+## Purpose
+
+The pure part of `<Img>`: `getImageProps` turns image props into plain `<img>` attributes (`src`, `srcset`, `sizes`, `width`, `height`, `loading`, `decoding`, `fetchpriority`, `style`). `<Img>` uses it; call it yourself for a `<picture>` `<source>`, a CSS `background-image`, or an `og:image` URL. This file also holds the app-wide settings for runtime sources (`configureImages`) and the default URL builder.
+
+## API
+
+### `getImageProps(props: ResolvedImgProps, dev = false): ImgAttributes` — public
+
+- **`src` is an `ImageAsset`** (a static source after the build): its `src`, `srcSet`, `sizes`, `width`, `height`, `fit` and blur are used; props override `sizes`, `width`, `height`, `fit`.
+- **`src` is a string, `unoptimized`**: `src` as is, plus `width`/`height`.
+- **`src` is a string** (runtime): URLs from the loader (`props.loader`, else `defaultLoader`), with `quality` (default `config.quality`) and `format`:
+  - with `sizes`, `fill` or no `width`: `srcset` of width descriptors over `config.deviceSizes` (`… 640w, … 3840w`), `sizes` (default `100vw`), `src` = the largest;
+  - with `width`: `srcset` of density descriptors (`densities`, default `[1, 2]`): for each density, the smallest configured size ≥ `width × density` (sizes from `imageSizes` and `deviceSizes`), duplicates removed; `src` = the first.
+- `loading`: `"eager"` with `priority`, else `props.loading ?? "lazy"`; `decoding` default `"async"`; `fetchpriority` `"high"` with `priority`, else `props.fetchPriority`.
+- `style` (only when needed), in order: `fill` → `position:absolute;inset:0;width:100%;height:100%` (and no `width`/`height`); else with `sizes` → `max-width:100%;height:auto`; `object-fit` from `fit` (`outside` → `cover`, `inside` → `contain`); `aspect-ratio`; the blur background (`blurDataURL`, or the asset's, unless `placeholder="empty"`); then the caller's `style` (string, or object with camelCase keys; numbers get `px` unless unitless, as everywhere in Sinwan).
+- `alt`: as given, `""` when missing.
+- `dev = true`: throws `ImageUsageError` for a missing `alt`, a runtime source with neither `width` nor `fill` (nor `unoptimized`), or `placeholder="blur"` on a runtime source without `blurDataURL`. `<Img>` passes `true` in the package's development build.
+
+### `type ResolvedImgProps` — public (type)
+
+`ImgProps` with reactive values read (`src`, `alt`, `width`, `height`, `style` plain): what `getImageProps` takes.
+
+### `configureImages(next: Partial<ImageRuntimeConfig>): void`, `getImageConfig(): ImageRuntimeConfig`, `DEFAULT_IMAGE_CONFIG` — public
+
+The settings for runtime sources, one per JavaScript realm: `path` (default `"/_sinwan/image"`), `deviceSizes` (`[640, 750, 828, 1080, 1200, 1920, 2048, 3840]`), `imageSizes` (`[16, 32, 48, 64, 96, 128, 256, 384]`), `quality` (`75`). `configureImages` merges into the current settings. Call it at startup, on the server and in the client bundle, with the same values as `createImageHandler`.
+
+### `resetImageConfig(): void` — internal
+
+Back to `DEFAULT_IMAGE_CONFIG` (tests).
+
+### `defaultLoader: ImageLoader` — public
+
+`<path>?url=<encoded src>&w=<width>&q=<quality>`, plus `&f=<format>` unless the format is `auto` or not given.
+
+### `class ImageUsageError extends Error` — public
+
+`name = "ImageUsageError"`, message prefixed `[sinwan/image]`.
+
+## How it works
+
+Pure functions over the props and the module-level config: no DOM, no reactivity. `<Img>` calls `getImageProps` inside a `computed`, so it runs again when a reactive prop changes.
+
+## Examples
+
+```tsx
+// server.tsx — any environment (no DOM needed)
+import { configureImages, getImageConfig, getImageProps, defaultLoader, type ImageLoader } from "sinwan/image";
+
+// Once at startup, with the same values as createImageHandler on the server:
+configureImages({ path: "/media", quality: 70 });
+console.log(getImageConfig().path, getImageConfig().deviceSizes.length); // /media 8
+
+// Attributes for a <picture> source or a CSS background:
+const hero = getImageProps({ src: "/banners/sale.jpg", alt: "Sale", sizes: "100vw", format: "avif" });
+console.log(hero.src); // /media?url=%2Fbanners%2Fsale.jpg&w=3840&q=70&f=avif
+console.log(hero.srcset!.split(", ")[0], hero.sizes); // /media?url=%2Fbanners%2Fsale.jpg&w=640&q=70&f=avif 640w 100vw
+
+// A CDN instead of the built-in handler:
+const cdn: ImageLoader = ({ src, width, quality }) => `https://cdn.example.com${src}?w=${width}&q=${quality}`;
+const avatar = getImageProps({ src: "/u/ada.png", alt: "Ada", width: 48, loader: cdn });
+console.log(avatar.srcset); // https://cdn.example.com/u/ada.png?w=48&q=70 1x, https://cdn.example.com/u/ada.png?w=96&q=70 2x
+
+console.log(defaultLoader({ src: "/a b.jpg", width: 640, quality: 70 })); // /media?url=%2Fa%20b.jpg&w=640&q=70
+```
+
+## Pitfalls
+
+- **The sizes must match the handler's**: the on-demand handler only serves the widths and qualities it is configured with; a `configureImages` that differs from `createImageHandler` produces URLs it rejects.
+- **Without `width`, a runtime source lists every device size**, and its `src` is the largest (3840 px): give `width` for small images.
+- `getImageProps` does not validate unless `dev` is `true`: in production a missing `alt` becomes `alt=""`.
+- The config is global per realm: two apps in one server process with different handler routes cannot use different `path`s (pass a `loader` per image instead).
+
+## Related
+
+- image/llms.img.txt — the component
+- image/llms.types.txt — `ImgAttributes`, `ImageLoader`, `ImageRuntimeConfig`
+- image/llms.index.txt — the on-demand handler

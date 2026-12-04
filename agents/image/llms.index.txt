@@ -1,0 +1,74 @@
+# sinwan/image — index
+
+> Source: src/image/index.ts · Import: `sinwan/image` · Types: dist/image/index.d.ts (re-exported by dist/image.d.ts)
+
+## Purpose
+
+The public entry of `sinwan/image`: `<Img>`, an `<img>` with responsive `srcset`, lazy loading, blur placeholders and `priority`, backed by Bun-native image optimization. Images come in two kinds, chosen from the `src` you write:
+
+- **Static** (optimized at build time): a string literal path (`src="./hero.jpg"`, `src="/photos/team.jpg"`), or a default import of an image file (`import hero from "./hero.jpg"; <Img src={hero} …/>`). sinwan-compiler rewrites it to an asset import and bun-plugin-sinwan produces hashed WebP/AVIF/JPEG/PNG files, a `srcset`, the size and an optional blur (an `ImageAsset`, llms.types.txt). The other build props (`width`, `height`, `quality`, `format`, `fit`, `sizes`, `densities`, `placeholder`…) must then be literals.
+- **Runtime** (optimized on demand): any other `src` expression (`src={product.photoUrl}`), and remote literals (`"https://…"`). The `srcset` points at the on-demand handler, `createImageHandler` from `sinwan-compiler/image`, mounted on the server at `/_sinwan/image` (configure both sides alike: `configureImages`, llms.props.txt). Remote origins must be allowed in the handler's `remotePatterns`. A custom `loader` (a CDN) replaces the handler.
+
+## API
+
+Everything exported by `sinwan/image`, and the file that documents it:
+
+| Export | Kind | Doc |
+| --- | --- | --- |
+| `Img` | the component | llms.img.txt |
+| `getImageProps`, `ResolvedImgProps`, `configureImages`, `getImageConfig`, `DEFAULT_IMAGE_CONFIG`, `defaultLoader`, `ImageUsageError` | attributes, settings, loader | llms.props.txt |
+| `ImgProps`, `ImgAttributes`, `ImageAsset`, `ImageFit`, `ImageFormat`, `ImagePlaceholder`, `ImageLoader`, `ImageLoaderParams`, `ImageRuntimeConfig` | types | llms.types.txt |
+
+## How it works
+
+At build time the compiler finds `<Img>` elements imported from `sinwan/image`: static sources become `import … from "<file>?sinwan-img=<options>"`, which bun-plugin-sinwan turns into an `ImageAsset` module. At runtime `<Img>` is a plain component that computes `<img>` attributes (`getImageProps`); it works the same in the browser, on the server and when hydrating.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cc } from "sinwan/component";
+import { Img, type ImageAsset } from "sinwan/image";
+import { renderToString } from "sinwan/server";
+
+// What `import hero from "./hero.jpg"` (or src="./hero.jpg") becomes after the Bun build:
+const hero: ImageAsset = {
+  src: "/_sinwan/img/hero-1200.4f2a.webp",
+  srcSet: "/_sinwan/img/hero-640.4f2a.webp 640w, /_sinwan/img/hero-1200.4f2a.webp 1200w",
+  sizes: "100vw",
+  width: 1200,
+  height: 800,
+  fit: "cover",
+  format: "webp",
+};
+
+// A URL known only at runtime (from the database): optimized on demand.
+const product = { name: "Green tea", photo: "/uploads/tea.jpg" };
+
+const Page = cc(() => (
+  <main>
+    <Img src={hero} alt="Our shop" priority />
+    <Img src={product.photo} alt={product.name} width={160} height={160} />
+  </main>
+));
+
+console.log((await renderToString(<Page />)).replace(/><img/g, ">\n<img"));
+// <main><link rel="preload" as="image" href="/_sinwan/img/hero-1200.4f2a.webp" imagesrcset="/_sinwan/img/hero-640.4f2a.webp 640w, /_sinwan/img/hero-1200.4f2a.webp 1200w" imagesizes="100vw" fetchpriority="high">
+// <img loading="eager" decoding="async" fetchpriority="high" sizes="100vw" srcset="/_sinwan/img/hero-640.4f2a.webp 640w, /_sinwan/img/hero-1200.4f2a.webp 1200w" src="/_sinwan/img/hero-1200.4f2a.webp" alt="Our shop" width="1200" height="800" style="max-width:100%;height:auto;object-fit:cover">
+// <img loading="lazy" decoding="async" srcset="/_sinwan/image?url=%2Fuploads%2Ftea.jpg&amp;w=256&amp;q=75 1x, /_sinwan/image?url=%2Fuploads%2Ftea.jpg&amp;w=384&amp;q=75 2x" src="/_sinwan/image?url=%2Fuploads%2Ftea.jpg&amp;w=256&amp;q=75" alt="Green tea" width="160" height="160"></main>
+```
+
+## Pitfalls
+
+- **A literal `src` is a build-time source**: `src="/uploads/tea.jpg"` must exist at build time (in the app or its public directory). For a URL that only exists at runtime, pass an expression (`src={url}`).
+- **Build props of a static source must be literals** (`width={1200}`, not `width={size}`): the compiler reports which prop.
+- **Build-time images need Bun**: a static source compiled for another host (`images.host`) throws `BunOnlyImageError`; with Vite, run it on Bun (`bunx --bun vite`). Runtime sources compile for any host (sinwan-compiler 1.5.1, vite-plugin-sinwan 1.2.1); the on-demand handler itself needs Bun, so off Bun use a `loader` (a CDN).
+- **Mount the on-demand handler** for runtime sources, or every runtime image is a 404.
+- With `priority`, `renderShell` puts the preload `<link>` in `<head>`; `renderToString` writes it right before the `<img>`.
+
+## Related
+
+- llms.txt (package root) — how Sinwan works overall, and the index of every doc
+- image/llms.img.txt — `<Img>` props and behaviour
+- image/llms.props.txt — `getImageProps`, `configureImages`
+- image/llms.types.txt — `ImgProps`, `ImageAsset`

@@ -1,6 +1,6 @@
 {
   "name": "sinwan",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "description": "A fast reactive UI library for JSX, fine-grained reactivity, SSR, and hydration.",
   "author": "Mohammed Ben Cheikh",
   "license": "MIT",
@@ -143,6 +143,7 @@
   },
   "files": [
     "dist",
+    "agents",
     "README.md",
     "DIAGNOSTICS.md",
     "LICENSE"
@@ -152,9 +153,10 @@
     "build": "bun run build.ts",
     "build:types": "tsc -p tsconfig.build.json",
     "clean": "rm -rf dist",
-    "prepublishOnly": "bun run typecheck && bun run build && bun run test",
+    "prepublishOnly": "bun run typecheck && bun run check:agents && bun run build && bun run test",
     "test": "bun test --coverage",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:agents": "bun run scripts/check-agents.ts"
   },
   "keywords": [
     "sinwan",

@@ -3,24 +3,22 @@ import {
   useSlot,
   createStateGetter,
 } from "./_internal/bridge.ts";
-import {
-  runInBatch,
-  withTransition,
-  inTransition,
-} from "./_internal/scheduler.ts";
+import { runAction, inTransition } from "./_internal/scheduler.ts";
 import { clearTransitionTypes } from "./add-transition-type.ts";
-import type { TransitionStartFunction } from "./_types/hooks.ts";
+import type { StateGetter, TransitionStartFunction } from "./_types/hooks.ts";
 
 /**
  * React-compatible `useTransition` — `[CLIENT]`.
  *
- * Returns `[isPending, startTransition]`. The `startTransition` callback
- * runs its body inside a Sinwan batch and toggles `isPending` while async
- * work is in flight.
+ * Returns `[isPending, startTransition]`. `startTransition(callback)` runs
+ * the callback as an action (inside a batch, marked as a transition) and
+ * keeps `isPending` on until it returns or, when it returns a promise,
+ * until that promise settles.
  *
- * SSR: safe.
- * Reactivity: bridge — `isPending` is backed by a signal owned by the
- * component instance.
+ * `isPending` is a state getter: pass it whole to JSX (`disabled={isPending}`)
+ * or call it (`isPending() ? "Saving…" : "Save"`).
+ *
+ * SSR: safe (`isPending()` is `false`).
  *
  * @example
  * ```tsx
@@ -30,11 +28,11 @@ import type { TransitionStartFunction } from "./_types/hooks.ts";
  *   const [isPending, startTransition] = useTransition();
  *   const switchTab = (id: string) =>
  *     startTransition(async () => { await load(id); });
- *   return <button disabled={isPending}>switch</button>;
+ *   return <button disabled={isPending} onClick={() => switchTab("a")}>{isPending() ? "…" : "Switch"}</button>;
  * };
  * ```
  */
-export function useTransition(): [boolean, TransitionStartFunction] {
+export function useTransition(): [StateGetter<boolean>, TransitionStartFunction] {
   const isPending = useSignalSlot<boolean>(() => false);
 
   const startTransition = useSlot<TransitionStartFunction>(() => (callback) => {
@@ -42,25 +40,22 @@ export function useTransition(): [boolean, TransitionStartFunction] {
       clearTransitionTypes();
     }
     isPending.value = true;
+    let result: unknown;
     try {
-      const result = withTransition(() => runInBatch(() => callback()));
-      if (
-        result &&
-        typeof (result as PromiseLike<unknown>).then === "function"
-      ) {
-        (result as Promise<unknown>)
-          .finally(() => {
-            isPending.value = false;
-          })
-          .catch(() => {});
-        return;
-      }
-      isPending.value = false;
+      result = runAction(() => callback());
     } catch (e) {
       isPending.value = false;
       throw e;
     }
+    if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+      Promise.resolve(result).then(
+        () => (isPending.value = false),
+        () => (isPending.value = false),
+      );
+      return;
+    }
+    isPending.value = false;
   });
 
-  return [createStateGetter(isPending) as unknown as boolean, startTransition];
+  return [createStateGetter(isPending), startTransition];
 }

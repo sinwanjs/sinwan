@@ -1,12 +1,16 @@
 import { hydrate } from "../hydration/hydrate.ts";
 import { mount } from "../renderer/mount.ts";
 import type { AppInstance } from "../renderer/types.ts";
-import type { SinwanComponent, SinwanElement } from "../types.ts";
+import type { SinwanComponent } from "../types.ts";
 import type { ReactNode } from "./_types/core.ts";
 import {
   type Root,
   type CreateRootOptions,
   hotSwapRootInstance,
+  isSameRootComponent,
+  rootComponentOf,
+  rootErrorHandlers,
+  toComponent,
 } from "./create-root.ts";
 import {
   registerRefreshRoot,
@@ -47,9 +51,12 @@ export function hydrateRoot(
     );
   }
 
-  const cmp = toComponent(children);
+  const errors = rootErrorHandlers(options);
+  const cmp = toComponent(children, "HydratedRoot");
+  let current = rootComponentOf(children);
   let app: AppInstance | null = hydrate(cmp, container, undefined, {
     identifierPrefix: options?.identifierPrefix,
+    errors,
   });
   let unmounted = false;
 
@@ -72,13 +79,21 @@ export function hydrateRoot(
         throw new Error("[sinwan/react] Cannot update an unmounted root.");
       }
 
-      const nextCmp = toComponent(next);
+      const nextCmp = toComponent(next, "Root");
+      const previous = current;
+      current = rootComponentOf(next);
 
-      // HMR fast path (DEV only): hot-swap the component on the existing
-      // (hydrated) ComponentInstance to preserve hook_slots / signal_slots.
-      // Dead-code-eliminated in production, where render() keeps its original
-      // unmount + client-side remount behaviour.
-      if (typeof __DEV__ !== "undefined" && __DEV__ && app && app._instance) {
+      // HMR fast path (DEV only): a new version of the hydrated root component
+      // is hot-swapped on the existing ComponentInstance (state kept); another
+      // component is mounted fresh. Dead-code-eliminated in production, where
+      // render() always unmounts and mounts on the client.
+      if (
+        typeof __DEV__ !== "undefined" &&
+        __DEV__ &&
+        app &&
+        app._instance &&
+        isSameRootComponent(previous, current)
+      ) {
         const swapped = hotSwapRootInstance(app._instance, nextCmp, container);
         if (swapped) {
           app.root = app._instance.element!;
@@ -92,6 +107,7 @@ export function hydrateRoot(
       // After the initial hydration, subsequent renders are client-side mounts.
       app = mount(nextCmp, container, undefined, {
         identifierPrefix: options?.identifierPrefix,
+        errors,
       });
     },
     unmount() {
@@ -106,17 +122,4 @@ export function hydrateRoot(
       unmounted = true;
     },
   };
-}
-
-function toComponent(
-  children: ReactNode | SinwanComponent<any>,
-): SinwanComponent<{}> {
-  if (typeof children === "function") {
-    return children as SinwanComponent<{}>;
-  }
-  const cmp: SinwanComponent<{}> = (() =>
-    children as unknown as SinwanElement) as SinwanComponent<{}>;
-  cmp._SinwanComponent = true;
-  cmp._displayName = "HydratedRoot";
-  return cmp;
 }

@@ -288,7 +288,10 @@ describe("useSyncExternalStore — Usage / Adding support for server rendering",
       expect(() => {
         result = withInstance(instance, () => App({}));
       }).not.toThrow();
-      expect((result as SinwanElement).children![0]).toBe("server");
+      // A state getter (2.6.1), on the server too: it reads the server snapshot.
+      const child = (result as SinwanElement).children![0] as () => string;
+      expect(typeof child).toBe("function");
+      expect(child()).toBe("server");
     } finally {
       (globalThis as any).window = origWindow;
       (globalThis as any).document = origDocument;

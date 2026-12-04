@@ -48,9 +48,11 @@ describe("booleanAttributeValue", () => {
     expect(booleanAttributeValue("aria-selected", false)).toBe("false");
   });
 
-  it("serializes HTML enumerated attributes as 'true' or removal", () => {
+  it("serializes HTML enumerated attributes as 'true' or 'false' (2.6.1)", () => {
     expect(booleanAttributeValue("draggable", true)).toBe("true");
-    expect(booleanAttributeValue("draggable", false)).toBeNull();
+    expect(booleanAttributeValue("draggable", false)).toBe("false");
+    expect(booleanAttributeValue("spellcheck", false)).toBe("false");
+    expect(booleanAttributeValue("contentEditable", false)).toBe("false");
   });
 
   it("keeps presence semantics for boolean and data-* attributes", () => {

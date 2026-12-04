@@ -1,0 +1,63 @@
+# sinwan/react — use-transition
+
+> Source: src/react/use-transition.ts · Import: `sinwan/react` · Types: dist/react/use-transition.d.ts
+
+## Purpose
+
+`useTransition()` returns `[isPending, startTransition]`: run an update (often async: load, then set state) and show a pending state meanwhile. Sinwan has no concurrent rendering; the callback runs right away in a batch.
+
+## API
+
+### `useTransition(): [StateGetter<boolean>, TransitionStartFunction]` — public
+
+- `isPending` — a state getter: pass it whole to JSX (`disabled={isPending}`) or call it (`isPending() ? "Saving…" : "Save"`).
+- `startTransition(callback)` — clears the transition types (`addTransitionType`) unless nested, sets `isPending`, and runs `callback` as an **action** (react/_internal/llms._internal.txt): inside `batch` and the transition marker, counted as running until it returns or, when it returns a promise, until that settles (`useOptimistic` waits for it). `isPending` goes back to `false` then (a rejection is swallowed). A synchronous throw turns it off and rethrows.
+
+## How it works
+
+A signal in a hook slot for `isPending`; `startTransition` is created once per component (hook slot).
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useState, useTransition } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+const loadTab = (id: string) => new Promise<string>((resolve) => setTimeout(() => resolve(`${id} content`), 10));
+
+function Tabs() {
+  const [isPending, startTransition] = useTransition();
+  const [content, setContent] = useState("home content");
+  const open = (id: string) => startTransition(async () => setContent(await loadTab(id)));
+  return (
+    <section>
+      <button disabled={isPending} onClick={() => open("settings")}>
+        {isPending() ? "Loading…" : "Settings"}
+      </button>
+      <p>{content}</p>
+    </section>
+  );
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Tabs />);
+const button = el.querySelector("button")!;
+button.click();
+await nextTick();
+console.log(button.disabled, button.textContent); // true Loading…
+await new Promise((resolve) => setTimeout(resolve, 20));
+console.log(button.disabled, el.querySelector("p")!.textContent); // false settings content
+```
+
+## Pitfalls
+
+- **`isPending` is a function**: `if (isPending)` is always true; call it. TypeScript reports a bare `isPending` in a condition.
+- The callback runs synchronously; nothing is interrupted or deferred.
+- Before 2.6.1, `isPending` was typed `boolean` while being a getter (so `isPending ? … : …` always took the pending branch), and a file importing only `useTransition` from `sinwan/react` got no reactive JSX (sinwan-compiler 1.5.1 fixes that).
+
+## Related
+
+- react/llms.start-transition.txt — without a component
+- react/llms.add-transition-type.txt — transition labels
+- react/llms.use-action-state.txt — pending state for actions

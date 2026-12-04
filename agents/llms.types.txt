@@ -1,0 +1,93 @@
+# sinwan — types
+
+> Source: src/types.ts · Import: `sinwan/component` (also `sinwan`) · Types: dist/types.d.ts
+
+## Purpose
+
+The core types of Sinwan's JSX and components: what JSX produces (`SinwanElement`), what can be rendered (`SinwanNode`), the component function type, props helpers, and the global `__DEV__` declaration.
+
+## API
+
+### `type SinwanPrimitive` — public
+
+`string | number | boolean | null | undefined`. `true`, `false`, `null`, `undefined` render as nothing.
+
+### `type Reactive<T>` — public
+
+`T | Signal<T> | Computed<T> | (() => T)`: a value or something that reads one; used by the JSX attribute types so reactive props type-check.
+
+### `interface SinwanElement` — public
+
+`{ tag: string | symbol | SinwanComponent<any>; props: Record<string, unknown>; children: SinwanNode[] }`: what `jsx()` returns (jsx/llms.jsx-runtime.txt). A string tag is an HTML/SVG element, a symbol a fragment or built-in, a function a component.
+
+### `type SinwanSyncNode`, `type SinwanNode` — public
+
+`SinwanSyncNode`: a primitive, an element, trusted HTML (`HtmlEscapedString`), a signal or computed, a function (a reactive child: called, its result rendered and kept up to date), or an array of nodes. `SinwanNode` adds `Promise<SinwanSyncNode>` (async content). `JSX.Element` is `SinwanNode`.
+
+### `interface SinwanComponent<P extends object = {}>` — public
+
+`(props: PropsWithAutoChildren<P>) => SinwanNode`, with optional `_SinwanComponent` (set by `cc`) and `_displayName` (the name in warnings and owner stacks).
+
+### `type PropsWithAutoChildren<P>` — public
+
+`P` plus `children?: SinwanNode`, unless `P` declares its own `children` (named slots: `children?: SinwanSlots`).
+
+### `type SinwanSlots` — public
+
+`Record<string, SinwanNode>`: named slots passed as the `children` object.
+
+### `type PropsWithChildren<P>`, `type PropsWithSlots<P>` — public
+
+`P & { children?: SinwanNode }` and `P & { children?: SinwanSlots }`.
+
+### `type RenderResult` — public
+
+`SinwanNode` (an alias).
+
+### `interface PageEntry<D extends object = {}>` — public
+
+`{ name: string; page: SinwanComponent<D> }`: an entry of a page registry (`renderPage`, server/llms.renderer.txt).
+
+### `__DEV__` — global declaration
+
+`var __DEV__: boolean | undefined`: Sinwan's development flag, defined only by its own build (dev/llms.warn.txt). Importing Sinwan's types declares it for your code too.
+
+## How it works
+
+Type declarations only.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { cc, type SinwanNode, type SinwanSlots, type SinwanComponent, type PropsWithChildren } from "sinwan/component";
+import { mount } from "sinwan/renderer";
+
+// Named slots: `children` is an object of nodes.
+const Layout = cc<{ children?: SinwanSlots }>(({ children }) => (
+  <div>
+    <header>{children?.header}</header>
+    <main>{children?.body}</main>
+  </div>
+));
+
+const Badge: SinwanComponent<PropsWithChildren<{ tone: "info" | "warn" }>> = (props) => (
+  <span class={props.tone}>{props.children}</span>
+);
+
+const body: SinwanNode = <p>Welcome <Badge tone="info">new</Badge></p>;
+const el = document.body.appendChild(document.createElement("div"));
+mount(() => <Layout>{{ header: <h1>Shop</h1>, body }}</Layout>, el);
+console.log(el.querySelector("header")!.textContent, "|", el.querySelector("main")!.textContent); // Shop | Welcome new
+```
+
+## Pitfalls
+
+- A function child is reactive (called inside an effect); to pass a callback to a component, use a prop with a parameter or an `on…` name (component/llms.live-props.txt).
+- A `SinwanElement` stored in a variable can be rendered in several places: each place sets the component up again (two instances, two states).
+
+## Related
+
+- jsx/llms.jsx-runtime.txt — `jsx`, `Fragment`
+- component/llms.create.txt — `cc`, slots
+- jsx/llms.jsx-types.txt — the `JSX` namespace

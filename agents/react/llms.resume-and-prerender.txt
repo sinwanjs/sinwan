@@ -1,0 +1,39 @@
+# sinwan/react — resume-and-prerender
+
+> Source: src/react/resume-and-prerender.ts · Import: `sinwan/react` · Types: dist/react/resume-and-prerender.d.ts
+
+## Purpose
+
+React's `resumeAndPrerender` finishes a postponed prerender. Sinwan never postpones, so these render the tree again with `prerender`.
+
+## API
+
+### `resumeAndPrerender(node: ReactNode, _postponedState: unknown, options?: PrerenderOptions): Promise<PrerenderResult>` — public
+
+`prerender(node, options)`; the postponed state is ignored.
+
+### `resumeAndPrerenderToNodeStream(node: ReactNode, _postponedState: unknown, options?: PrerenderOptions): Promise<PrerenderToNodeStreamResult>` — public
+
+`prerenderToNodeStream(node, options)`.
+
+## How it works
+
+Direct delegation (react/llms.prerender.txt).
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { resumeAndPrerender } from "sinwan/react";
+
+const { prelude, postponed } = await resumeAndPrerender(<p>Again</p>, null);
+console.log((await new Response(prelude).text()).replace(/<!--[^>]*-->/g, ""), postponed); // <p>Again</p> null
+```
+
+## Pitfalls
+
+- A full render each time; nothing is resumed.
+
+## Related
+
+- react/llms.prerender.txt

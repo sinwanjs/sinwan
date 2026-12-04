@@ -1,0 +1,88 @@
+# sinwan/event — bus
+
+> Source: src/event/bus.ts · Import: `sinwan/event` · Types: dist/event/bus.d.ts
+
+## Purpose
+
+A small synchronous event emitter: subscribe to named events, emit them with arguments, and subscribe to a whole namespace with a trailing `*` (`"cart:*"`). It can be typed by an event map, so names and arguments are checked. `globalEventBus` is one shared instance for app-wide events; `new SinwanEventBus()` gives a private one. Use it for fire-and-forget notifications between parts of an app that do not share a component tree (a toast, "cart changed"); for state, use signals.
+
+## API
+
+### `class SinwanEventBus<Events extends EventMap = EventMap>` — public
+
+`Events` maps each event name to the arguments it carries: `new SinwanEventBus<{ "user:login": [user: User]; toast: [text: string, ms?: number] }>()`. Then `on`/`once`/`emit`/`off` accept only those names, and handlers and `emit` arguments are typed. Without a map, any name and any arguments are accepted, and a handler may still declare typed parameters (`(user: User) => …`).
+
+- `on(event, listener): () => void` — subscribe; returns the unsubscribe function. The same function subscribed twice to one event is one subscription.
+- `onNamespace(pattern: string, listener: NamespaceListener): () => void` — subscribe to every event matching `pattern`; the listener receives **the event name first**, then the arguments. Patterns: `"*"` (every event), `"prefix*"` (every event starting with `prefix`: `"user:*"` matches `"user:login"` and `"user:a:b"`, `"use*"` also matches `"username"`), or an exact name.
+- `off(event, listener)`, `offNamespace(pattern, listener)` — remove a subscription made with `on` / `onNamespace` and that same function.
+- `emit(event, ...args): void` — call the event's listeners with `args`, then the matching namespace listeners with `(event, ...args)`, synchronously, in subscription order. The listeners are those subscribed when `emit` starts (one subscribed by a listener waits for the next `emit`). Every listener runs even if one throws; then `emit` throws that error, or an `AggregateError` with all of them when several threw.
+- `once(event, listener): () => void` — like `on`, removed just before its first call (so an `emit` from inside it does not call it again). Returns its own unsubscribe.
+- `clear(event?)` — with an event: remove that event's listeners (namespace subscriptions stay); without: remove everything.
+- `listenerCount(event): number`, `hasListeners(event): boolean` — the listeners an `emit` of `event` would call: its own and the matching namespace listeners.
+
+### `globalEventBus: SinwanEventBus` — public
+
+The shared, untyped instance the hooks use in the browser (llms.use-event.txt). One per JavaScript realm: on a server, one for the whole process.
+
+### `type EventMap = Record<string, unknown[]>`, `type Listener<Args>`, `type NamespaceListener` — public (types)
+
+`Listener<Args extends unknown[] = unknown[]>` is a listener for an event carrying `Args` (declared through a method, so typed parameters are accepted on an untyped bus). `NamespaceListener` is `Listener<[event: string, ...args: unknown[]]>`.
+
+## How it works
+
+Two maps: event name → `Set` of listeners, and pattern → `Set` of namespace listeners. `emit` copies the event's listeners and the matching namespace listeners, calls each in a `try`, and throws afterwards if any threw. No queueing, no async: listeners run inside `emit`.
+
+## Examples
+
+```tsx
+// any environment
+import { SinwanEventBus } from "sinwan/event";
+
+type User = { id: number; name: string };
+type AppEvents = {
+  "user:login": [user: User];
+  "user:logout": [];
+  toast: [text: string, ms?: number];
+};
+
+const bus = new SinwanEventBus<AppEvents>();
+const log: string[] = [];
+
+const offLogin = bus.on("user:login", (user) => log.push(`login ${user.name}`)); // user: User
+bus.onNamespace("user:*", (event) => log.push(`user:* got ${event}`));
+bus.once("toast", (text, ms) => log.push(`toast ${text} ${ms ?? 3000}`));
+bus.on("user:logout", () => {
+  throw new Error("one listener failed");
+});
+bus.on("user:logout", () => log.push("other logout listener still ran"));
+
+bus.emit("user:login", { id: 1, name: "Ada" });
+bus.emit("toast", "Saved");
+bus.emit("toast", "ignored: once");
+try {
+  bus.emit("user:logout");
+} catch (error) {
+  log.push(`emit threw: ${(error as Error).message}`);
+}
+offLogin();
+bus.clear("user:logout");
+
+console.log(log);
+// ["login Ada", "user:* got user:login", "toast Saved 3000", "other logout listener still ran", "user:* got user:logout", "emit threw: one listener failed"]
+console.log(bus.listenerCount("user:login"), bus.hasListeners("user:logout")); // 1 true  (the "user:*" listener)
+```
+
+## Pitfalls
+
+- **`emit` still throws** when a listener throws (after calling the others): catch around `emit`, or inside listeners that may fail.
+- **Namespace listeners are not typed by the map**: they receive `(event: string, ...args: unknown[])`; narrow the arguments by `event`.
+- **`off(event, fn)` does not remove a `once(event, fn)`**: `once` subscribes a wrapper; use the function `once` returned.
+- Namespace listeners get the event name as their first argument; direct listeners do not.
+- `globalEventBus` is shared by the whole server process: do not use it for per-request data on a server (llms.ssr-context.txt).
+- Before 2.6.1: the bus was untyped (typed handlers did not type-check); `clear(event)` also removed the matching namespace subscriptions; a throwing listener stopped the others; a listener subscribed during an `emit` ran in it; the counts ignored namespace listeners.
+
+## Related
+
+- event/llms.index.txt — the `sinwan/event` entry
+- event/llms.use-event.txt — subscribing from components
+- reactivity/llms.signal.txt — shared state (prefer it to events for state)

@@ -205,11 +205,12 @@ describe("renderNodeToDOM", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("renders HtmlEscapedString as text node", () => {
-    const escaped = new HtmlEscapedString("<b>bold</b>");
+  it("renders HtmlEscapedString as HTML, as the server does (2.6.1)", () => {
+    const escaped = new HtmlEscapedString("<b>bold</b> text");
     const mounted = renderNodeToDOM(escaped as any, container);
-    expect(mounted.type).toBe("text");
-    expect(container.textContent).toBe("<b>bold</b>");
+    expect(mounted.type).toBe("fragment");
+    expect(container.querySelector("b")?.textContent).toBe("bold");
+    expect(container.textContent).toBe("bold text");
   });
 
   it("renders binding descriptor by unwrapping to getter", async () => {
@@ -479,11 +480,8 @@ describe("renderElementToDOM", () => {
         container,
       );
       expect(container.innerHTML).toContain("<b>raw</b>");
-      expect(
-        warnings.some((args) =>
-          String(args[0]).includes("dangerouslySetInnerHTML"),
-        ),
-      ).toBe(true);
+      // No console output (2.6.1): it used to warn on every render, in production too.
+      expect(warnings).toEqual([]);
     } finally {
       console.warn = originalWarn;
     }

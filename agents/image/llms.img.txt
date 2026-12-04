@@ -1,0 +1,77 @@
+# sinwan/image — img
+
+> Source: src/image/img.ts · Import: `sinwan/image` · Types: dist/image/img.d.ts
+
+## Purpose
+
+`<Img>` renders an `<img>` with the attributes a fast image needs: a `srcset` the browser picks from, `width`/`height` (no layout shift), `loading="lazy"` and `decoding="async"` by default, an optional blur placeholder, and `priority` for the hero image (eager, `fetchpriority="high"`, preloaded). Use it instead of a plain `<img>` for photos and illustrations; a plain `<img>` is fine for icons and SVGs.
+
+## API
+
+### `Img(props: ImgProps): SinwanElement` — public component
+
+Props (full list and types: llms.types.txt):
+
+- `src` (required): an `ImageAsset` (what a static source becomes after the build, llms.index.txt) or a URL string (optimized on demand by the loader). Reactive.
+- `alt` (required): `alt=""` for a decorative image. Reactive.
+- `width`, `height`: rendered size in CSS pixels. A runtime source needs `width` (or `fill`, or `sizes`) to pick file sizes. Reactive.
+- `sizes`: switches the `srcset` to width descriptors over the configured device sizes (and adds `max-width:100%;height:auto`).
+- `densities` (default `[1, 2]`): the `x` descriptors when there is no `sizes`.
+- `fill`: absolutely positioned at 100% × 100% of a positioned parent; `width`/`height` are dropped; `sizes` defaults to `100vw`.
+- `fit` (`object-fit`), `aspectRatio` (`1.5`, `"3/2"`, `"3:2"` → `aspect-ratio`), `quality` (1–100, default from the config, 75), `format`.
+- `placeholder="blur"` + `blurDataURL` (runtime sources; static ones get one generated): a blurred preview as the background until the image loads (also when it loaded before hydration), shown again for a new `src` until that one loads. `placeholder="empty"` turns an asset's blur off.
+- `priority`: `loading="eager"`, `fetchpriority="high"`, and a `<link rel="preload" as="image">` (with `imagesrcset`/`imagesizes`) rendered before the `<img>`, in the server HTML too. `renderShell` writes it into `<head>`; in the browser it is kept in `document.head` while the image is mounted.
+- `loading`, `decoding`, `fetchPriority`, `unoptimized` (render `src` as is), `loader` (custom URL builder, a CDN for example).
+- Passed through to the `<img>`: `id`, `class`, `style` (merged after the generated styles; numbers get `px` unless unitless), `title`, `crossOrigin`, `referrerPolicy`, `role`, `tabIndex`, `aria-*`, `data-*`, `ref` (a callback or `{ current }`), `onerror`, `onload`, and any other prop.
+
+Attributes are written in this order: `loading`, `decoding`, `fetchpriority`, `sizes`, `srcset`, `src`, `alt`, `width`, `height`, `style` (`loading`/`srcset` before `src`, so the browser does not start the wrong download).
+
+In development (the package's development build), a missing `alt`, a runtime source without `width`/`fill`, or `placeholder="blur"` on a runtime source without `blurDataURL` throw an `ImageUsageError` (llms.props.txt) while the component is set up: the image renders nothing and the error goes to `onError`/the console.
+
+## How it works
+
+`Img` is a plain function component. It builds one `computed` of all attributes from `getImageProps(props)` (llms.props.txt) and one `computed` per attribute, so a change of a reactive prop (`src={product.value.photo}`) updates only the attributes that changed. A signal remembers which `src` has loaded (set by `onload`, or by the `ref` when the image is already `complete` at hydration); while it matches the current `src`, the `style` has no blur. It returns an `<img>` element (with `priority`, a fragment of the preload `<link>`, marked as a head element, and the `<img>`); the renderers (client, server, hydration) treat it like any other element.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { cc } from "sinwan/component";
+import { Img } from "sinwan/image";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const product = signal({ name: "Green tea", photo: "/uploads/tea.jpg" });
+const Card = cc(() => (
+  <article>
+    <Img src={product.value.photo} alt={product.value.name} width={160} height={160} fit="cover" class="thumb" />
+  </article>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(Card, root);
+const img = root.querySelector("img")!;
+console.log(img.getAttribute("src")); // /_sinwan/image?url=%2Fuploads%2Ftea.jpg&w=256&q=75
+console.log(img.getAttribute("srcset"));
+// /_sinwan/image?url=%2Fuploads%2Ftea.jpg&w=256&q=75 1x, /_sinwan/image?url=%2Fuploads%2Ftea.jpg&w=384&q=75 2x
+console.log(img.getAttribute("loading"), img.getAttribute("width"), img.className, img.getAttribute("style")); // lazy 160 thumb object-fit: cover;
+
+product.value = { name: "Coffee", photo: "/uploads/coffee.jpg" };
+await nextTick();
+console.log(img.getAttribute("alt"), img.getAttribute("src")); // Coffee /_sinwan/image?url=%2Fuploads%2Fcoffee.jpg&w=256&q=75
+```
+
+## Pitfalls
+
+- **A runtime URL goes through the on-demand handler** (`/_sinwan/image?url=…`): the server must mount `createImageHandler` from `sinwan-compiler/image` on that route (llms.index.txt), with the same sizes and qualities as `configureImages`. For files served as they are, pass `unoptimized`; for a CDN, a `loader`.
+- **Give `width` (CSS pixels) for runtime sources**, or `fill`/`sizes`: the file size is chosen from it. `fill` needs a parent with `position: relative` (or absolute/fixed) and a size.
+- **In production, a missing `alt` renders `alt=""`**: the image is then treated as decorative and hidden from screen readers. The type requires `alt`; do not silence it.
+- `Img` takes no children.
+- Before 2.6.1: numbers in a `style` object had no unit; the blur stayed when the image loaded before hydration and was removed for good after the first load; `priority` was preloaded only in the browser; an image without style had an empty `style=""`.
+
+## Related
+
+- image/llms.index.txt — static vs runtime sources, the build plugin and the handler
+- image/llms.props.txt — `getImageProps`, configuration, loaders
+- image/llms.types.txt — every prop's type
+- jsx/llms.enhanced-elements.txt — `<link>`/`<title>` in the head

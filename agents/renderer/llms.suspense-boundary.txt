@@ -1,0 +1,63 @@
+# sinwan/renderer — suspense-boundary
+
+> Source: src/renderer/suspense-boundary.ts · Import: none (internal) · Types: dist/renderer/suspense-boundary.d.ts
+
+## Purpose
+
+The stack of `Suspense` boundaries that are rendering, and each boundary's cache of async component results. The renderer uses it to send a pending promise to the nearest boundary instead of rendering a placeholder, and to reuse a resolved async component on the boundary's retry.
+
+## API
+
+All internal.
+
+### `interface SuspenseBoundary`
+
+`{ promises, onResolved, asyncComponentResults?, asyncComponentCursor? }`: the promises thrown during the current attempt, the retry callback, the boundary's results (kept across attempts) and this attempt's occurrence counter.
+
+### `pushSuspenseBoundary(boundary)`, `popSuspenseBoundary()`, `getActiveSuspenseBoundary()`
+
+The stack, pushed while a boundary renders its children.
+
+### `type AsyncComponentResult`, `type AsyncComponentResults`
+
+How an async component settled (`{ status: "fulfilled", value }` or `{ status: "rejected", reason, reported? }`), stored per component and per occurrence.
+
+### `nextAsyncComponentSlot(boundary, component): number`
+
+The component's occurrence index in this attempt (0 for the first `<UserCard>`, 1 for the second): its cache key. Retries render children in the same order, so each instance finds its own result.
+
+### `getAsyncComponentResult(boundary, component, slot)`, `cacheAsyncComponentResult(boundary, component, slot, promise)`
+
+Read and fill the cache. Rejections are cached too: the next attempt reports the error once and then renders nothing for that instance (control-flow/components/suspense/llms.suspense.txt).
+
+## How it works
+
+`renderComponentToDOM` (llms.render-element.txt) takes a slot for each component rendered under a boundary; a cached result skips the setup. A promise child (`renderNodeToDOM`) under a boundary is tracked and thrown to it while pending.
+
+## Examples
+
+```ts
+import {
+  cacheAsyncComponentResult,
+  getAsyncComponentResult,
+  nextAsyncComponentSlot,
+  type SuspenseBoundary,
+} from "../src/renderer/suspense-boundary.ts"; // internal: inside the sinwan repository
+
+const boundary: SuspenseBoundary = { promises: new Set(), onResolved() {}, asyncComponentResults: new Map() };
+function UserCard() {}
+const first = nextAsyncComponentSlot(boundary, UserCard);
+const second = nextAsyncComponentSlot(boundary, UserCard);
+cacheAsyncComponentResult(boundary, UserCard, second, Promise.resolve("user 2"));
+await Promise.resolve();
+console.log(first, second, getAsyncComponentResult(boundary, UserCard, second)); // 0 1 { status: "fulfilled", value: "user 2" }
+```
+
+## Pitfalls
+
+- Not a public API: use `Suspense` (control-flow/components/suspense/llms.suspense.txt).
+
+## Related
+
+- control-flow/components/suspense/llms.suspense.txt
+- renderer/llms.render-element.txt

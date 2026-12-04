@@ -6,6 +6,7 @@ import { getCurrentInstance } from "../../../component/instance.ts";
 import {
   pushSuspenseBoundary,
   popSuspenseBoundary,
+  type AsyncComponentResults,
 } from "../../../renderer/suspense-boundary.ts";
 import { renderNodeToDOM } from "../../../renderer/render-children.ts";
 import { removeMountedNode } from "../../../renderer/unmount.ts";
@@ -62,7 +63,7 @@ export function hydrateSuspense(
   let disposed = false;
   let fallbackNode: MountedNode | null = null;
   let contentNodes: MountedNode[] = [];
-  const asyncComponentResults = new Map<Function, unknown>();
+  const asyncComponentResults: AsyncComponentResults = new Map();
 
   const dispose = effect(() => {
     void retrySignal.value;
@@ -70,6 +71,10 @@ export function hydrateSuspense(
     if (initialized) {
       for (const node of contentNodes) {
         removeMountedNode(node);
+      }
+      // The fallback hydrated during the first pass was among them.
+      if (fallbackNode && contentNodes.includes(fallbackNode)) {
+        fallbackNode = null;
       }
       contentNodes = [];
 
@@ -143,7 +148,9 @@ export function hydrateSuspense(
       }
 
       for (const promise of boundary.promises) {
-        promise.then(() => boundary.onResolved());
+        // Retry when it settles either way: a rejection is rethrown by the
+        // retry as that component's error (no unhandled rejection).
+        promise.then(boundary.onResolved, boundary.onResolved);
       }
       boundary.promises.clear();
 
@@ -193,7 +200,9 @@ export function hydrateSuspense(
         boundary.promises.add(err as PromiseLike<unknown>);
         fallbackNode = hydrateNode(props.fallback, cursor);
         parent.insertBefore(endAnchor, cursor.current);
-        block.children = fallbackNode ? [fallbackNode] : [];
+        // Content hydrated before the suspending child stays tracked, so the
+        // retry removes it with the fallback.
+        block.children = fallbackNode ? [...nodes, fallbackNode] : [...nodes];
         contentNodes = block.children;
         initialized = true;
       } else {
@@ -202,7 +211,9 @@ export function hydrateSuspense(
     }
 
     for (const promise of boundary.promises) {
-      promise.then(() => boundary.onResolved());
+      // Retry when it settles either way: a rejection is rethrown by the
+      // retry as that component's error (no unhandled rejection).
+      promise.then(boundary.onResolved, boundary.onResolved);
     }
     boundary.promises.clear();
   });

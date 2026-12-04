@@ -10,7 +10,7 @@ import {
 import { getSSRContext } from "../event/ssr-context.ts";
 import { getSinwanData } from "../hydration/index.ts";
 
-import { createEventHook, type EventHookOn, type Fn } from "./shared.ts";
+import { createEventHook, tryOnUnmounted, type EventHookOn, type Fn } from "./shared.ts";
 
 export type { EventHookOn, Fn };
 export type Stoppable = { stop: Fn; start: Fn; isPending: Signal<boolean> };
@@ -383,6 +383,15 @@ export function useFetch<T>(
 
   if (options.timeout) timer = useTimeoutFn(abort, options.timeout);
 
+  // Unmounting the calling component cancels a request still running: it is
+  // aborted and no longer the latest, so it writes nothing afterwards.
+  tryOnUnmounted(() => {
+    if (!isLoading.peek()) return;
+    executeCounter += 1;
+    timer?.stop();
+    abort();
+  });
+
   let executeCounter = 0;
 
   let hasConsumedCache = false;
@@ -400,8 +409,14 @@ export function useFetch<T>(
     return null;
   }
 
+  // Set by the synchronous part of `execute` when the server render already
+  // has this request's result: nothing new to wait for.
+  let servedFromServerCache = false;
+
   const execute = async (throwOnFailed = false) => {
     let resolvedUrl = resolve(url);
+    // The server request this fetch belongs to, read once: after an `await`
+    // the global slot may hold another request's context.
     const ssrCtx = getSSRContext();
     if (ssrCtx?.baseUrl && !isAbsoluteURL(resolvedUrl)) {
       resolvedUrl = joinPaths(ssrCtx.baseUrl, resolvedUrl);
@@ -415,8 +430,8 @@ export function useFetch<T>(
         if (cached) return applyCached(cached);
       }
       // SSR cache
-      const ssrCtx = getSSRContext();
       if (ssrCtx?.fetchCache?.has(cacheKey)) {
+        servedFromServerCache = true;
         return applyCached(ssrCtx.fetchCache.get(cacheKey));
       }
     }
@@ -497,12 +512,21 @@ export function useFetch<T>(
         if (!isLatest()) return fetchResponse;
         response.value = fetchResponse;
         statusCode.value = fetchResponse.status;
-        responseData = await fetchResponse.clone()[config.type]();
+        // Read the body, but check the status first: an error page that is
+        // not JSON must report the HTTP error, not a parse error.
+        let parseError: unknown = null;
+        try {
+          responseData = await fetchResponse.clone()[config.type]();
+        } catch (reason) {
+          parseError = reason;
+          responseData = null;
+        }
         if (!isLatest()) return fetchResponse;
         if (!fetchResponse.ok) {
           data.value = options.initialData ?? null;
-          throw new Error(fetchResponse.statusText);
+          throw new Error(fetchResponse.statusText || `HTTP ${fetchResponse.status}`);
         }
+        if (parseError) throw parseError;
         if (options.afterFetch) {
           ({ data: responseData } = await options.afterFetch({
             data: responseData,
@@ -516,7 +540,6 @@ export function useFetch<T>(
         responseEvent.trigger(fetchResponse);
 
         // Cache for SSR hydration
-        const ssrCtx = getSSRContext();
         if (ssrCtx?.fetchCache) {
           ssrCtx.fetchCache.set(cacheKey, {
             data: responseData,
@@ -533,24 +556,30 @@ export function useFetch<T>(
           return null;
         };
         if (!isLatest()) return replaced();
-        let errorData = fetchError.message || fetchError.name;
+        const message = fetchError.message || fetchError.name;
+        let errorData = message;
         if (options.onFetchError) {
-          ({ error: errorData, data: responseData } =
-            await options.onFetchError({
-              data: responseData,
-              error: fetchError,
-              response: response.value,
-              context,
-              execute,
-            }));
+          const handled = await options.onFetchError({
+            data: responseData,
+            error: fetchError,
+            response: response.value,
+            context,
+            execute,
+          });
           if (!isLatest()) return replaced();
+          // A hook may replace `error` and `data`. One that leaves the error
+          // as it was (createFetch's combined hooks return the whole context)
+          // keeps the message, so `error` is the same type either way.
+          if (handled && "error" in handled && handled.error !== fetchError) {
+            errorData = handled.error;
+          }
+          if (handled && "data" in handled) responseData = handled.data;
         }
         error.value = errorData;
         if (options.updateDataOnError) data.value = responseData;
         errorEvent.trigger(fetchError);
 
         // Cache error for SSR
-        const ssrCtx = getSSRContext();
         if (ssrCtx?.fetchCache) {
           ssrCtx.fetchCache.set(cacheKey, {
             data: options.updateDataOnError ? responseData : null,
@@ -665,10 +694,13 @@ export function useFetch<T>(
 
   if (options.immediate) {
     if (typeof window === "undefined") {
-      // On server, execute and register promise for two-pass SSR rendering
+      // On the server, start the request and register it with the render,
+      // which sets the component up again once it is done. A result the
+      // render already has is not a new request.
+      servedFromServerCache = false;
       const promise = execute();
       const ssrCtx = getSSRContext();
-      if (ssrCtx?.pendingFetches) {
+      if (ssrCtx?.pendingFetches && !servedFromServerCache) {
         ssrCtx.pendingFetches.add(promise);
       }
     } else {

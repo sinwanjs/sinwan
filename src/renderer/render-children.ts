@@ -28,16 +28,18 @@ import {
   getCurrentInstance,
   queueUpdatedHooks,
   fireMountedHooks,
+  handleComponentError,
   withInstance,
   type ComponentInstance,
 } from "../component/instance.ts";
 import { removeMountedNode } from "./unmount.ts";
 import {
   isTemplateResult,
+  isServerTemplateResult,
   isBindingDescriptor,
   type SinwanTemplateResult,
 } from "./template-identity.ts";
-import { templateToMount } from "./template.ts";
+import { liveTemplateFrom, templateToMount } from "./template.ts";
 import { getActiveSuspenseBoundary } from "./suspense-boundary.ts";
 
 /** Client reactive-function anchors (inlined to avoid importing hydration). */
@@ -85,16 +87,19 @@ export function renderNodeToDOM(
     return { type: "text", node: text };
   }
 
-  // Pre-escaped HTML string
+  // Trusted HTML (`safeHtml`, `raw`): parsed as HTML, as the server renders it.
   if (node instanceof HtmlEscapedString) {
-    const text = domOps.createTextNode(node.value);
-    insertNode(parent, text, anchor);
-    return { type: "text", node: text };
+    return renderTrustedHtmlToDOM(node.value, parent, anchor, namespace);
   }
 
   // Compiler-generated template result
   if (isTemplateResult(node)) {
     return renderTemplateResultToDOM(templateToMount(node), parent, anchor);
+  }
+
+  // A server template result (JSX created while hydrating, rendered later).
+  if (isServerTemplateResult(node)) {
+    return renderTemplateResultToDOM(liveTemplateFrom(node), parent, anchor);
   }
 
   // Binding descriptor (from explicitBindings mode in non-hoisted JSX).
@@ -176,6 +181,19 @@ export function renderNodeToDOM(
       domOps.remove(placeholder);
       if (owner) fireMountedHooks(owner);
       queueUpdatedHooks(owner);
+    }, (reason: unknown) => {
+      // A rejected async component: route it like a synchronous setup error
+      // (nearest `onError`, else logged) instead of an unhandled rejection.
+      // The placeholder stays: the component renders nothing.
+      if (mounted.disposed) return;
+      const error = reason instanceof Error ? reason : new Error(String(reason));
+      // `isAsyncPending` stays set: the failed component never mounts, so
+      // its `onMounted` callbacks (registered before the await) never run.
+      if (owner) {
+        handleComponentError(owner, error);
+      } else {
+        console.error("[Sinwan] Unhandled component error:", error);
+      }
     });
 
     return mounted;
@@ -432,4 +450,46 @@ function insertNode(parent: Node, child: Node, anchor: Node | null): void {
   } else {
     domOps.appendChild(parent, child);
   }
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/**
+ * Insert trusted HTML (`HtmlEscapedString`) as DOM nodes after a fragment
+ * anchor. Inside SVG the markup is parsed in an `<svg>` so it gets the SVG
+ * namespace. The server writes the same markup unescaped.
+ */
+function renderTrustedHtmlToDOM(
+  html: string,
+  parent: Node,
+  anchor: Node | null,
+  namespace: string | null,
+): MountedNode {
+  const anchorComment = domOps.createComment("sinwan-f");
+  insertNode(parent, anchorComment, anchor);
+  const template = document.createElement("template");
+  let source: ParentNode = template.content;
+  if (namespace === SVG_NS) {
+    template.innerHTML = `<svg>${html}</svg>`;
+    source = template.content.firstElementChild ?? template.content;
+  } else {
+    template.innerHTML = html;
+  }
+  const children: MountedNode[] = [];
+  for (const node of Array.from(source.childNodes)) {
+    insertNode(parent, node, anchor);
+    children.push(
+      node instanceof Element
+        ? {
+            type: "element",
+            node,
+            children: [],
+            eventCleanups: null,
+            attrDisposers: null,
+            refCleanup: null,
+          }
+        : { type: "text", node: node as Text },
+    );
+  }
+  return { type: "fragment", children, anchor: anchorComment };
 }

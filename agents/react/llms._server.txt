@@ -1,0 +1,51 @@
+# sinwan/react — _server
+
+> Source: src/react/_server.ts · Import: `sinwan/react` · Types: dist/react/_server.d.ts
+
+## Purpose
+
+The server half of `sinwan/react`: React DOM Server's renderers, plus Sinwan's whole-document helpers and islands, re-exported here so a React-style server can import everything from `sinwan/react`. Run them where there is no `document`.
+
+## API
+
+| Export | Doc |
+| --- | --- |
+| `renderToString` | llms.render-to-string.txt |
+| `renderToStaticMarkup` | llms.render-to-static-markup.txt |
+| `renderToReadableStream`, `ReactReadableStream` | llms.render-to-readable-stream.txt |
+| `renderToPipeableStream` | llms.render-to-pipeable-stream.txt |
+| `resume`, `resumeToPipeableStream` | llms.resume.txt |
+| `renderShell`, `streamShell`, `ShellOptions`, `ShellScript`, `ShellStylesheet` | server/llms.shell.txt |
+| `island`, `isIslandElement`, `IslandOptions`, `IslandMeta` | component/llms.island.txt |
+| `RenderToReadableStreamOptions`, `RenderToPipeableStreamOptions`, `PipeableStream`, `NodeJS_WritableStream`, `BootstrapScript`, `ResumeOptions`, `ResumeToPipeableStreamOptions` | _types/llms._types.txt |
+
+## How it works
+
+Re-exports. The React renderers are thin wrappers over Sinwan's hydratable renderers (server/llms.hydration-markers.txt, server/llms.stream.txt), so their output hydrates with `hydrateRoot`.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { renderShell, useState } from "sinwan/react";
+
+function App() {
+  const [visits] = useState(42);
+  return <main><h1>Shop</h1><p>{visits} visits</p></main>;
+}
+
+// A whole document: <head>, the app in <div id="app">, the module script, and a boot snippet that hydrates.
+// /client.js must export the component as `default` and `hydrate` (server/llms.shell.txt).
+const html = await renderShell({ component: App, title: "Shop", scripts: ["/client.js"] });
+console.log(html.includes("<title>Shop</title>"), html.includes('src="/client.js"'), html.includes("42")); // true true true
+```
+
+## Pitfalls
+
+- `renderShell` is the easiest correct choice for a full page: it embeds `useFetch` data and boots hydration (server/llms.shell.txt). The React renderers give only the tree's HTML.
+- All renderers return promises.
+
+## Related
+
+- react/llms.index.txt
+- server/llms.index.txt — the native server API

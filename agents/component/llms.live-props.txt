@@ -1,0 +1,103 @@
+# sinwan/component — live-props
+
+> Source: src/component/live-props.ts · Import: `sinwan/component` · Types: dist/component/live-props.d.ts
+
+## Purpose
+
+Props in Sinwan are live: a component body runs once, so a prop that changes must be re-read, not copied. When a parent writes `<Child value={count.value} />`, the compiler passes a getter (`value={() => count.value}`). This file wraps the props bag in a Proxy that calls such getters on every read. Inside `cc`, `props.value` is always the current value, and reading it in JSX or in an effect tracks the parent's signal.
+
+## API
+
+### `createLiveProps<T extends object>(raw: T): T` — public (used by `cc`)
+
+Returns a live view of `raw`. Reading a key:
+- an own key whose value is a **zero-argument function** is called and its result returned (`unwrap`, llms.normalization.txt);
+- **callback keys are never called**: `on` + an uppercase letter (`onPress`, `onValueChange`) or a DOM event name (`onclick`, `oninput`, …). `open` is not a callback key and is unwrapped;
+- functions with parameters, Signal objects and plain values are returned as they are;
+- `'key' in props` checks the raw bag (a passed `undefined` is "in"; an omitted key is not).
+Writes, `defineProperty`, `delete`, `Object.keys` and spreads go to the raw bag. Idempotent: wrapping a live view, or the same raw bag twice, returns the same proxy.
+
+### `createLiveRest<T extends object>(props: T, omit: readonly PropertyKey[]): T` — internal (compiler output)
+
+A live view without the keys in `omit`. The compiler emits it for a rest pattern: `cc(({ label, ...rest }) => …)` becomes `const rest = createLiveRest(props, ["label"])`.
+
+### `getSpreadProps<T extends object>(props: T): T` — internal (compiler output)
+
+What to spread into JSX: the **raw** bag (or, for a rest view, a copy of the raw keys that are not omitted), so getters pass through and native attributes stay reactive. The compiler wraps `{...props}` / `{...rest}` in it.
+
+### `getRawProps<T extends object>(props: T): T` — public
+
+The raw bag behind a live view (getters not called), or `props` itself if it is not live.
+
+### `isLiveProps(value: unknown): boolean` — public
+
+True for a view made by `createLiveProps` / `createLiveRest`.
+
+## How it works
+
+Proxies are cached in `WeakMap`s (raw → proxy, proxy → raw, proxy → omitted keys). `ComponentInstance.props` keeps the raw bag (HMR, `Activity` replay and `children` injection need it); only the setup function sees the proxy.
+
+The compiler (sinwan-compiler `live-cc-destructure`) rewrites a flat destructure in a `cc` parameter so it stays live: `({ text, size = 12 }) => <span>{text}</span>` becomes `(props) => <span>{props.text}</span>`, and `size` becomes `props.size === undefined ? 12 : props.size` everywhere it is used, in the body too. Nested patterns (`({ user: { name } })`) are not rewritten: they are snapshots.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { signal, effect, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const log: string[] = [];
+const count = signal(0);
+
+const Child = cc<{ value: number; label?: string }>(({ value, label = "n" }) => {
+  const snapshot = value; // a copy taken once, at setup
+  effect(() => {
+    log.push(`effect ${value}`); // tracks the parent's signal
+  });
+  return <b>{label}={value} first={snapshot}</b>;
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(cc(() => <Child value={count.value} />), root);
+count.value = 5;
+await nextTick();
+console.log(root.textContent, log); // "n=5 first=0" ["effect 0", "effect 5"]
+```
+
+```tsx
+import { cc } from "sinwan/component";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+// Rest props forwarded to a native element stay reactive; callbacks are not called on read.
+const Button = cc<{ label: string; onPress: () => void; disabled?: boolean; title?: string }>(
+  ({ label, onPress, ...rest }) => (
+    <button {...rest} onclick={onPress}>
+      {label}
+    </button>
+  ),
+);
+
+let pressed = 0;
+const busy = signal(false);
+const root = document.body.appendChild(document.createElement("div"));
+mount(cc(() => <Button label="Save" title="Save the form" disabled={busy.value} onPress={() => pressed++} />), root);
+root.querySelector("button")!.click();
+busy.value = true;
+await nextTick();
+console.log(pressed, root.querySelector("button")!.hasAttribute("disabled")); // 1 true
+```
+
+## Pitfalls
+
+- **Copying a prop into a local is a snapshot** (`const v = props.value`, or `const snapshot = value` above). Read the prop where it is used, or derive with `computed(() => props.value * 2)`.
+- **A zero-argument function prop is read as a getter.** `<Dialog close={() => setOpen(false)} />` delivers the call's result, not the function. Name callbacks `onX` (`onClose`), or give them a parameter. The compiler reports the inline form (SW101).
+- **Do not pass a Signal object to mean "reactive value".** Pass the read: `value={count.value}`. A Signal object prop is not unwrapped; the child gets the Signal and must read `.value` itself.
+- **`typeof props.x === "function"` cannot detect a getter** (it is already called). Use `getRawProps(props).x` when you really need the raw value.
+- Spread with `{...props}` in JSX, not `Object.assign({}, props)` / `{ ...props }` in code: a code spread copies current values (a snapshot), while the JSX spread keeps getters.
+
+## Related
+
+- component/llms.create.txt — `cc`, which applies `createLiveProps`
+- reactivity/llms.normalization.txt — `unwrap`, `resolve`
+- DIAGNOSTICS.md (package root) — SW101 (zero-argument function prop), SW110 (snapshot local)

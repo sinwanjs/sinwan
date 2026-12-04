@@ -1,0 +1,103 @@
+# sinwan/reactivity — signal
+
+> Source: src/reactivity/signal.ts · Import: `sinwan/reactivity` · Types: dist/reactivity/signal.d.ts
+
+## Purpose
+
+A signal is a reactive box for one value. Reading `.value` subscribes the effect that is currently running; writing `.value` schedules every subscriber to re-run. Signals are the base of all state in Sinwan: components, computed values, the renderer and the control-flow components all react to them. There is no `setState` and no re-render of a component: only the effects that read a changed signal run again.
+
+## API
+
+### `signal<T>(initial: T): Signal<T>` — public
+
+Creates a signal holding `initial`.
+
+- A signal created while a component runs its setup is registered on that component instance (in creation order), in every build. When the same setup runs again on that instance (`Activity`/`Key` show, HMR hot swap), each `signal()` call returns the registered signal, so its value survives. Signals created later (in lifecycle callbacks, list rows, effects) are not registered.
+
+### `interface Signal<T>` — public
+
+- `value: T` — read: returns the value and tracks the running effect (if any). Write: if the new value is `Object.is`-equal to the current one, nothing happens; otherwise stores it, schedules subscribers, then calls `subscribe` listeners synchronously.
+- `peek(): T` — returns the value without tracking.
+- `subscribe(fn: (value: T) => void): () => void` — a manual listener called synchronously on every effective write (not on subscribe, not on equal writes). Returns an unsubscribe function. It is not an effect: it does not track what `fn` reads.
+- Not in the interface but present: `toString()` and `valueOf()` read `.value` (tracked), so `` `${count}` `` and `count + 1` work. Prefer `.value`.
+
+### `isSignal(value: unknown): value is Signal<unknown>` — public
+
+True for objects created by `signal()`. Uses a `Symbol.for("Sinwan:signal")` brand, so it works across bundle copies.
+
+### `withoutSignalSlotRegistration<T>(fn: () => T): T` — internal
+
+Runs `fn` with HMR slot registration turned off for signals it creates (re-entrant). Used by the React hook bridge (`src/react/_internal/bridge.ts`) so signals created inside `useState`/`useReducer` do not shift the component's signal slot cursor. Not exported from `sinwan/reactivity`.
+
+## How it works
+
+- A signal is a `Dep`: it keeps a dense array of subscribing `ReactiveEffect`s. The getter calls `track(this)`, the setter calls `trigger(this)` (see llms.effect.txt).
+- `trigger` does not run effects; it schedules them for the next microtask flush (see llms.scheduler.txt). So right after `count.value = 1`, effects have not run yet. Use `batch` or `flushSync` to run them synchronously.
+- Equality is `Object.is`: writing the same primitive is a no-op, `NaN` equals `NaN`, `+0` and `-0` differ.
+- Signals are shallow. Mutating an object or array inside a signal (`list.value.push(x)`, `user.value.name = "a"`) does not notify anyone. Replace the value instead.
+- Signal slots: signals created in component setup are stored by position (`withSetupInstance`, component/llms.instance.txt). On a setup replay (`Activity` show, HMR hot swap) each `signal()` call returns the stored signal at the same position.
+
+## Examples
+
+```ts
+import { signal, effect, flushSync } from "sinwan/reactivity";
+
+const count = signal(0);
+const seen: number[] = [];
+effect(() => {
+  seen.push(count.value); // runs now (0), then after each change
+});
+
+count.value = 1;
+// seen is still [0]: effects run in a microtask
+flushSync();
+// seen is [0, 1]
+
+count.value = 1; // same value: nothing scheduled
+console.log(count.peek(), seen); // 1 [0, 1]
+```
+
+```ts
+import { signal, effect, flushSync } from "sinwan/reactivity";
+
+const todos = signal<string[]>([]);
+let runs = 0;
+effect(() => {
+  todos.value;
+  runs++;
+});
+
+todos.value.push("a"); // wrong: mutates in place, nobody is notified
+flushSync();
+todos.value = [...todos.value, "b"]; // right: a new array is a new value
+flushSync();
+console.log(todos.value, runs); // ["a", "b"] 2
+```
+
+```ts
+import { signal } from "sinwan/reactivity";
+
+const name = signal("Ada");
+const stop = name.subscribe((next) => console.log("now", next)); // not called yet
+name.value = "Grace"; // logs "now Grace" synchronously
+stop();
+```
+
+## Pitfalls
+
+- **Not React state.** There is no setter function and no re-render. Read and write `.value`. A component body runs once, so a value computed from `count.value` in the body is a snapshot (compiler diagnostic SW110, see DIAGNOSTICS.md). Read `.value` inside JSX, an effect, or a `computed`.
+- **In JSX, read `.value`** (`{count.value}`) or pass the signal itself (`{count}`); both update. The compiler wraps reads it can type as a `Signal`; a plain getter property that returns an array is not reactive in compiled JSX.
+- **Effects are asynchronous.** Code right after a write sees the new `.value`, but effects and the DOM update in the microtask flush. In tests, call `flushSync()` or `await nextTick()`.
+- **Shallow only.** In-place mutation of objects and arrays is invisible. Assign a new object/array.
+- **`subscribe` listeners run synchronously** on each write, before effects run. Do not use them for DOM work that needs batching; use `effect`.
+- **Creating signals conditionally in a component setup** (inside an `if`) shifts the signal slots, so after a setup replay (`Activity` show, HMR) two signals can swap state. Create them unconditionally, in the same order.
+- `toString()`/`valueOf()` track like `.value`: using a signal in a string inside an effect subscribes that effect.
+
+## Related
+
+- component/llms.instance.txt — signal slots and setup replays (HMR, `Activity`)
+- reactivity/llms.effect.txt — `track`, `trigger`, effects, `untrack`
+- reactivity/llms.scheduler.txt — when subscribers run
+- reactivity/llms.computed.txt — derived values
+- reactivity/llms.batch.txt — several writes, one flush
+- reactivity/llms.normalization.txt — `resolve` / `unwrap` of signals and getters

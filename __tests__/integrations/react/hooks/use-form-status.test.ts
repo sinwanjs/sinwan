@@ -23,12 +23,6 @@ let container: HTMLElement;
 let win: InstanceType<typeof Window>;
 
 beforeEach(() => {
-  _setFormStatus({
-    pending: false,
-    data: null,
-    method: null,
-    action: null,
-  });
   win = new Window({ url: "http://localhost" });
   (globalThis as any).document = win.document;
   (globalThis as any).window = win;
@@ -152,11 +146,12 @@ describe("useFormStatus — Usage / Read the form data", () => {
 
     mount(App, container);
     expect(status.data()).toBeNull();
+    const formEl = container.querySelector("form") as unknown as HTMLFormElement;
 
     const fd = new FormData();
     fd.append("name", "Alice");
 
-    _setFormStatus({
+    _setFormStatus(formEl, {
       pending: true,
       data: fd,
       method: "post",
@@ -169,7 +164,7 @@ describe("useFormStatus — Usage / Read the form data", () => {
     expect(status.method()).toBe("post");
     expect(typeof status.action()).toBe("function");
 
-    _setFormStatus({
+    _setFormStatus(formEl, {
       pending: false,
       data: null,
       method: null,
@@ -178,6 +173,65 @@ describe("useFormStatus — Usage / Read the form data", () => {
 
     expect(status.pending()).toBe(false);
     expect(status.data()).toBeNull();
+  });
+});
+
+// ─── Per form (2.6.1) ────────────────────────────────────────────────────
+
+describe("useFormStatus — per form", () => {
+  it("another form submitting does not make this one pending", async () => {
+    let finish!: () => void;
+    const statuses: any[] = [];
+    const Submit = cc(() => {
+      const status = useFormStatus();
+      statuses.push(status);
+      return el("button", { type: "submit", disabled: status.pending }, "Go");
+    });
+    const App = cc(() =>
+      el(
+        "div",
+        {},
+        jsx("form", {
+          id: "a",
+          action: () => new Promise<void>((resolve) => (finish = resolve)),
+          children: el(Submit as any, {}),
+        }),
+        jsx("form", { id: "b", action: async () => {}, children: el(Submit as any, {}) }),
+      ),
+    );
+    mount(App, container);
+    const formA = container.querySelector("#a") as unknown as HTMLFormElement;
+    formA.dispatchEvent(new (win as any).Event("submit", { bubbles: true, cancelable: true }));
+    expect(statuses[0].pending()).toBe(true);
+    expect(statuses[1].pending()).toBe(false);
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(statuses[0].pending()).toBe(false);
+  });
+
+  it("stays pending until every overlapping submission of the form has ended", async () => {
+    const finishers: Array<() => void> = [];
+    let status: any;
+    const Submit = cc(() => {
+      status = useFormStatus();
+      return el("button", { type: "submit" }, "Go");
+    });
+    const App = cc(() =>
+      jsx("form", {
+        action: () => new Promise<void>((resolve) => finishers.push(resolve)),
+        children: el(Submit as any, {}),
+      }),
+    );
+    mount(App, container);
+    const formEl = container.querySelector("form") as unknown as HTMLFormElement;
+    formEl.dispatchEvent(new (win as any).Event("submit", { bubbles: true, cancelable: true }));
+    formEl.dispatchEvent(new (win as any).Event("submit", { bubbles: true, cancelable: true }));
+    finishers[0]!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(status.pending()).toBe(true);
+    finishers[1]!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(status.pending()).toBe(false);
   });
 });
 

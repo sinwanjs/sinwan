@@ -1,0 +1,84 @@
+# sinwan/reactivity — scheduler
+
+> Source: src/reactivity/scheduler.ts · Import: `sinwan/reactivity` · Types: dist/reactivity/scheduler.d.ts
+
+## Purpose
+
+Decides when effects re-run. A signal write does not run its subscribers immediately: it queues them, and one microtask later the scheduler runs every queued effect once, in creation order. This merges many writes in the same synchronous block into one update. `nextTick` waits for that flush; `flushSync` runs it now.
+
+## API
+
+### `nextTick(fn?: () => void): Promise<void>` — public
+
+Resolves after the pending flush has run (or on the next microtask if nothing is pending). `fn`, if given, runs just before the promise resolves. Use it in tests and when code must see the DOM after a write.
+
+### `flushSync(): void` — public
+
+Runs the pending flush synchronously, now. Does nothing if no flush is pending. `batch()` calls it at the end. Primarily for tests and for code that must see effects applied before continuing.
+
+### `interface EffectNode` — internal
+
+What the scheduler queues: `{ id: number; active: boolean; run(): void }`. `ReactiveEffect` implements it.
+
+### `scheduleEffect(effect: EffectNode): void` — internal
+
+Adds an active effect to the queue (a `Set`, so an effect queued twice runs once) and schedules the microtask flush. Called by `ReactiveEffect.notify()`.
+
+### `unscheduleEffect(effect: EffectNode): void` — internal
+
+Removes an effect from the queue. Called by `ReactiveEffect.dispose()`, so a disposed effect never runs.
+
+### `isFlushingEffects(): boolean` — internal
+
+True while a flush is running. Not exported from `sinwan/reactivity`.
+
+## How it works
+
+1. `scheduleEffect` adds to `pendingEffects` and, if no flush is scheduled, calls `queueMicrotask(flush)`.
+2. `flush` takes the queued effects, sorts them by `id` (creation order, so parents created before children run first), clears the queue and runs each active one. An error in an effect is caught and logged as `[Sinwan] Effect flush error:`; the others still run.
+3. While a flush runs, it counts as scheduled, so a write made during it never queues another microtask: the effects it queues join the running flush. That holds for the microtask flush and for one started by `flushSync`.
+4. Effects queued during the flush are run in further passes, at most 10 extra passes. Anything still queued after that stays queued (no new microtask), runs again on the next update, and warns once in development (SW208).
+5. After the effects, the queued `nextTick` callbacks run.
+
+## Examples
+
+```ts
+import { signal, effect, nextTick } from "sinwan/reactivity";
+
+const n = signal(0);
+const order: string[] = [];
+effect(() => {
+  order.push(`effect ${n.value}`);
+});
+
+n.value = 1;
+n.value = 2; // two writes, one re-run
+await nextTick(() => order.push("tick"));
+console.log(order); // ["effect 0", "effect 2", "tick"]
+```
+
+```ts
+import { signal, effect, flushSync } from "sinwan/reactivity";
+
+const n = signal(0);
+let last = -1;
+effect(() => {
+  last = n.value;
+});
+n.value = 5;
+console.log(last); // 0: not flushed yet
+flushSync();
+console.log(last); // 5
+```
+
+## Pitfalls
+
+- **Intermediate values are skipped.** Writes `1` then `2` in the same tick produce one run that sees `2`. If every value matters, use `signal.subscribe` (synchronous) or push to an array.
+- **Convergence limit:** chains of effects that keep queueing each other stop after 10 extra passes (SW208 in development). A cycle between effects, or an effect that writes its own dependency (llms.effect.txt), is a bug in the effects, not something to tune.
+- `flushSync()` leaves the microtask it replaced queued; when that microtask runs with nothing queued, it only runs `nextTick` callbacks.
+- In tests, assert after `flushSync()` or `await nextTick()`, never right after a write.
+
+## Related
+
+- reactivity/llms.effect.txt — `notify()`, `dispose()`, the self-write loop
+- reactivity/llms.batch.txt — `batch()` = writes + `flushSync()`

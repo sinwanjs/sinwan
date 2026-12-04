@@ -1,0 +1,57 @@
+# sinwan/common — element-markers
+
+> Source: src/common/element-markers.ts · Import: internal · Types: dist/common/element-markers.d.ts
+
+## Purpose
+
+Names shared by the JSX enhancers and the renderers to mark special elements: props that the enhanced tags (jsx/llms.enhanced-elements.txt) set for the renderers and that are never written as attributes, and the attribute that marks a head element the server moved into `<head>`.
+
+## API
+
+### `HEAD_ELEMENT_PROP = "__sinwanHead"` — internal
+
+Set on `<title>`, `<meta>`, stylesheet `<link precedence>`, async `<script>`, `<style precedence>` (and `<Img priority>`'s preload link): the element belongs in `<head>`. Server renders with `hoistHead` (`renderShell`) collect it into `out.head`; the client puts it in `document.head`.
+
+### `SELECT_VALUE_PROP = "__sinwanSelectValue"` — internal
+
+A `<select>`'s value(s) for the server: its matching `<option>`s get `selected` in the server HTML.
+
+### `HEAD_ELEMENT_ATTR = "data-sinwan-head"` — internal
+
+Written on each head element the server moved into `<head>`; hydration adopts those elements instead of rendering new ones.
+
+## How it works
+
+Plain constants, so the enhancers, the client renderer, the server renderers and the hydration walker agree on the names.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cc } from "sinwan/component";
+import { renderShell } from "sinwan/server";
+
+const Page = cc(() => (
+  <main>
+    <title>Shop</title>
+    <select value="b">
+      <option value="a">A</option>
+      <option value="b">B</option>
+    </select>
+  </main>
+));
+
+const html = await renderShell({ component: Page, bootScript: false });
+console.log(html.includes('<title data-sinwan-head="">Shop</title>'), html.includes('<option value="b" selected>')); // true true
+console.log(html.includes("__sinwan")); // false
+```
+
+## Pitfalls
+
+- `__sinwan…` props are internal: do not set them yourself.
+
+## Related
+
+- jsx/llms.enhanced-elements.txt — the enhancers that set them
+- server/llms.component.txt — `hoistHead`, `placeElement`
+- hydration/llms.walk.txt — adoption of head elements

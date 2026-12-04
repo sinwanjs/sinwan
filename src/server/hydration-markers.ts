@@ -12,12 +12,24 @@
  *   // → '<div data-sinwan-id="c0"><p>Count: <!--sinwan-t:0-->5<!--/sinwan-t--></p>...</div>'
  */
 
+import {
+  HTML_CONTENT_PROPS,
+  htmlContentOf,
+  propsHtmlContent,
+} from "../common/html-content.ts";
 import type { SinwanElement, SinwanNode, SinwanComponent } from "../types.ts";
 import { HtmlEscapedString, escapeHtml } from "../common/escaper.ts";
-import { renderServerAttribute } from "./attribute-utils.ts";
+import { markSelectedOptions, renderServerAttribute } from "./attribute-utils.ts";
+import { renderNodeS } from "./renderer.ts";
+import { SELECT_VALUE_PROP } from "../common/element-markers.ts";
 import { isSignal } from "../reactivity/signal.ts";
 import { isComputed } from "../reactivity/computed.ts";
-import { DEFAULT_HYDRATION_ADAPTER as adapter } from "../hydration/markers.ts";
+import {
+  DEFAULT_HYDRATION_ADAPTER as adapter,
+  asyncWithMarkers,
+  suspendedWithMarkers,
+  trustedHtmlWithMarkers,
+} from "../hydration/markers.ts";
 import { isEventProp, toEventName } from "../renderer/events.ts";
 import { type TemplateDef } from "../renderer/template-protocol.ts";
 import {
@@ -25,17 +37,24 @@ import {
   isBindingDescriptor,
 } from "../renderer/template.ts";
 import { isReactive, resolve } from "../reactivity/index.ts";
+import type { ComponentInstance } from "../component/instance.ts";
 import {
-  createComponentInstance,
-  getCurrentInstance,
-  setCurrentInstance,
-} from "../component/instance.ts";
+  createServerHost,
+  createServerRender,
+  finishServerRender,
+  placeElement,
+  runServerComponent,
+  type ServerRender,
+  type ServerRenderOptions,
+} from "./component.ts";
 import {
   ISLAND_TAG,
   ISLAND_ATTR,
   ISLAND_PROPS_ATTR,
+  ISLAND_PATH_ATTR,
   isIslandElement,
   escapeIslandPropsJson,
+  islandPropsJson,
   type IslandElement,
 } from "../component/island.ts";
 import {
@@ -44,6 +63,7 @@ import {
   For,
   Index,
   Key,
+  Match,
   Portal,
   Switch,
   Show,
@@ -77,19 +97,27 @@ import { resolveSwitchRenderNode } from "../control-flow/components/switch/ssr.t
 import { resolveViewTransitionRenderNode } from "../control-flow/components/view-transition/ssr.ts";
 import { renderVirtualHtml } from "../control-flow/components/virtual/ssr.ts";
 import { resolveVisibleRenderNode } from "../control-flow/components/visible/ssr.ts";
-import { setSSRContext, createSSRContext } from "../event/ssr-context.ts";
 
 const STATE_GETTER_MARKER = Symbol.for("sinwan.state_getter");
 
 // ─── Hydration context ─────────────────────────────────────
 
-export interface HydrationContext {
+/** Hydration marker counters, shared by a whole render (and each island's own). */
+export interface HydrationMarkerCounters {
   componentIndex: number;
   textIndex: number;
   eventIndex: number;
 }
 
-function createHydrationContext(): HydrationContext {
+/** Where a hydratable render is: its counters, the owning component, the render. */
+export interface HydrationContext {
+  markers: HydrationMarkerCounters;
+  /** The component instance that owns the nodes being rendered. */
+  owner: ComponentInstance;
+  render: ServerRender;
+}
+
+export function createMarkerCounters(): HydrationMarkerCounters {
   return { componentIndex: 0, textIndex: 0, eventIndex: 0 };
 }
 
@@ -97,114 +125,56 @@ function ssrReset(): void {
   void 0;
 }
 
-function hydrationHostComponent(): null {
-  return null;
-}
-
-function createDummyHydrationInstance(prefix: string) {
-  hydrationHostComponent();
-  const dummy = createComponentInstance(
-    hydrationHostComponent as unknown as SinwanComponent<any>,
-    {},
-    null,
-  );
-  dummy.identifierPrefix = prefix;
-  return dummy;
-}
-
 // ─── Public API ────────────────────────────────────────────
 
 /**
- * Render a component to an HTML string with hydration markers.
+ * Render a component to an HTML string with hydration markers. A component
+ * whose setup starts `useFetch` requests is set up again once they are done,
+ * so the HTML contains the data; `options.out.fetchData` receives it.
  */
 export async function renderToHydratableString(
   component: SinwanComponent<any>,
   props?: Record<string, unknown>,
-  options?: {
-    identifierPrefix?: string;
-    out?: { fetchData?: Record<string, any> };
-    baseUrl?: string;
-  },
+  options?: ServerRenderOptions,
 ): Promise<string> {
-  const ctx = createHydrationContext();
-  const mergedProps = props ?? {};
-
-  // Create a temporary instance so lifecycle hooks register silently
-  const instance = createComponentInstance(component, mergedProps, null);
-  if (options?.identifierPrefix) {
-    instance.identifierPrefix = options.identifierPrefix;
-  }
-  const prev = setCurrentInstance(instance);
-
-  const ssrCtx = createSSRContext();
-  if (options?.baseUrl) {
-    ssrCtx.baseUrl = options.baseUrl;
-  }
-  const prevSSR = setSSRContext(ssrCtx);
-
+  const render = createServerRender(options);
   try {
-    // First pass: render to HTML to trigger fetches from nested sync components
-    let result = (await Promise.resolve(
-      component(mergedProps) as unknown,
-    )) as SinwanNode;
-
-    let html: string;
-    if (result && typeof result === "object" && "tag" in result) {
-      html = await renderElementH(result, ctx, true /* isComponentRoot */);
-    } else {
-      html = await renderNodeH(result as SinwanNode, ctx);
-    }
-
-    // Wait for any fetches started during rendering, then re-render
-    // with data populated so the HTML includes fetched content.
-    if (ssrCtx.pendingFetches.size > 0) {
-      const pending = Array.from(ssrCtx.pendingFetches);
-      ssrCtx.pendingFetches.clear();
-      await Promise.all(pending);
-
-      // Re-create context for second pass to avoid stale state
-      const ctx2 = createHydrationContext();
-      const result2 = (await Promise.resolve(
-        component(mergedProps) as unknown,
-      )) as SinwanNode;
-      if (result2 && typeof result2 === "object" && "tag" in result2) {
-        return await renderElementH(result2, ctx2, true);
-      }
-      return await renderNodeH(result2 as SinwanNode, ctx2);
-    }
-
-    return html;
+    const { instance, result, suspended } = await runServerComponent(
+      component,
+      props ?? {},
+      null,
+      render,
+    );
+    const ctx: HydrationContext = {
+      markers: createMarkerCounters(),
+      owner: instance,
+      render,
+    };
+    const html = await renderComponentResultH(result, ctx);
+    return suspended ? suspendedWithMarkers(html, instance.idPath) : html;
   } finally {
-    if (options?.out && ssrCtx.fetchCache.size) {
-      options.out.fetchData = Object.fromEntries(ssrCtx.fetchCache);
-    }
-    setCurrentInstance(prev);
-    setSSRContext(prevSSR);
+    finishServerRender(render);
   }
 }
 
 /**
- * Render a raw SinwanNode tree with hydration markers.
+ * Render a raw SinwanNode tree with hydration markers, under a hidden root
+ * instance (hydrate it with a component that returns the same tree).
  */
 export async function renderNodeToHydratableString(
   node: SinwanNode,
-  options?: { identifierPrefix?: string },
+  options?: ServerRenderOptions,
 ): Promise<string> {
-  const ctx = createHydrationContext();
-  const prefix = options?.identifierPrefix ?? "";
-
-  // Create a temporary root instance so useId works correctly even when the
-  // rendered tree is a plain function component (not a cc component), and so
-  // child components inherit an identifierPrefix.
-  const dummy = createDummyHydrationInstance(prefix);
-  const prev = setCurrentInstance(dummy);
-  const prevSSR = setSSRContext(createSSRContext());
-
+  const render = createServerRender(options);
   try {
+    const ctx: HydrationContext = {
+      markers: createMarkerCounters(),
+      owner: createServerHost(render),
+      render,
+    };
     return await renderNodeH(node, ctx);
   } finally {
-    setCurrentInstance(prev);
-    setSSRContext(prevSSR);
+    finishServerRender(render);
   }
 }
 
@@ -230,7 +200,7 @@ const VOID_ELEMENTS = new Set([
 /**
  * Render a node with hydration markers.
  */
-async function renderNodeH(
+export async function renderNodeH(
   node: SinwanNode,
   ctx: HydrationContext,
 ): Promise<string> {
@@ -239,12 +209,12 @@ async function renderNodeH(
   if (typeof node === "string") return escapeHtml(node);
   if (typeof node === "number") return String(node);
 
-  if (node instanceof HtmlEscapedString) return node.value;
+  if (node instanceof HtmlEscapedString) return trustedHtmlWithMarkers(node.value);
 
   // Signal or Computed → wrap with text markers
   if (isSignal(node) || isComputed(node)) {
     const value = (node as any).value;
-    const idx = ctx.textIndex++;
+    const idx = ctx.markers.textIndex++;
     return `${adapter.emitTextOpenMarker(idx)}${escapeHtml(String(value))}${adapter.emitTextCloseMarker()}`;
   }
 
@@ -252,7 +222,7 @@ async function renderNodeH(
   if (typeof node === "function" && (node as any)[STATE_GETTER_MARKER]) {
     const value = (node as any)();
     if (typeof value === "string" || typeof value === "number") {
-      const idx = ctx.textIndex++;
+      const idx = ctx.markers.textIndex++;
       return `${adapter.emitTextOpenMarker(idx)}${escapeHtml(String(value))}${adapter.emitTextCloseMarker()}`;
     }
     return await renderNodeH(value, ctx);
@@ -273,14 +243,14 @@ async function renderNodeH(
   }
 
   if (node instanceof Promise) {
-    return renderNodeH(await node, ctx);
+    return asyncWithMarkers(await renderNodeH(await node, ctx));
   }
 
   // Compiler-generated server template result (no DOM available). Serialize
   // the static shell with hydration markers for each dynamic slot, so the
   // client hydration walker can attach to the resulting DOM.
   if (isServerTemplateResult(node)) {
-    return renderServerTemplate(node.def, node.dynamics, ctx);
+    return renderServerTemplateH(node.def, node.dynamics, ctx);
   }
 
   if (typeof node === "object" && "tag" in node) {
@@ -327,11 +297,66 @@ async function renderNodeH(
  * - `event` slots: the ` onEvent=""` placeholder is replaced with
  *   `data-sinwan-ev="event:N"`.
  */
-async function renderServerTemplate(
+/**
+ * A compiler server template with hydration markers (event indices, text
+ * markers), sharing `ctx` with the surrounding render or stream.
+ */
+export function renderServerTemplateH(
   def: TemplateDef,
   dynamics: unknown[],
   ctx: HydrationContext,
 ): Promise<string> {
+  return fillServerTemplate(def, dynamics, {
+    event: (eventName) =>
+      ` ${adapter.eventAttr}="${eventName}:${ctx.markers.eventIndex++}"`,
+    child: (value) => renderServerTemplateChild(value, ctx),
+  });
+}
+
+/** How `fillServerTemplate` renders event and child slots. */
+export interface ServerTemplateSlots {
+  /** Attribute text for an event slot (`click`), or "" to drop it. */
+  event: (eventName: string) => string;
+  /** HTML for a child slot's value. */
+  child: (value: unknown) => Promise<string>;
+}
+
+/**
+ * Serialize a compiler server template (`_$createTemplate` without a DOM):
+ * attribute slots get their current values, event and child slots are
+ * rendered by `slots`. Used with hydration markers by the hydratable renderers
+ * and without them by `renderToString`.
+ */
+export async function fillServerTemplate(
+  def: TemplateDef,
+  dynamics: unknown[],
+  slots: ServerTemplateSlots,
+): Promise<string> {
+  const pieces = splitServerTemplate(def, dynamics, slots.event);
+  let html = pieces.html[0]!;
+  for (let i = 0; i < pieces.values.length; i++) {
+    html += (await slots.child(pieces.values[i])) + pieces.html[i + 1]!;
+  }
+  return html;
+}
+
+/**
+ * A compiled template with its attribute and event slots filled in, cut at
+ * its child slots: `html[0] values[0] html[1] values[1] … html[n]`, in
+ * document order. The streams write the pieces and stream each value between.
+ */
+export interface ServerTemplatePieces {
+  html: string[];
+  values: unknown[];
+}
+
+let templateNonce = 0;
+
+export function splitServerTemplate(
+  def: TemplateDef,
+  dynamics: unknown[],
+  event: (eventName: string) => string,
+): ServerTemplatePieces {
   let html = def.html;
 
   // Pass 1: resolve attr/event slots by replacing their ` name=""` placeholders.
@@ -340,17 +365,22 @@ async function renderServerTemplate(
   // association. The compiler emits ` ${name}=""` for each attr/event slot.
   for (let i = 0; i < def.slots.length; i++) {
     const slot = def.slots[i]!;
-    if (slot.type === "attr" && slot.name) {
-      const value = dynamics[i];
-      const resolved = resolveSlotValue(value);
+    if (slot.type === "attr" && slot.name && HTML_CONTENT_PROPS.has(slot.name)) {
+      // `innerHTML` / `dangerouslySetInnerHTML`: the element's content. Done
+      // in this first pass, before child markers change sibling positions.
+      html = removeFirst(html, ` ${slot.name}=""`);
+      const content = htmlContentOf(slot.name, resolveSlotValue(dynamics[i])) ?? "";
+      html = injectHtmlAtPath(html, slot.path ?? [], content);
+    } else if (slot.type === "attr" && slot.name) {
+      const resolved = resolveSlotValue(dynamics[i]);
       // renderServerAttribute returns the full ` name="value"` string (or
       // "" for null/false). Replace the ` name=""` placeholder with it.
       const rendered = renderServerAttribute(slot.name, resolved);
-      const placeholder = ` ${slot.name}=""`;
-      if (html.includes(placeholder)) {
-        html = rendered
-          ? html.replace(placeholder, rendered)
-          : html.replace(placeholder, "");
+      // The compiler writes the placeholder under the HTML name
+      // (`htmlFor` → ` for=""`, `defaultValue` → ` value=""`).
+      const placeholder = attributePlaceholder(html, slot.name);
+      if (placeholder) {
+        html = replaceFirst(html, placeholder, rendered);
       } else if (rendered) {
         html = insertAttributeAtPath(html, slot.path ?? [], rendered);
       }
@@ -359,34 +389,89 @@ async function renderServerTemplate(
         ? slot.name.slice(2).toLowerCase()
         : slot.name;
       const placeholder = ` ${slot.name}=""`;
-      const replacement = ` ${adapter.eventAttr}="${eventName}:${ctx.eventIndex++}"`;
-      html = html.includes(placeholder)
-        ? html.replace(placeholder, replacement)
-        : insertAttributeAtPath(html, slot.path ?? [], replacement);
-    } else if (slot.type === "ref") {
-      // Refs are client-only — no SSR output
-      continue;
+      const replacement = event(eventName);
+      if (html.includes(placeholder)) {
+        html = replaceFirst(html, placeholder, replacement);
+      } else if (replacement) {
+        html = insertAttributeAtPath(html, slot.path ?? [], replacement);
+      }
     }
+    // `ref` slots are client-only: no server output.
   }
 
-  // Pass 2: resolve child slots. Marker-based slots replace `<!--s:N-->`.
-  // Sole-dynamic parent-fill slots have no marker — inject at `slot.path`.
+  // Pass 2: put a token where each child slot goes. Slots without a marker
+  // (an element's only child) are found by path, so they go first, while the
+  // `<!--s:N-->` comments still occupy their sibling positions; then each
+  // marker is swapped for its token.
+  const nonce = `\u0000${(templateNonce++).toString(36)}${Math.random().toString(36).slice(2)}:`;
+  const token = (i: number) => `${nonce}${i}\u0000`;
+  const children: { slot: number; marker: string }[] = [];
   let childSlotCount = 0;
   for (let i = 0; i < def.slots.length; i++) {
     const slot = def.slots[i]!;
     if (slot.type !== "child") continue;
-    const marker = `<!--s:${childSlotCount}-->`;
-    const value = dynamics[i];
-    const rendered = await renderServerTemplateChild(value, ctx);
-    if (html.includes(marker)) {
-      html = html.replace(marker, rendered);
-    } else {
-      html = injectHtmlAtPath(html, slot.path, rendered);
+    children.push({ slot: i, marker: `<!--s:${childSlotCount++}-->` });
+  }
+  for (const child of children) {
+    if (!html.includes(child.marker)) {
+      html = injectHtmlAtPath(html, def.slots[child.slot]!.path, token(child.slot));
     }
-    childSlotCount++;
+  }
+  for (const child of children) {
+    if (html.includes(child.marker)) {
+      html = replaceFirst(html, child.marker, token(child.slot));
+    }
   }
 
-  return html;
+  // Cut at the tokens, in document order.
+  const found: { at: number; slot: number; length: number }[] = [];
+  for (const child of children) {
+    const text = token(child.slot);
+    const at = html.indexOf(text);
+    if (at !== -1) found.push({ at, slot: child.slot, length: text.length });
+  }
+  found.sort((a, b) => a.at - b.at);
+  const pieces: ServerTemplatePieces = { html: [], values: [] };
+  let from = 0;
+  for (const { at, slot, length } of found) {
+    pieces.html.push(html.slice(from, at));
+    pieces.values.push(dynamics[slot]);
+    from = at + length;
+  }
+  pieces.html.push(html.slice(from));
+  return pieces;
+}
+
+/**
+ * Replace the first `search` in `html` with `replacement`, literally: a string
+ * replacement would expand `$&`, `$'` and `` $` `` in user text.
+ */
+function replaceFirst(html: string, search: string, replacement: string): string {
+  const at = html.indexOf(search);
+  if (at === -1) return html;
+  return html.slice(0, at) + replacement + html.slice(at + search.length);
+}
+
+function removeFirst(html: string, search: string): string {
+  return replaceFirst(html, search, "");
+}
+
+/** JSX prop names the compiler writes into template HTML under another name. */
+const HTML_ATTRIBUTE_NAMES: Record<string, string> = {
+  htmlFor: "for",
+  className: "class",
+  defaultValue: "value",
+  defaultChecked: "checked",
+};
+
+/** The ` name=""` placeholder of an attribute slot present in `html`, if any. */
+function attributePlaceholder(html: string, name: string): string | null {
+  const own = ` ${name}=""`;
+  if (html.includes(own)) return own;
+  const htmlName = HTML_ATTRIBUTE_NAMES[name];
+  if (htmlName === undefined) return null;
+  const alias = ` ${htmlName}=""`;
+  return html.includes(alias) ? alias : null;
 }
 
 /**
@@ -624,7 +709,7 @@ function resolveSlotValue(value: unknown): unknown {
   return value;
 }
 
-async function renderServerTemplateChild(
+export async function renderServerTemplateChild(
   value: unknown,
   ctx: HydrationContext,
 ): Promise<string> {
@@ -638,8 +723,10 @@ async function renderServerTemplateChild(
   // Signal / Computed → wrap scalar value in sinwan-t text markers.
   if (isSignal(value) || isComputed(value)) {
     const v = (value as any).value;
-    const idx = ctx.textIndex++;
-    return `${adapter.emitTextOpenMarker(idx)}${escapeHtml(String(v))}${adapter.emitTextCloseMarker()}`;
+    const idx = ctx.markers.textIndex++;
+    // Same text as the client's reactive slot: nothing for null/booleans.
+    const text = v == null || typeof v === "boolean" ? "" : String(v);
+    return `${adapter.emitTextOpenMarker(idx)}${escapeHtml(text)}${adapter.emitTextCloseMarker()}`;
   }
 
   // Zero-arity getter (reactive-wrap mode): resolve and wrap scalars.
@@ -647,7 +734,7 @@ async function renderServerTemplateChild(
     const v = (value as any)();
     if (v == null || typeof v === "boolean") return "";
     if (typeof v === "string" || typeof v === "number") {
-      const idx = ctx.textIndex++;
+      const idx = ctx.markers.textIndex++;
       return `${adapter.emitTextOpenMarker(idx)}${escapeHtml(String(v))}${adapter.emitTextCloseMarker()}`;
     }
     return await renderNodeH(v as SinwanNode, ctx);
@@ -668,7 +755,7 @@ export async function renderElementH(
   const { tag, props, children } = element;
 
   if (tag === ISLAND_TAG || isIslandElement(element)) {
-    return await renderIslandH(element as IslandElement);
+    return await renderIslandHtml(element as IslandElement, ctx.owner, ctx.render);
   }
 
   // Fragment
@@ -703,7 +790,8 @@ export async function renderElementH(
     tag === Dynamic ||
     tag === Portal ||
     tag === ErrorBoundary ||
-    tag === Virtual
+    tag === Virtual ||
+    tag === Match
   ) {
     return await renderElementH((tag as Function)(props), ctx, isComponentRoot);
   }
@@ -819,62 +907,43 @@ export async function renderElementH(
     return await renderIntrinsicH(tag, props, children, ctx, isComponentRoot);
   }
 
-  const results: any[] = new Array(children.length);
-  for (let i = 0; i < children.length; i++) {
-    results[i] = renderNodeH(children[i], ctx);
-  }
-  await Promise.all(results);
-
-  return results.join("");
+  return renderNodeH(children, ctx);
 }
 
 /**
- * Render a functional component — calls it and marks the root element.
+ * Render a component: run its setup under a new instance (waiting for its
+ * `useFetch` requests) and render its result.
  */
 async function renderComponentH(
   component: Function,
   props: Record<string, unknown>,
   ctx: HydrationContext,
 ): Promise<string> {
-  // Set a temporary instance for lifecycle hooks
-  const parentInstance = getCurrentInstance();
-  const instance = createComponentInstance(
-    component as any,
+  const { instance, result, suspended } = await runServerComponent(
+    component as SinwanComponent<any>,
     props,
-    parentInstance,
+    ctx.owner,
+    ctx.render,
   );
-  if (parentInstance) {
-    parentInstance.children.push(instance);
+  const html = await renderComponentResultH(result, { ...ctx, owner: instance });
+  return suspended ? suspendedWithMarkers(html, instance.idPath) : html;
+}
+
+/**
+ * Render what a component returned; its root element gets the component
+ * marker. An async component's output is wrapped in async markers.
+ */
+async function renderComponentResultH(
+  result: unknown,
+  ctx: HydrationContext,
+): Promise<string> {
+  if (result instanceof Promise) {
+    return asyncWithMarkers(await renderComponentResultH(await result, ctx));
   }
-  const prev = setCurrentInstance(instance);
-
-  try {
-    const result = component(props);
-
-    if (result instanceof Promise) {
-      const awaited = await result;
-      if (awaited && typeof awaited === "object" && "tag" in awaited) {
-        return await renderElementH(
-          awaited as SinwanElement,
-          ctx,
-          true /* mark as component root */,
-        );
-      }
-      return await renderNodeH(awaited as SinwanNode, ctx);
-    }
-
-    if (result && typeof result === "object" && "tag" in result) {
-      return await renderElementH(
-        result as SinwanElement,
-        ctx,
-        true /* mark as component root */,
-      );
-    }
-
-    return await renderNodeH(result as SinwanNode, ctx);
-  } finally {
-    setCurrentInstance(prev);
+  if (result && typeof result === "object" && "tag" in result) {
+    return renderElementH(result as SinwanElement, ctx, true);
   }
+  return renderNodeH(result as SinwanNode, ctx);
 }
 
 /**
@@ -887,11 +956,55 @@ async function renderIntrinsicH(
   ctx: HydrationContext,
   isComponentRoot: boolean,
 ): Promise<string> {
+  const attrs = renderHydratableAttributes(props, ctx.markers, isComponentRoot);
+
+  // Void elements
+  if (VOID_ELEMENTS.has(tag)) {
+    return placeElement(ctx.render, props, tag, attrs, null);
+  }
+
+  // Dangerous inner HTML
+  const html = propsHtmlContent(props);
+  if (html !== null) {
+    return placeElement(ctx.render, props, tag, attrs, html);
+  }
+
+  // A title's or textarea's content is text only (comments would show as
+  // text): rendered without markers; hydration binds it without them.
+  if (tag === "title" || tag === "textarea") {
+    const text = await renderNodeS(children, { owner: ctx.owner, render: ctx.render });
+    return placeElement(ctx.render, props, tag, attrs, text);
+  }
+
+  // Render children with markers
+  const promises: Promise<string>[] = [];
+  for (let i = 0; i < children.length; i++) {
+    promises.push(renderNodeH(children[i], ctx));
+  }
+  const childResults = await Promise.all(promises);
+  let childrenHtml = "";
+  for (let i = 0; i < childResults.length; i++) {
+    childrenHtml += childResults[i];
+  }
+  if (tag === "select") childrenHtml = markSelectedOptions(childrenHtml, props[SELECT_VALUE_PROP]);
+
+  return placeElement(ctx.render, props, tag, attrs, childrenHtml);
+}
+
+/**
+ * The attributes of a runtime element with hydration markers: the component
+ * marker on a component's root element, `data-sinwan-ev` for its events.
+ */
+export function renderHydratableAttributes(
+  props: Record<string, unknown>,
+  markers: HydrationMarkerCounters,
+  isComponentRoot: boolean,
+): string {
   let attrs = "";
 
   // Component boundary marker
   if (isComponentRoot) {
-    attrs += ` ${adapter.emitComponentMarker(ctx.componentIndex++)}`;
+    attrs += ` ${adapter.emitComponentMarker(markers.componentIndex++)}`;
   }
 
   // Event markers + regular attributes
@@ -908,9 +1021,7 @@ async function renderIntrinsicH(
     }
 
     if (isEventProp(key)) {
-      // Collect event markers
-      const eventName = toEventName(key);
-      eventBindings.push([eventName, ctx.eventIndex++]);
+      eventBindings.push([toEventName(key), markers.eventIndex++]);
       continue;
     }
 
@@ -933,38 +1044,13 @@ async function renderIntrinsicH(
     attrs += renderServerAttribute(key, resolvedValue);
   }
 
-  // Add event attribute
   if (eventBindings.length > 0) {
     attrs += ` ${adapter.emitEventMarker(eventBindings)}`;
   }
 
-  // Void elements
-  if (VOID_ELEMENTS.has(tag)) {
-    return `<${tag}${attrs}>`;
-  }
-
-  // Dangerous inner HTML
-  const dangerous = props.dangerouslySetInnerHTML as
-    | { __html?: string }
-    | undefined;
-  if (dangerous && typeof dangerous.__html === "string") {
-    return `<${tag}${attrs}>${dangerous.__html}</${tag}>`;
-  }
-
-  // Render children with markers
-  // replace map/Promise.all with for loop to avoid creating an intermediate array
-  const promises: Promise<string>[] = [];
-  for (let i = 0; i < children.length; i++) {
-    promises.push(renderNodeH(children[i], ctx));
-  }
-  const childResults = await Promise.all(promises);
-  let childrenHtml = "";
-  for (let i = 0; i < childResults.length; i++) {
-    childrenHtml += childResults[i];
-  }
-
-  return `<${tag}${attrs}>${childrenHtml}</${tag}>`;
+  return attrs;
 }
+
 
 async function renderNodeMaybeRoot(
   node: SinwanNode,
@@ -984,31 +1070,31 @@ async function renderNodeMaybeRoot(
 }
 
 /**
- * Render an island within an already-hydratable document. The island's own
- * subtree gets a fresh hydration context (component / text / event indices
- * restart at 0) so the client can hydrate it independently — the surrounding
- * hydration walk skips over the wrapper element's data attributes.
+ * Render an island: its wrapper (name, props JSON, tree position) around the
+ * component's hydratable HTML. The island has its own marker counters (so
+ * `hydrateIslands` can hydrate it alone, in any order) and sees no
+ * `provide()` from the page. Used by every server renderer.
  */
-async function renderIslandH(element: IslandElement): Promise<string> {
+export async function renderIslandHtml(
+  element: IslandElement,
+  owner: ComponentInstance,
+  render: ServerRender,
+): Promise<string> {
   const { __island, __props } = element.props;
-  const innerCtx = createHydrationContext();
-  const inner = await renderComponentH(
-    __island.component as Function,
+  const json = islandPropsJson(__island, __props);
+  const { instance, result, suspended } = await runServerComponent(
+    __island.component,
     __props,
-    innerCtx,
+    owner,
+    render,
+    { isolated: true },
   );
-
-  let json: string;
-  try {
-    json = __island.serializeProps(__props);
-  } catch (err) {
-    throw new Error(
-      `island(${__island.name}): failed to serialise props — ${(err as Error).message}`,
-    );
-  }
-
-  const safeName = escapeHtml(__island.name);
-  const safeProps = escapeIslandPropsJson(json);
-  return `<${__island.tag} ${ISLAND_ATTR}="${safeName}" ${ISLAND_PROPS_ATTR}="${safeProps}">${inner}</${__island.tag}>`;
+  const rendered = await renderComponentResultH(result, {
+    markers: createMarkerCounters(),
+    owner: instance,
+    render,
+  });
+  const inner = suspended ? suspendedWithMarkers(rendered, instance.idPath) : rendered;
+  const path = instance.idPath === undefined ? "" : ` ${ISLAND_PATH_ATTR}="${instance.idPath}"`;
+  return `<${__island.tag} ${ISLAND_ATTR}="${escapeHtml(__island.name)}" ${ISLAND_PROPS_ATTR}="${escapeIslandPropsJson(json)}"${path}>${inner}</${__island.tag}>`;
 }
-

@@ -1,0 +1,56 @@
+# sinwan/react — use-context
+
+> Source: src/react/use-context.ts · Import: `sinwan/react` · Types: dist/react/use-context.d.ts
+
+## Purpose
+
+`useContext(Context)` reads the value of the nearest `<Context.Provider value>` (or `<Context value>`) above the component, or the context's default value.
+
+## API
+
+### `useContext<T>(context: Context<T>): T` — public
+
+Returns the provided value **as it was when the provider set up**. Call it in the component body (it uses `inject`, which throws outside setup).
+
+## How it works
+
+`readContext(context)` (react/llms.create-context.txt): `inject(context._key, context._defaultValue)`. The provider called `provide(key, value)` once, during its own setup.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createContext, createRoot, useContext } from "sinwan/react";
+import { signal, nextTick, type Signal } from "sinwan/reactivity";
+
+// A reactive context carries a signal, not a value.
+const Theme = createContext<Signal<"light" | "dark">>(signal("light"));
+const theme = signal<"light" | "dark">("dark");
+
+function Badge() {
+  const current = useContext(Theme);
+  return <span class={current.value}>{current.value}</span>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(
+  <Theme.Provider value={theme}>
+    <Badge />
+  </Theme.Provider>,
+);
+console.log(el.textContent); // dark
+theme.value = "light";
+await nextTick();
+console.log(el.innerHTML); // <span class="light">light</span>
+```
+
+## Pitfalls
+
+- **A provided plain value never changes for consumers**: `<Theme.Provider value={mode.value}>` gives the value at setup time; later changes of `mode` are not seen. Provide the signal (`value={mode}`) and read `.value` in the consumer's JSX.
+- Call it in the body, not inside an event handler or after an `await`.
+
+## Related
+
+- react/llms.create-context.txt — `createContext`, Provider, Consumer
+- react/llms.use.txt — `use(Context)`, the same read
+- component/llms.provide-inject.txt — the native mechanism

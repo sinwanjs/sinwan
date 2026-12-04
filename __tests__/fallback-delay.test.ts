@@ -265,29 +265,39 @@ describe("Suspense fallbackDelay (client)", () => {
 });
 
 describe("Suspense fallbackDelay (hydration)", () => {
+  // A component body runs once, so a hydrated boundary renders its content
+  // again only on a retry: the child suspends while hydrating (first
+  // promise), and again on the retry (second promise) — a later suspension.
   function suspendingApp(delay: number) {
-    const trigger = signal(0);
     const state = { suspend: false, promise: Promise.withResolvers<void>() };
     const Child = cc(() => {
-      void trigger.value;
       if (state.suspend) throw state.promise.promise;
       return el("span", {}, "content");
     });
     const App = cc(() =>
       el(Suspense, { fallback: el("p", {}, "loading"), fallbackDelay: delay }, el(Child)),
     );
-    return { App, trigger, state };
+    return { App, state };
+  }
+
+  /** Hydrate while suspended, then let the retry suspend again. */
+  async function hydrateAndSuspendAgain(App: ReturnType<typeof suspendingApp>["App"], state: ReturnType<typeof suspendingApp>["state"]) {
+    container.innerHTML = await renderToHydratableString(App);
+    expect(text()).toContain("content");
+    state.suspend = true;
+    const app = hydrate(App, container);
+    const first = state.promise;
+    state.promise = Promise.withResolvers<void>();
+    first.resolve();
+    await first.promise;
+    await nextTick();
+    await nextTick();
+    return app;
   }
 
   it("a later suspension renders nothing, then the fallback, then the content", async () => {
-    const { App, trigger, state } = suspendingApp(20);
-    container.innerHTML = await renderToHydratableString(App);
-    const app = hydrate(App, container);
-    expect(text()).toContain("content");
-
-    state.suspend = true;
-    trigger.value = 1;
-    await nextTick();
+    const { App, state } = suspendingApp(20);
+    const app = await hydrateAndSuspendAgain(App, state);
     expect(text()).toBe("");
     await Bun.sleep(30);
     expect(text()).toBe("loading");
@@ -301,27 +311,22 @@ describe("Suspense fallbackDelay (hydration)", () => {
   });
 
   it("content resolving within the delay never shows the fallback; unmount clears a waiting timer", async () => {
-    const { App, trigger, state } = suspendingApp(30);
-    container.innerHTML = await renderToHydratableString(App);
-    const app = hydrate(App, container);
-
-    state.suspend = true;
-    trigger.value = 1;
-    await nextTick();
-    state.suspend = false;
-    state.promise.resolve();
+    const first = suspendingApp(30);
+    const app = await hydrateAndSuspendAgain(first.App, first.state);
+    first.state.suspend = false;
+    first.state.promise.resolve();
     await nextTick();
     await nextTick();
     expect(text()).toBe("content");
     await Bun.sleep(45);
     expect(text()).toBe("content");
-
-    state.suspend = true;
-    state.promise = Promise.withResolvers<void>();
-    trigger.value = 2;
-    await nextTick();
     app.unmount();
+
+    const second = suspendingApp(30);
+    const waiting = await hydrateAndSuspendAgain(second.App, second.state);
+    waiting.unmount();
     await Bun.sleep(45);
     expect(text()).toBe("");
   });
 });
+

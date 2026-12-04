@@ -1,0 +1,82 @@
+# sinwan/component — index
+
+> Source: src/component/index.ts · Import: `sinwan/component` · Types: dist/component/index.d.ts (re-exported by dist/component.d.ts)
+
+## Purpose
+
+The public entry of `sinwan/component`: defining components (`cc`), their lifecycle, dependency injection, live props and islands, plus the core JSX types and HTML-escaping helpers. A Sinwan component is a setup function that runs once per mount and returns JSX whose reactive reads update the DOM directly; nothing re-renders.
+
+## API
+
+Everything exported by `sinwan/component`, and the file that documents it:
+
+| Export | Kind | Doc |
+| --- | --- | --- |
+| `cc` | define a component | llms.create.txt |
+| `onMounted`, `onUnmounted`, `onUpdated`, `onDispose`, `onHydrated`, `onServer`, `onClient`, `onError` | lifecycle hooks | llms.lifecycle.txt |
+| `provide`, `inject`, `InjectionKey` | dependency injection | llms.provide-inject.txt |
+| `createLiveProps`, `createLiveRest`, `getRawProps`, `getSpreadProps`, `isLiveProps` | live props | llms.live-props.txt |
+| `island`, `isIslandElement`, `ISLAND_TAG`, `ISLAND_ATTR`, `ISLAND_PROPS_ATTR`, `IslandOptions`, `IslandMeta` | partial hydration | llms.island.txt |
+| `getCurrentInstance`, `setCurrentInstance`, `withInstance`, `ComponentInstance` | current component | llms.instance.txt |
+| `createComponentInstance`, `fireMountedHooks`, `fireUnmountedHooks`, `fireUpdatedHooks`, `fireHydratedHooks`, `queueUpdatedHooks`, `handleComponentError`, `softHideInstance`, `softShowInstance` | renderer-level instance control | llms.instance.txt |
+
+Also re-exported (`export *`):
+
+- from `src/common/escaper.ts` (HTML strings): `escapeHtml(value)` escapes `& < > " '` (`""` for `null`/`undefined`/booleans, numbers as is, uses `Bun.escapeHTML` on Bun); `safeHtml(html)` and `raw(html)` wrap a **trusted** string in an `HtmlEscapedString`, which `escapeHtml` returns untouched and every renderer (client, server, hydration) inserts as HTML when it is a child; `isSafeHtml(value)` tests for one.
+- from `src/types.ts`: the JSX types — `SinwanNode` (anything renderable, including a `Promise`), `SinwanSyncNode`, `SinwanElement`, `SinwanPrimitive`, `SinwanComponent<P>`, `PropsWithChildren<P>`, `PropsWithSlots<P>`, `PropsWithAutoChildren<P>`, `SinwanSlots` (named slots), `Reactive<T>` (`T | Signal<T> | Computed<T> | (() => T)`), `RenderResult`, `PageEntry`.
+
+Not exported here: `src/component/control-flow.ts` (internal barrel, llms.control-flow.txt); `runComponentSetup`, `restoreEffectScope`, `resetHookCursorLocal` (instance.ts); `IslandElement`, `escapeIslandPropsJson` (island.ts). Control flow lives in `sinwan/control-flow`, mounting in `sinwan/renderer`.
+
+## How it works
+
+1. `cc(fn)` wraps the setup function; the renderer creates a `ComponentInstance` per mount, makes it current and the active effect scope, and runs `fn` once, untracked, with live props.
+2. During setup, lifecycle hooks, `provide`/`inject` and `effect` attach to that instance.
+3. The returned JSX is rendered once; compiled reactive reads become DOM bindings.
+4. After insertion, `onMounted` hooks run (children first). On unmount, `onUnmounted`, `onDispose`, then the owned effects are disposed.
+
+## Examples
+
+```tsx
+import { cc, onMounted, provide, inject, type InjectionKey } from "sinwan/component";
+import { signal, computed, nextTick, type Signal } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const CartKey: InjectionKey<Signal<string[]>> = Symbol("cart");
+
+const Summary = cc(() => {
+  const cart = inject(CartKey)!;
+  const count = computed(() => cart.value.length);
+  return <p>{count.value} item(s)</p>;
+});
+
+const Shop = cc(function Shop() {
+  const cart = signal<string[]>([]);
+  provide(CartKey, cart);
+  onMounted(() => {
+    cart.value = [...cart.value, "tea"]; // replace, never push: signals are shallow
+  });
+  return <Summary />;
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(Shop, root);
+await nextTick();
+console.log(root.textContent); // "1 item(s)"
+```
+
+## Pitfalls
+
+The mistakes that matter most, each explained in its file:
+
+- The component body runs once: values computed there are snapshots (llms.create.txt).
+- Props are live: copying one into a local snapshots it, and a zero-argument function prop is read as a getter (llms.live-props.txt).
+- Lifecycle hooks, `provide` and `inject` throw outside setup and after `await` (llms.lifecycle.txt).
+- `inject` returns what was provided: provide a signal for reactive context (llms.provide-inject.txt).
+- `Activity` re-runs setup when it shows a hidden component (llms.instance.txt).
+- Islands need a `name` (or a named function), and their props are serialized as JSON (llms.island.txt).
+
+## Related
+
+- llms.txt (package root) — how Sinwan works overall, and the index of every doc
+- reactivity/llms.index.txt — signals, computed, effects
+- DIAGNOSTICS.md (package root) — SW1xx/SW2xx codes

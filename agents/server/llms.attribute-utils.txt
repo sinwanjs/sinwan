@@ -1,0 +1,76 @@
+# sinwan/server — attribute-utils
+
+> Source: src/server/attribute-utils.ts · Import: internal (not exported by `sinwan/server`) · Types: dist/server/attribute-utils.d.ts
+
+## Purpose
+
+How every server renderer writes one JSX attribute into HTML: name aliases, booleans, `class` and `style` objects, escaping, and blocking of script URLs. The client's equivalent is renderer/llms.set-attribute.txt; both are meant to give the same result, so the hydrated page matches the server HTML.
+
+## API
+
+### `renderServerAttribute(key: string, value: unknown): string` — internal
+
+Returns the attribute text with a leading space (` name="value"`), or `""` to write nothing. The value is already resolved (no signals). Rules, in order:
+
+- Names: `htmlFor` → `for`, `className` → `class`, `defaultValue` → `value`, `defaultChecked` → `checked`.
+- `innerHTML` / `dangerouslySetInnerHTML` → `""` (they are the element's content; the element renderers write them).
+- `null` / `undefined` → `""`.
+- Booleans: `aria-*` names and the enumerated attributes `draggable`, `contenteditable`, `spellcheck`, `autocorrect`, `writingsuggestions` give `"true"`/`"false"` (`aria-hidden="false"`, `draggable="false"`). Any other name gives ` name` (`disabled`, `required`…) for `true` and nothing for `false` (common/llms.boolean-attributes.txt, shared with the client).
+- Functions, symbols, bigints, `NaN`/`Infinity` → `""`. Objects → `""`, except `class` and `style`.
+- `class` object: an array keeps its truthy items (`["a", false, "b"]` → `"a b"`); an object keeps the keys with truthy values (`{ active: true, muted: false }` → `"active"`).
+- `style` object: `camelCase` keys become `kebab-case` (keys with a `-`, such as `--gap`, stay as written); `null`/`false` values are skipped; numbers get `px` except unitless properties, `0` and custom properties (`{ fontSize: 14, lineHeight: 1.5 }` → `"font-size:14px;line-height:1.5"`).
+- URL attributes (`href`, `src`, `action`, `formaction`, `cite`, `poster`) whose value starts with `javascript:`, `vbscript:`, `data:text/html` or `data:image/svg+xml` (ignoring case and leading spaces) → `""`, with `console.warn("[Sinwan] Blocked dangerous URL in <name>:", value)`, in production too.
+- Everything else: `String(value)`, HTML-escaped (`& < > " '`).
+
+The enhanced tags' markers (`__sinwanHead`, `__sinwanSelectValue`, llms.enhanced-elements in jsx/) give `""`: the element renderers read them.
+
+### `markSelectedOptions(html, values): string` — internal
+
+Adds `selected` to the `<option>`s in a server-rendered `<select>`'s content whose `value` attribute (else text) is one of `values`; options already `selected` are left alone. The element renderers call it for a `<select value>`/`defaultValue`.
+
+Event props (`on*`), `ref`, `key` and `children` never reach this function: the element renderers drop them (the hydratable ones turn events into `data-sinwan-ev`).
+
+## How it works
+
+Element renderers (`renderToString`, the hydratable string and streams, `renderShell`'s `htmlAttrs`/`bodyAttrs`) call it for each prop of a runtime element. For compiled JSX, static attributes are already in the template HTML (written by the compiler); `fillServerTemplate` calls it for each dynamic attribute slot and replaces the slot's `name=""` placeholder with the result (looked up under the JSX name and its HTML name: the compiler writes `htmlFor` as ` for=""`, `defaultValue` as ` value=""`), literally, or inserts it into the element's open tag when there is no placeholder.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { renderToString } from "sinwan/server";
+
+const link = "javascript:alert(1)"; // e.g. from user input
+const id = "q";
+const name = "Ada $& co";
+const html = await renderToString(
+  <form>
+    <label htmlFor={id} className={{ active: true, muted: false }}>Search</label>
+    <input id={id} defaultValue={name} required disabled={false} aria-hidden={false} tabIndex={0} />
+    <a href={link} title="<b>">bad link</a>
+    <p style={{ fontSize: 14, lineHeight: 1.5, "--gap": 2, color: undefined }} data-n={Number.NaN} onclick={() => {}}>x</p>
+  </form>,
+);
+// console.warn: [Sinwan] Blocked dangerous URL in href: javascript:alert(1)
+console.log(html.replace(/></g, ">\n<"));
+// <form>
+// <label for="q" class="active">Search</label>
+// <input id="q" value="Ada $&amp; co" required aria-hidden="false" tabIndex="0" />
+// <a title="&lt;b&gt;">bad link</a>
+// <p style="font-size:14px;line-height:1.5;--gap:2">x</p>
+// </form>
+```
+
+## Pitfalls
+
+- Before 2.6.1, dynamic `htmlFor`, `defaultValue` and `defaultChecked` in compiled JSX were written twice on the server (`<label for="" for="q">`, the browser kept the empty one), and `$&`, `$'` in a value corrupted the HTML.
+- **Blocking a URL removes the attribute and warns in every build.** Validate user URLs yourself (allow `http:`/`https:`/`mailto:`) rather than relying on it; only the listed attributes are checked (not `srcset`, `xlink:href`, `formAction` spelled in camelCase, or `style` URLs).
+- **Object values other than `class`/`style` are dropped**, not JSON-encoded: stringify them yourself for `data-*` attributes.
+- `false` removes a boolean attribute but writes `"false"` for `aria-*` and the enumerated attributes: `aria-hidden={false}` and `draggable={false}` are in the HTML (before 2.6.1, `draggable={false}` wrote nothing, leaving links and images draggable).
+- Attribute names are written as given (`tabIndex="0"`); HTML is case-insensitive, so this works, but the name is not normalized.
+
+## Related
+
+- renderer/llms.set-attribute.txt — the same rules on the client
+- server/llms.renderer.txt — the element renderer
+- server/llms.hydration-markers.txt — `fillServerTemplate`

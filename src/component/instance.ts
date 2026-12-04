@@ -24,6 +24,17 @@ import {
 
 let uidCounter = 0;
 
+/**
+ * The catcher of an `<ErrorBoundary>`, set on the scope instance its content
+ * is rendered under (src/control-flow/components/error-boundary/stack.ts).
+ */
+export interface ErrorBoundaryCatcher {
+  /** True while the boundary renders its content: errors are rethrown to it. */
+  rendering: boolean;
+  /** Show the fallback for an error raised later (async, a later re-render). */
+  fail(error: Error): void;
+}
+
 export interface ComponentInstance {
   /** Unique identifier for this instance. */
   uid: number;
@@ -66,6 +77,12 @@ export interface ComponentInstance {
   /** Error handler callbacks. */
   _errorHooks: ((err: Error) => void)[];
 
+  /** Set on an `<ErrorBoundary>` scope instance: the boundary that catches below it. */
+  _errorBoundary?: ErrorBoundaryCatcher;
+
+  /** Set on a root by `createRoot`/`hydrateRoot` (`sinwan/react`): its error callbacks. */
+  _rootErrors?: RootErrorHandlers;
+
   // ─── Provide/Inject context ───────────────────────────
 
   /** Values provided by this instance (for inject in children). */
@@ -75,6 +92,16 @@ export interface ComponentInstance {
 
   /** Prefix for useId-generated identifiers (inherited from parent). */
   identifierPrefix: string;
+
+  /**
+   * Position in a server-rendered or hydrated tree (`"0"`, `"0.2"`, …), so
+   * `useId` gives the same ids on the server and in the browser. Unset under
+   * `mount()` roots, where ids come from `uid`.
+   */
+  idPath?: string;
+
+  /** Next child index for `idPath` (shared with transparent scope instances). */
+  _idChildren?: { next: number };
 
   // ─── State flags ──────────────────────────────────────
 
@@ -91,10 +118,94 @@ export interface ComponentInstance {
   _replayingSetup: boolean;
 }
 
+/** Extra information given to a root's error callbacks. */
+export interface RootErrorInfo {
+  /** The components above the failing one, nearest first (`"\n    at Name"` lines). */
+  componentStack: string;
+}
+
+/**
+ * A root's error callbacks (`createRoot(el, { onUncaughtError, … })`):
+ * - `uncaught` — an error nothing handled (no `onError`, no `ErrorBoundary`);
+ *   replaces the `[Sinwan] Unhandled component error` log;
+ * - `caught` — an error an `ErrorBoundary` or `onError` handled;
+ * - `recoverable` — hydration found server HTML that did not match and
+ *   rendered that part again.
+ */
+export interface RootErrorHandlers {
+  uncaught?: (error: unknown, info: RootErrorInfo) => void;
+  caught?: (error: unknown, info: RootErrorInfo) => void;
+  recoverable?: (error: unknown, info: RootErrorInfo) => void;
+}
+
+function rootOf(instance: ComponentInstance): ComponentInstance {
+  let current = instance;
+  while (current.parent) current = current.parent;
+  return current;
+}
+
+function componentStackOf(instance: ComponentInstance): string {
+  let stack = "";
+  for (let current: ComponentInstance | null = instance; current; current = current.parent) {
+    const component = current.component as { _displayName?: string; name?: string };
+    stack += `\n    at ${component._displayName || component.name || "Anonymous"}`;
+  }
+  return stack;
+}
+
+/** Tell the root that an `ErrorBoundary` or `onError` handled `error` thrown at `instance`. */
+export function reportCaughtError(instance: ComponentInstance, error: unknown): void {
+  const handlers = rootOf(instance)._rootErrors;
+  handlers?.caught?.(error, { componentStack: componentStackOf(instance) });
+}
+
+/** Tell the root that hydration recovered from `error` at `instance` (rendered again). */
+export function reportRecoverableError(instance: ComponentInstance | null, error: unknown): void {
+  if (!instance) return;
+  const handlers = rootOf(instance)._rootErrors;
+  handlers?.recoverable?.(error, { componentStack: componentStackOf(instance) });
+}
+
 /**
  * Create a fresh ComponentInstance.
  */
 export function createComponentInstance(
+  component: SinwanComponent<any>,
+  props: Record<string, any>,
+  parent: ComponentInstance | null,
+  idPath?: string,
+): ComponentInstance {
+  const instance = createInstanceRecord(component, props, parent);
+  const parentIds = parent?._idChildren;
+  if (parent?.idPath !== undefined && parentIds) {
+    instance.idPath = idPath ?? `${parent.idPath}.${(parentIds.next++).toString(36)}`;
+    instance._idChildren = { next: 0 };
+  }
+  return instance;
+}
+
+/**
+ * Make `instance` the root of a tree whose `useId` values are its tree path
+ * (server renders and `hydrate`), so they match between server and client.
+ */
+export function startTreeIds(instance: ComponentInstance): void {
+  instance.idPath = "0";
+  instance._idChildren = { next: 0 };
+}
+
+/**
+ * Make an internal scope instance (an `<ErrorBoundary>` scope, which the
+ * server does not create) invisible to `useId`: it takes its owner's position,
+ * and its children are numbered as the owner's.
+ */
+export function shareTreeIds(scope: ComponentInstance, owner: ComponentInstance): void {
+  if (owner.idPath === undefined || !owner._idChildren) return;
+  if (scope._idChildren) owner._idChildren.next--;
+  scope.idPath = owner.idPath;
+  scope._idChildren = owner._idChildren;
+}
+
+function createInstanceRecord(
   component: SinwanComponent<any>,
   props: Record<string, any>,
   parent: ComponentInstance | null,
@@ -173,6 +284,30 @@ export function withInstance<T>(instance: ComponentInstance, fn: () => T): T {
   }
 }
 
+// The instance whose setup is running. `signal()` registers into that
+// instance's signal slots only while it is also the current instance, so a
+// setup replay (Activity soft-show, HMR) gets its signals back, in every build.
+// Shared through globalThis like the current instance (read by signal.ts).
+const SETUP_INSTANCE_KEY = Symbol.for("sinwan.setupInstance");
+
+/**
+ * Run `fn` as the setup of `instance`: signals it creates are registered on
+ * the instance's slots. Nested setups (child components mounted while the
+ * parent's template is built) mark themselves and restore the parent.
+ */
+export function withSetupInstance<T>(
+  instance: ComponentInstance,
+  fn: () => T,
+): T {
+  const prev: unknown = Reflect.get(globalThis, SETUP_INSTANCE_KEY);
+  Reflect.set(globalThis, SETUP_INSTANCE_KEY, instance);
+  try {
+    return fn();
+  } finally {
+    Reflect.set(globalThis, SETUP_INSTANCE_KEY, prev);
+  }
+}
+
 /**
  * Run a component's setup function with `instance` as the active effect scope,
  * so effects created via `effect()` in the setup body auto-register on
@@ -194,7 +329,9 @@ export function runComponentSetup<T>(
 ): { result: T; prevScope: EffectScope | null } {
   const prevScope = setActiveEffectScope(instance as unknown as EffectScope);
   try {
-    const result = untrack(fn);
+    // The body runs once: its signal reads are never tracked by the effect
+    // that renders it (mount, hydration and the server alike).
+    const result = withSetupInstance(instance, () => untrack(fn));
     // Clear the scope for the render phase — renderer-internal effects
     // (reactive text/attribute bindings) must NOT auto-register here.
     setActiveEffectScope(null);
@@ -432,6 +569,9 @@ export function fireUpdatedHooks(instance: ComponentInstance): void {
  * Fire all onHydrated hooks for an instance and its children (depth-first).
  */
 export function fireHydratedHooks(instance: ComponentInstance): void {
+  // An async component still waiting fires them when its content is hydrated.
+  if (instance.isAsyncPending) return;
+
   // Children first
   for (const child of instance.children) {
     fireHydratedHooks(child);
@@ -469,8 +609,9 @@ export function queueUpdatedHooks(instance: ComponentInstance | null): void {
 }
 
 /**
- * Handle an error in the component tree — walks up to find an error handler.
- * Returns `true` if a handler was found and invoked, `false` otherwise.
+ * Handle an error in the component tree: walks up to the nearest catcher, an
+ * instance with `onError` handlers or an `<ErrorBoundary>` scope (which then
+ * shows its fallback). Returns `true` if one was found, `false` otherwise.
  */
 export function handleComponentError(
   instance: ComponentInstance,
@@ -482,11 +623,19 @@ export function handleComponentError(
       for (const hook of current._errorHooks) {
         hook(err);
       }
+      reportCaughtError(instance, err);
+      return true;
+    }
+    if (current._errorBoundary) {
+      // The boundary's `fail` reports it as caught (createErrorBoundaryScope).
+      current._errorBoundary.fail(err);
       return true;
     }
     current = current.parent;
   }
-  // No handler found
-  console.error("[Sinwan] Unhandled component error:", err);
+  // No handler found: the root's `onUncaughtError`, else a log.
+  const uncaught = rootOf(instance)._rootErrors?.uncaught;
+  if (uncaught) uncaught(err, { componentStack: componentStackOf(instance) });
+  else console.error("[Sinwan] Unhandled component error:", err);
   return false;
 }

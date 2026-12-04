@@ -3,40 +3,38 @@ import {
   useSlot,
   createStateGetter,
 } from "./_internal/bridge.ts";
-import {
-  inTransition,
-  withTransition,
-  runInBatch,
-} from "./_internal/scheduler.ts";
+import { beginAction, inTransition, runAction, runInBatch } from "./_internal/scheduler.ts";
 import { isServer } from "./_internal/is-server.ts";
-import type { ActionStateAction } from "./_types/hooks.ts";
+import type { ActionStateAction, StateGetter } from "./_types/hooks.ts";
 
 interface QueuedAction<P, S> {
   payload: P;
   resolve: (value: S) => void;
   reject: (reason: unknown) => void;
+  /** Dispatched outside a transition or form action (development warning). */
+  outside: boolean;
+  /** Ends this queued action (it counts as running from dispatch). */
+  end: () => void;
 }
 
 /**
  * React-compatible `useActionState` — `[CLIENT]`.
  *
- * Returns a tuple `[state, dispatchAction, isPending]`, where:
- *   - `state` is the current action state.
- *   - `dispatchAction` is an async function that queues an action and resolves to the new state.
- *   - `isPending` is a boolean indicating if any actions are pending.
+ * Returns `[state, dispatchAction, isPending]`:
+ *   - `state` — a state getter of the current action state.
+ *   - `dispatchAction(payload)` — queues the payload and resolves to the new state.
+ *   - `isPending` — a state getter, `true` while the queue runs.
  *
- * Actions are queued and executed sequentially; each `reducerAction` receives the result of the previous call.
- * The `isPending` flag reflects whether the queue is active.
+ * Actions run one after another, each once, with the state left by the
+ * previous one, as tracked actions (batched, marked as a transition). When
+ * one throws or rejects, its promise rejects and every queued payload is
+ * rejected with "Action cancelled due to previous error".
  *
- * SSR: Safe — initial render returns `[initialState, dispatchAction, false]`.
- * Reactivity: Bridge — state and pending flag are signal-backed slots.
+ * SSR: safe — `state()` is `initialState`, `isPending()` is `false`.
  *
- * Usage: Call `useActionState` at the top level of your component to track the result of an action.
- *
- * @param reducerAction - Function called when the action is triggered. Receives `previousState` and `actionPayload`.
- * @param initialState - Initial value for the state. (Ignored after first dispatch.)
- * @param permalink - Optional unique page URL for progressive enhancement in Server Components.
- * @returns `[state, dispatchAction, isPending]`
+ * @param reducerAction - Called with the previous state and the payload.
+ * @param initialState - The state before the first action.
+ * @param permalink - Accepted for API compatibility and ignored.
  *
  * @example
  * ```tsx
@@ -48,8 +46,8 @@ interface QueuedAction<P, S> {
  * }
  *
  * const Form = () => {
- *   const [state, dispatchAction, pending] = useActionState(submit, { ok: false });
- *   return <form action={dispatchAction as any}>...</form>;
+ *   const [state, dispatchAction, isPending] = useActionState(submit, { ok: false });
+ *   return <form action={dispatchAction}><button disabled={isPending}>{state().ok ? "Sent" : "Send"}</button></form>;
  * };
  * ```
  */
@@ -57,44 +55,33 @@ export function useActionState<S, P>(
   reducerAction: ActionStateAction<S, P>,
   initialState: Awaited<S>,
   permalink?: string,
-): [Awaited<S>, (payload: P) => Promise<Awaited<S>>, boolean] {
-  // NOTE: `permalink` is stored for progressive enhancement but is a
-  // framework-level concern. Sinwan doesn't have a built-in form router,
-  // so we accept it for API compatibility.
+): [StateGetter<Awaited<S>>, (payload: P) => Promise<Awaited<S>>, StateGetter<boolean>] {
+  // `permalink` is for progressive enhancement in a framework's form router;
+  // Sinwan has none, so it is accepted for API compatibility.
   void permalink;
 
   const state = useSignalSlot<Awaited<S>>(() => initialState);
   const pending = useSignalSlot<boolean>(() => false);
   const queue = useSlot<QueuedAction<P, Awaited<S>>[]>(() => []);
-  const running = useSignalSlot<boolean>(() => false);
+  const running = useSlot<{ value: boolean }>(() => ({ value: false }));
 
   const dispatchAction = (payload: P): Promise<Awaited<S>> => {
-    // Dev-mode warning when an async action is dispatched outside a Transition.
-    // NOTE: We match React's behavior: only async actions trigger the warning.
-    if (!inTransition() && !isServer()) {
-      const probe = reducerAction(state.peek() as Awaited<S>, payload);
-      if (probe && typeof (probe as PromiseLike<S>).then === "function") {
-        if (typeof __DEV__ !== "undefined" && __DEV__) {
-          console.error(
-            "An async function with useActionState was called outside of a transition. " +
-              "This is likely not what you intended (for example, isPending will not update correctly). " +
-              "Either call the returned function inside startTransition, " +
-              "or pass it to an `action` or `formAction` prop.",
-          );
-        }
-      }
-    }
-
     const promise = new Promise<Awaited<S>>((resolve, reject) => {
-      queue.push({ payload, resolve, reject });
+      queue.push({
+        payload,
+        resolve,
+        reject,
+        outside: !inTransition() && !isServer(),
+        end: beginAction(),
+      });
     });
     pending.value = true;
 
-    if (!running.peek()) {
+    if (!running.value) {
       running.value = true;
-      // Defer processing to the next microtask so that multiple
-      // synchronous dispatches in the same tick get batched.
-      queueMicrotask(() => processQueue());
+      // Deferred to the next microtask so that several synchronous
+      // dispatches in the same tick are queued together.
+      queueMicrotask(() => void processQueue());
     }
 
     return promise;
@@ -103,16 +90,22 @@ export function useActionState<S, P>(
   const processQueue = async (): Promise<void> => {
     try {
       while (queue.length > 0) {
-        const item = queue[0]; // peek — removal happens after success or on error
+        const item = queue[0];
         const currentState = state.peek() as Awaited<S>;
 
         try {
-          const result = withTransition(() =>
-            runInBatch(() => reducerAction(currentState, item.payload)),
-          );
+          const result = runAction(() => reducerAction(currentState, item.payload));
 
           let nextState: Awaited<S>;
           if (result && typeof (result as PromiseLike<S>).then === "function") {
+            if (item.outside && typeof __DEV__ !== "undefined" && __DEV__) {
+              console.error(
+                "An async function with useActionState was called outside of a transition. " +
+                  "This is likely not what you intended (for example, isPending will not update correctly). " +
+                  "Either call the returned function inside startTransition, " +
+                  "or pass it to an `action` or `formAction` prop.",
+              );
+            }
             nextState = (await (result as Promise<S>)) as Awaited<S>;
           } else {
             nextState = result as Awaited<S>;
@@ -122,39 +115,32 @@ export function useActionState<S, P>(
             state.value = nextState;
           });
 
-          queue.shift(); // successfully processed, remove it
+          queue.shift();
           item.resolve(nextState);
+          item.end();
         } catch (e) {
-          queue.shift(); // remove failed item
+          queue.shift();
           item.reject(e);
+          item.end();
 
-          // React cancels all queued actions when one throws.
-          // We reject every remaining queued promise with a cancellation error.
+          // React cancels every queued action when one throws.
           while (queue.length > 0) {
             const remaining = queue.shift()!;
             remaining.reject(
               new Error("Action cancelled due to previous error"),
             );
+            remaining.end();
           }
-
-          // NOTE: React would rethrow from the hook during render to trigger
-          // the nearest Error Boundary. Sinwan doesn't have Error Boundaries
-          // in the React sense, so we surface the error through Promise
-          // rejections. The caller can `await dispatchAction()` and catch.
+          // The error is reported through the dispatch promise (catch it
+          // where `dispatchAction` is awaited).
           return;
         }
       }
     } finally {
-      // Items queued during `await` are consumed by the loop above. A later
-      // `dispatchAction` starts a new drain when `running` is false.
       running.value = false;
       pending.value = false;
     }
   };
 
-  return [
-    createStateGetter(state) as unknown as Awaited<S>,
-    dispatchAction,
-    createStateGetter(pending) as unknown as boolean,
-  ];
+  return [createStateGetter(state), dispatchAction, createStateGetter(pending)];
 }

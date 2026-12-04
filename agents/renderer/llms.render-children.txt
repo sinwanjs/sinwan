@@ -1,0 +1,76 @@
+# sinwan/renderer — render-children
+
+> Source: src/renderer/render-children.ts · Import: `sinwan/renderer` (`renderNodeToDOM`, `renderChildrenToDOM`) · Types: dist/renderer/render-children.d.ts
+
+## Purpose
+
+Turns any JSX child into DOM: text, numbers, elements, arrays, compiled templates, promises, and reactive values. A reactive child (a signal, a computed, or a getter the compiler made from `{count.value}`) becomes a block that updates itself when its value changes.
+
+## API
+
+### `renderNodeToDOM(node, parent, anchor?, namespace?): MountedNode` — public
+
+Inserts `node` before `anchor` (or at the end of `parent`) and returns its mounted record (llms.types.txt). By kind:
+
+| Child | Result |
+| --- | --- |
+| `null`, `undefined`, `true`, `false` | nothing visible (an empty text node). `0` renders `"0"` |
+| string, number | a text node (strings are never parsed as HTML) |
+| `HtmlEscapedString` (`safeHtml`, `raw`) | **HTML**: parsed and inserted as nodes (inside SVG, in the SVG namespace), as the server writes it |
+| compiled template result | its DOM (llms.template.txt); a server result (created while hydrating, rendered later) is built live first |
+| element (`{ tag, props }`) | llms.render-element.txt |
+| signal, computed, zero-argument function, binding descriptor | a reactive block (below) |
+| array | each item, in order |
+| `Promise` | a placeholder, replaced by the resolved content; inside `Suspense` the boundary handles it (llms.suspense-boundary.txt); a rejection goes to the owner's `onError`/`ErrorBoundary` |
+
+### `renderChildrenToDOM(children, parent, namespace?): MountedNode[]` — public
+
+`renderNodeToDOM` for each child, appended in order.
+
+### `createReactiveBlock(parent, anchor, namespace, owner, dispose): ReactiveBlockHandle` — internal
+
+Inserts two comment anchors and returns `{ block, clear(), mount(resolved) }`, used by the template runtime for reactive child slots.
+
+### `interface ReactiveBlockHandle` — internal
+
+## How it works
+
+A reactive child runs one effect that resolves the value (tracked) and renders it **untracked** between two comment anchors (`<!--sinwan-r-->` for text-like values, block markers otherwise), under the owner component. When the value changes, a text value updates the text node in place; any other value (elements, arrays) unmounts the previous content and renders the new one. So `{items.value.map(…)}` rebuilds every item on each change, which is why lists use `For`.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const count = signal(1);
+const items = signal(["a", "b"]);
+const App = cc(() => (
+  <p>
+    {count.value} {null}{false}{0} {items.value.map((item) => <i>{item}</i>)} {Promise.resolve("later")}
+  </p>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+const text = () => root.querySelector("p")!.textContent;
+console.log(JSON.stringify(text())); // "1 0 ab "
+count.value = 2;
+items.value = ["c"];
+await nextTick();
+console.log(JSON.stringify(text())); // "2 0 c later"
+```
+
+## Pitfalls
+
+- **`{list.value.map(…)}` remounts every item on any change** (state and focus inside are lost). Use `For` or `Index` (control-flow/llms.index.txt).
+- **Strings are text, never HTML.** For trusted HTML use `safeHtml(html)` as a child, or `innerHTML`/`dangerouslySetInnerHTML` on an element.
+- `safeHtml()`/`raw()` insert HTML as is: trusted HTML only. Hydratable server output wraps it in `<!--sinwan-h-->…<!--/sinwan-h-->`, so hydration reuses exactly those nodes. (Before 2.6.1 the client rendered it as escaped text.)
+- `false`, `null` and `true` render nothing; `0` renders `0` (`{count && <Badge />}` shows `0` when count is 0: write `{count > 0 && <Badge />}`).
+
+## Related
+
+- renderer/llms.render-element.txt
+- renderer/llms.template.txt — compiled children
+- control-flow/llms.index.txt — conditions and lists

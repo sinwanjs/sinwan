@@ -1,0 +1,72 @@
+# sinwan/control-flow — Index
+
+> Source: src/control-flow/components/index/ (client.ts, hydrate.ts, index.ts, ssr.ts) · Import: `sinwan/control-flow` · Types: dist/control-flow/components/index/*.d.ts
+
+## Purpose
+
+Renders a list **by position**. Row `i` is created once and kept while the list has at least `i + 1` items; when the item at that position changes, the row is updated in place instead of rebuilt. Use it for lists of primitives or of values replaced on every change (form fields bound to array slots, a list of strings), where `For` would remount rows because the item objects are new.
+
+## API
+
+### `Index<T>(props: IndexProps<T>): SinwanElement` — public
+
+### `interface IndexProps<T>` — public
+
+- `each: Reactive<readonly T[]>` — `each={names.value}`.
+- `children?: (item: () => T, index: number) => SinwanNode` — **`item` is a getter**: call `item()` to read the current value of that slot. `index` is a plain number (a row never moves).
+- `fallback?: SinwanNode` — rendered while the list is empty.
+
+### `isIndexElement(element)`, `INDEX_TYPE` — internal
+
+### `renderIndexBlock(element, block, parent, namespace, owner, seed?)` — internal (client.ts); `interface IndexHydrationSeed<T>` — internal
+
+### `resolveIndexRenderNodes(element)` — internal (ssr.ts); `hydrateIndex(element, cursor)` — internal (hydrate.ts)
+
+## How it works
+
+**Client** (`client.ts`, Solid's `indexArray`): one signal per slot. On each change of `each`, slots whose item changed (`!==`) get the new value through their signal (bindings that read `item()` update); new positions mount new rows; extra rows at the end are unmounted. Rows are never moved. An empty list renders `fallback` once.
+
+**Server** (`ssr.ts`): one row per item, with `item` as a fixed getter. **Hydration** (`hydrate.ts`): attaches the rows and seeds the slot signals.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { Index } from "sinwan/control-flow";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const names = signal(["ada", "bob"]);
+let fieldSetups = 0;
+const Field = cc<{ value: string; position: number }>((props) => {
+  fieldSetups++;
+  return <input value={props.value} data-position={props.position} />;
+});
+
+const App = cc(() => (
+  <form>
+    <Index each={names.value} fallback={<p>none</p>}>
+      {(name, i) => <Field value={name()} position={i} />}
+    </Index>
+  </form>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+const firstInput = root.querySelector("input");
+names.value = ["ADA", "bob", "cy"]; // slot 0 changes, slot 2 is new
+await nextTick();
+const values = [...root.querySelectorAll("input")].map((input) => input.value);
+console.log(values, fieldSetups, root.querySelector("input") === firstInput); // ["ADA", "bob", "cy"] 3 true
+```
+
+## Pitfalls
+
+- **`item` is a function: call it.** `{item.name}` reads `Function.name` (SW104 at compile time); write `{item().name}`. In a component prop, `value={item()}` stays live (the compiler wraps it).
+- **Rows do not follow items.** If you reorder, each position shows the new item and the DOM stays where it is; row-local state (focus, a component's own signals) stays with the position, not the item. Use `For` when rows must move with their items.
+- `children` must be a function (SW105).
+
+## Related
+
+- control-flow/components/for/llms.for.txt — rows that follow items
+- DIAGNOSTICS.md (package root) — SW104, SW105

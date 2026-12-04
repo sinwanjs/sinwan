@@ -1,0 +1,95 @@
+# sinwan/server — hydration-markers
+
+> Source: src/server/hydration-markers.ts · Import: `sinwan/server` · Types: dist/server/hydration-markers.d.ts
+
+## Purpose
+
+Renders HTML that the browser can hydrate: the same HTML as `renderToString`, plus markers that tell `hydrate` where each reactive text, event handler and async part goes. Use it for every page that `hydrate` will take over, and hand the client the `useFetch` data with `out` so it does not fetch again. This file also holds the template filler every server renderer uses.
+
+## API
+
+### `renderToHydratableString(component, props?, options?): Promise<string>` — public
+
+- `component: SinwanComponent` — the root component itself (not `<App />`).
+- `props?: Record<string, unknown>` — its props (default `{}`).
+- `options?: ServerRenderOptions` — `identifierPrefix` (pass the same to `hydrate`), `baseUrl` (origin for relative `useFetch` URLs), `out` (`out.fetchData` receives the `useFetch` results, keyed `"METHOD:url"` with the URL as written, each `{ data, statusCode, error }`; not set when nothing was fetched). llms.component.txt.
+
+Runs the root under its own render: components run under instances, a component whose setup starts `useFetch` requests is set up again once they are done, so the HTML contains the data.
+
+### `renderNodeToHydratableString(node: SinwanNode, options?: ServerRenderOptions): Promise<string>` — public
+
+The same for a JSX tree (`<Layout><Page /></Layout>`), under a hidden root instance. To hydrate it, pass `hydrate` a component that returns the same tree.
+
+### Marker output
+
+Reactive text: `<!--sinwan-t:N-->text<!--/sinwan-t-->` (a signal, computed or getter child); a non-text getter child: `<!--sinwan-r-->…<!--/sinwan-r-->`; events: `data-sinwan-ev="click:0,input:1"` on the element; component roots on the jsx path: `data-sinwan-id="c0"`; `safeHtml()` children: `<!--sinwan-h-->html<!--/sinwan-h-->`; async components and awaited promise children: `<!--sinwan-a-->…<!--/sinwan-a-->`; islands: their wrapper with markers counted from 0 inside. Formats: hydration/llms.markers.txt.
+
+### `renderNodeH(node, ctx)`, `renderElementH(element, ctx, isComponentRoot)`, `renderServerTemplateH(def, dynamics, ctx)`, `renderServerTemplateChild(value, ctx)`, `renderHydratableAttributes(props, markers, isComponentRoot)` — internal
+
+The halves of the renderer, shared with the hydratable stream. `HydrationContext` is `{ markers, owner, render }`: the marker counters (`HydrationMarkerCounters`, `{ componentIndex, textIndex, eventIndex }`, made by `createMarkerCounters()`), the component instance that owns the nodes, and the render.
+
+### `renderIslandHtml(element, owner, render): Promise<string>` — internal
+
+An island for every server renderer: `<tag data-sinwan-island="name" data-sinwan-island-props="json" data-sinwan-island-path="0.0.0">` around the component's hydratable HTML, with its own marker counters, and an instance that sees no `provide()` from the page.
+
+### `fillServerTemplate(def, dynamics, slots: ServerTemplateSlots): Promise<string>`, `splitServerTemplate(def, dynamics, event): ServerTemplatePieces` — internal
+
+Serialize a compiled template on the server. `splitServerTemplate` fills attribute slots with their current value (`renderServerAttribute`; the placeholder is found under the JSX name or its HTML name, `htmlFor` → `for`), writes `innerHTML`/`dangerouslySetInnerHTML` slots as the element's content, asks `event(name)` for each event slot (`""` in static HTML, `data-sinwan-ev` here), drops `ref` slots, and cuts the HTML at its child slots: `ServerTemplatePieces` is `{ html: string[]; values: unknown[] }`, `html[0] values[0] html[1] … html[n]` in document order. `fillServerTemplate` renders each value with `slots.child(value)` and joins; the streams write the pieces and stream each value. Values are inserted literally (a `$&` in user text stays `$&`).
+
+## How it works
+
+1. Without a DOM, compiled JSX returns server template results; the renderer runs each component through the server runner (llms.component.txt) and renders what it returned.
+2. Child slots holding a signal, computed or getter become `sinwan-t` text markers with the escaped current value (empty for `null`/booleans); elements and components inside slots render recursively; event slots become `data-sinwan-ev` references numbered in document order.
+3. An async component's output is wrapped in `sinwan-a` markers, so the browser knows which nodes it adopts when the promise resolves.
+4. `options.out.fetchData` receives the request's fetch cache. Embedding it as `<script id="__SINWAN_DATA__" type="application/json">{"fetchData": …}</script>` lets the client's `useFetch` take its result from the page (hook/llms.use-fetch.txt); `renderShell` does this for you.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`; an API answers on localhost:8787
+import { cc } from "sinwan/component";
+import { useFetch } from "sinwan/hook";
+import { renderToHydratableString, renderNodeToHydratableString } from "sinwan/server";
+
+let setups = 0;
+const Profile = cc(() => {
+  setups++;
+  const { data } = useFetch("/api/users/2").json<{ name: string }>();
+  return <p>{data.value?.name ?? "loading"}</p>;
+});
+
+// Per request: render, then put the HTML and the fetched data in the page.
+const out: { fetchData?: Record<string, unknown> } = {};
+const html = await renderToHydratableString(Profile, {}, { baseUrl: "http://localhost:8787", out });
+const data = JSON.stringify({ fetchData: out.fetchData ?? {} }).replace(/</g, "\\u003c");
+const page = `<div id="app">${html}</div><script id="__SINWAN_DATA__" type="application/json">${data}</script>`;
+
+console.log(setups); // 2: the first setup started the request, the second rendered its data
+console.log(html); // <p><!--sinwan-t:0-->Grace<!--/sinwan-t--></p>
+console.log(page.slice(page.indexOf("<script")));
+// <script id="__SINWAN_DATA__" type="application/json">{"fetchData":{"GET:/api/users/2":{"data":{"id":"2","name":"Grace"},"statusCode":200,"error":null}}}</script>
+
+console.log(await renderNodeToHydratableString(<ul><li>{"static"}</li><Profile /></ul>, { baseUrl: "http://localhost:8787" }));
+// <ul><li>static</li><p><!--sinwan-t:0-->Grace<!--/sinwan-t--></p></ul>
+```
+
+The client side of this page: hydration/llms.hydrate.txt.
+
+## Pitfalls
+
+- **Pass the component, not an element**: `renderToHydratableString(App, props)`.
+- **A component that fetches is set up twice**: side effects in its body (logging, counters, writes to shared state) happen twice; `onServer` hooks too.
+- **Relative `useFetch` URLs need `baseUrl`** on the server. The data key stays the URL as written (`GET:/api/users/2`), which is what the client looks up.
+- **Embed `out.fetchData` yourself** (or use `renderShell`), escaping `<` (`.replace(/</g, "\\u003c")`) so a value containing `</script>` cannot end the tag. Without the script tag, the client fetches again.
+- **Keep HTML comments.** The markers are comments; an HTML minifier that strips them breaks hydration (hydration/llms.markers.txt).
+- Use the same `identifierPrefix` on the server and in `hydrate`.
+- Before 2.6.1: only this renderer waited for `useFetch`, with one second pass for the whole tree (a request that depended on another one was not awaited); async output had no markers; a text slot followed by an element whose only child is a slot lost that child's content; dynamic `htmlFor`/`defaultValue`/`defaultChecked` were written twice; `$&` and `$'` in values corrupted the HTML.
+
+## Related
+
+- server/llms.index.txt — which renderer to use
+- server/llms.component.txt — how components run, the shared options
+- hook/llms.use-fetch.txt — `useFetch` on the server and the `__SINWAN_DATA__` handoff
+- hydration/llms.hydrate.txt — the client side
+- hydration/llms.markers.txt — marker formats
+- renderer/llms.template-protocol.txt — `TemplateDef`, slots

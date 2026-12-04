@@ -1,0 +1,41 @@
+# sinwan/renderer — core
+
+> Source: src/renderer/core.ts · Import: `sinwan/renderer` (re-exported by index.ts) · Types: dist/renderer/core.d.ts
+
+## Purpose
+
+The mount-and-render half of `sinwan/renderer`: everything except the compiled-template runtime (which lives in `web.ts`, llms.web.txt). Split so bundles that only need one half can drop the other.
+
+## API
+
+Re-exports; see each doc:
+
+| Export | Doc |
+| --- | --- |
+| `mount`, `render`, `unmountNode` | llms.mount.txt, llms.unmount.txt |
+| `renderNodeToDOM`, `renderChildrenToDOM` | llms.render-children.txt |
+| `renderElementToDOM` | llms.render-element.txt |
+| `domOps`, `setDOMOps`, `resetDOMOps`, `DOMOps` | llms.dom-ops.txt |
+| `applyAttributes` | llms.attributes.txt |
+| `bindEvents`, `bindEvent`, `bindDelegatedEvent`, `ensureDelegated`, `isEventProp`, `toEventName` | llms.events.txt |
+| `MountedNode`, `MountedText`, `MountedReactiveText`, `MountedElement`, `MountedFragment`, `MountedReactiveBlock`, `MountedComponent`, `MountedAsync`, `MountedPortal`, `AppInstance` | llms.types.txt |
+
+## How it works
+
+Pure re-exports.
+
+## Examples
+
+```ts
+import { mount, render, renderNodeToDOM } from "sinwan/renderer";
+
+console.log(typeof mount, typeof render, typeof renderNodeToDOM); // "function" "function" "function"
+```
+
+## Pitfalls
+
+- Apps need `mount` (or `hydrate` from sinwan/hydration); the rest is for libraries and tests.
+
+## Related
+
+- renderer/llms.index.txt — the whole entry

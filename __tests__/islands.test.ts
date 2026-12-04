@@ -342,7 +342,8 @@ describe("hydrateIslands()", () => {
     );
   });
 
-  it("warns with default onMissing when island is not registered", async () => {
+  it("warns with default onMissing when island is not registered (development only)", async () => {
+    (globalThis as { __DEV__?: boolean }).__DEV__ = true;
     const Inner = cc(() => el("p", {}, "x"));
     const Anon = island(Inner, { name: "missing" });
 
@@ -360,6 +361,7 @@ describe("hydrateIslands()", () => {
     expect(warnings[0]).toContain("missing");
 
     console.warn = originalWarn;
+    Reflect.deleteProperty(globalThis, "__DEV__");
   });
 
   it("errors with default onError when props JSON is malformed", async () => {
@@ -405,5 +407,55 @@ describe("React integration re-exports", () => {
     const hydrated = reactClient.hydrateIslands({ msg: Inner }, container);
     expect(hydrated.length).toBe(1);
     expect(hydrated[0].name).toBe("msg");
+  });
+});
+
+// ─── Reactive props and default names (2.6.1) ──────────────
+
+describe("island() props and names", () => {
+  function islandProps(node: unknown): Record<string, unknown> {
+    const props: unknown = Reflect.get(Reflect.get(node as object, "props") as object, "__props");
+    return props as Record<string, unknown>;
+  }
+
+  it("serialises the current value of reactive props", async () => {
+    const count = signal(5);
+    const Counter = cc<{ start: number; label: string }>(({ start, label }) =>
+      el("b", {}, `${label}${start}`),
+    );
+    const Island = island(Counter, { name: "counter" });
+    // A cc parent passes reactive props as getters, and may pass signals.
+    const node = (Island as any)({ start: () => count.value, label: signal("n="), onPick: () => 1 });
+    expect(islandProps(node)).toEqual({ start: 5, label: "n=", onPick: expect.any(Function) });
+
+    const html = await renderToString(el(Island as any, { start: () => count.value, label: "n=" }));
+    expect(html).toContain('data-sinwan-island-props="{&quot;start&quot;:5,&quot;label&quot;:&quot;n=&quot;}"');
+  });
+
+  it("names a cc island after its display name, not the cc wrapper", () => {
+    const Clock = cc(function Clock() {
+      return el("time", {}, "now");
+    });
+    expect((island(Clock) as any)({}).props.__island.name).toBe("Clock");
+  });
+
+  it("gives an anonymous island a generated name and warns in development (SW209)", () => {
+    const warn = console.warn;
+    const messages: string[] = [];
+    console.warn = (message: string) => messages.push(message);
+    try {
+      Reflect.set(globalThis, "__DEV__", true);
+      const name = (island(cc(() => el("i", {}, "x"))) as any)({}).props.__island.name;
+      expect(name).toMatch(/^island_\d+$/);
+      expect(messages[0]).toContain("[Sinwan] SW209: island() got an anonymous component");
+
+      Reflect.deleteProperty(globalThis, "__DEV__");
+      messages.length = 0;
+      island(cc(() => el("i", {}, "y")));
+      expect(messages).toEqual([]);
+    } finally {
+      console.warn = warn;
+      Reflect.deleteProperty(globalThis, "__DEV__");
+    }
   });
 });

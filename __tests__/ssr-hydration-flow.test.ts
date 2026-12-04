@@ -5,7 +5,7 @@ import { renderToHydratableString } from "../src/server/hydration-markers.ts";
 import { cc } from "../src/component/create.ts";
 import { signal } from "../src/reactivity/signal.ts";
 import { nextTick } from "../src/reactivity/index.ts";
-import { ErrorBoundary } from "../src/component/control-flow.ts";
+import { ErrorBoundary, Show } from "../src/component/control-flow.ts";
 import { Suspense } from "../src/react/suspense.ts";
 import { Activity } from "../src/react/activity.ts";
 import { ViewTransition } from "../src/react/view-transition.ts";
@@ -40,12 +40,12 @@ describe("SSR & Hydration Flow Integration Tests", () => {
   // ─── ErrorBoundary ──────────────────────────────────────────────────────────
   describe("ErrorBoundary Compatibility", () => {
     it("hydrates successfully and updates to fallback on reactive error", async () => {
+      // The error comes from content rendered after hydration (a component
+      // body runs once: it does not run again when a signal it read changes).
       const triggerError = signal(false);
-      const ChildComponent = cc(() => {
-        if (triggerError.value) {
-          throw new Error("reactive-boom");
-        }
-        return el("span", {}, "normal-content");
+      const ChildComponent = cc(() => el("span", {}, "normal-content"));
+      const Failing = cc((): never => {
+        throw new Error("reactive-boom");
       });
 
       const App = cc(() =>
@@ -54,7 +54,7 @@ describe("SSR & Hydration Flow Integration Tests", () => {
           {
             fallback: (err: Error) => el("span", { id: "error" }, err.message),
           },
-          el(ChildComponent, {}),
+          el(Show, { when: () => triggerError.value, fallback: el(ChildComponent, {}) }, el(Failing, {})),
         ),
       );
 

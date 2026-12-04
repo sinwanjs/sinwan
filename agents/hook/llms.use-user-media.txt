@@ -1,0 +1,56 @@
+# sinwan/hook — use-user-media
+
+> Source: src/hook/use-user-media.ts · Import: `sinwan/hook` · Types: dist/hook/use-user-media.d.ts
+
+## Purpose
+
+Camera and microphone access as signals: the stream, whether it is active, the last error (a refusal), and the device list, kept current when devices change. The tracks are stopped when the calling component unmounts, so the camera light goes off.
+
+## API
+
+### `useUserMedia(options?): UseUserMediaReturn` — public
+
+### `interface UseUserMediaOptions` — public
+
+- `constraints` (default `{ audio: true, video: true }`).
+- `immediate` (default `false`) — ask at once. Browsers show a permission prompt, so start from a user action.
+- `autoStop` (default `true`) — stop the tracks when the calling component unmounts.
+- `mediaDevices` — a different `navigator.mediaDevices` (tests).
+
+### `interface UseUserMediaReturn` — public
+
+- `stream: Signal<MediaStream | null>`, `isActive` (computed), `error` (`NotAllowedError` when the user refused, `NotFoundError` without a device), `devices: Signal<MediaDeviceInfo[]>`.
+- `start(constraints?)` — opens the devices (stopping any previous stream); resolves with the stream, or `null` on failure (see `error`).
+- `stop()` — stops every track. `refreshDevices()` — re-reads the device list (labels appear once permission is granted).
+
+### `stopStream(stream)` — public
+
+Stops every track of a stream (`null`/`undefined` allowed), releasing the devices.
+
+## How it works
+
+`start` calls `getUserMedia`, then refreshes the device list. A `devicechange` listener keeps `devices` current; it is removed on unmount. Without `mediaDevices` (server, insecure page), `start` sets `error` and returns `null`.
+
+## Examples
+
+```ts
+import { useUserMedia } from "sinwan/hook";
+
+const camera = useUserMedia({ constraints: { audio: true, video: false } });
+const stream = await camera.start(); // call from a click: the browser asks for permission
+console.log(camera.isActive.value, stream?.getAudioTracks().length); // true 1
+camera.stop();
+console.log(camera.isActive.value); // false
+```
+
+## Pitfalls
+
+- **Start from a user action**: browsers block or delay prompts that are not.
+- `getUserMedia` needs a secure context (HTTPS or localhost).
+- Outside a component nothing stops the tracks for you: call `stop()`.
+- To show the stream, keep the element in a signal and set `srcObject` in an effect: `const video = signal<HTMLVideoElement | null>(null); effect(() => { if (video.value) video.value.srcObject = camera.stream.value; });` with `<video ref={(el) => (video.value = el)} autoplay muted />`. A ref callback alone runs once, before the stream exists.
+
+## Related
+
+- hook/llms.use-media-recorder.txt — record the stream
+- hook/llms.use-web-rtc.txt — send it in a call

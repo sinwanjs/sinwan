@@ -1,0 +1,140 @@
+# sinwan/server — shell
+
+> Source: src/server/shell.ts · Import: `sinwan/server` · Types: dist/server/shell.d.ts
+
+## Purpose
+
+Renders a complete HTML document around a hydratable component: doctype, `<html>`/`<head>`/`<body>`, meta tags, title, stylesheets, scripts, a mount container holding the component's HTML, the `useFetch` data and the props as JSON for the client, and an inline script that hydrates the container. `renderShell` returns a string; `streamShell` streams the same document and sends the head before the component is rendered. This is the simplest complete server-rendering setup.
+
+## API
+
+### `renderShell<P>(options: ShellOptions<P>): Promise<string>` — public
+
+Renders `component` with `renderToHydratableString(component, props, { baseUrl, identifierPrefix, hoistHead: true })` inside the document (components wait for their `useFetch` requests), embeds the fetched data, and writes the head elements the component rendered (`<title>`, `<meta>`, stylesheet `<link precedence>`…) into `<head>`, after the `title` and `stylesheets` options; hydration adopts them there. Throws `TypeError` if `component` is not a function, and an `Error` if the props cannot be serialized.
+
+### `streamShell<P>(options: ShellOptions<P>): ReadableStream<Uint8Array>` — public
+
+Three steps: `<!doctype html><html><head>…</head><body><div id="app" data-sinwan-root="">` at once; then the component, streamed (llms.stream.txt); then the closing part (container close, data script, props JSON, body scripts, boot script), written when the body is done, so the data script holds everything the body fetched. An error inside the component errors the stream.
+
+### `interface ShellOptions<P>` — public
+
+- `component: SinwanComponent<P>` (required), `props?: P` (default `{}`).
+- `lang?` (default `"en"`), `title?` (escaped), `charset?` (default `"utf-8"`), `viewport?` (default `"width=device-width, initial-scale=1"`, `null` to omit).
+- `head?: string` — extra `<head>` HTML, inserted as is (trusted).
+- `stylesheets?: ShellStylesheet[]` — `<link rel="stylesheet">` tags in the head.
+- `scripts?: (string | ShellScript)[]` — `<script src>` tags; a string is `{ src }`.
+- `containerId?` (default `"app"`), `containerTag?` (default `"div"`); the container gets `data-sinwan-root=""`.
+- `htmlAttrs?`, `bodyAttrs?: Record<string, unknown>` — extra attributes, written like JSX attributes (llms.attribute-utils.txt).
+- `embedProps?: boolean` (default `true`) — write `<script type="application/json" data-sinwan-props>` with the props JSON after the container. `<`, `>`, `&`, U+2028 and U+2029 are written as `\uXXXX` escapes, so a value containing `</script>` is safe.
+- `embedData?: boolean` (default `true`) — when something was fetched, write `<script id="__SINWAN_DATA__" type="application/json">{"fetchData":…}</script>` (escaped the same way) right after the container, so the client's `useFetch` uses it instead of fetching.
+- `baseUrl?: string` — origin for relative `useFetch` URLs on the server. `identifierPrefix?: string` — for `useId` (pass the same to `hydrate`). `out?: { fetchData? }` — also receives the `useFetch` results (llms.component.txt).
+- `serializeProps?: (props: P) => string` — default `JSON.stringify(props ?? {})`. Needed for dates, maps or class instances.
+- `bootScript?` — the inline hydration script:
+  - `{ module, componentExport?, hydrateModule?, hydrateExport? }` — emits `<script type="module">` that imports `module`, reads `componentExport` (default `"default"`) and `hydrateExport` (default `"hydrate"`, from `hydrateModule`, default the same module), parses the embedded props and calls `hydrate(Component, container, props)`.
+  - a string — emitted as the body of a `<script type="module">`, as is.
+  - `true` (the default) — the same as `{ module: <first module script in scripts> }`: the module must export the component as `default` and `hydrate`; the snippet does nothing when either export is missing. No module script in `scripts`: no snippet.
+  - `false` — no snippet.
+
+### `interface ShellScript` — public
+
+`{ src, module?: boolean (default true → type="module"), defer?: boolean (only when module is false), async?, crossOrigin?: "anonymous" | "use-credentials", integrity?, placement?: "head" | "body-end" (default "body-end") }`. Body scripts come after the data and props scripts and before the boot script.
+
+### `interface ShellStylesheet` — public
+
+`{ href, crossOrigin?, integrity? }`.
+
+### `SinwanNode` — re-exported type
+
+The file re-exports the `SinwanNode` type (component/llms.index.txt); it is not part of `sinwan/server`.
+
+## How it works
+
+The options are normalized once. The head and container open tag are built from them; then the component's hydratable HTML (`renderShell`) or stream (`streamShell`); then the closing part, built with the fetch data of the finished body. All attribute values and text from options are escaped except `head` and a string `bootScript`. A module that hydrates itself and the boot snippet do not hydrate twice: `hydrate` returns the existing app for a container that is already hydrated (SW211 in development).
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`; an API answers on localhost:8787
+import { cc } from "sinwan/component";
+import { useFetch } from "sinwan/hook";
+import { signal } from "sinwan/reactivity";
+import { renderShell, streamShell } from "sinwan/server";
+
+// app.tsx, shared with the browser bundle
+const App = cc<{ id: string }>((props) => {
+  const likes = signal(0);
+  const { data } = useFetch(`/api/users/${props.id}`).json<{ name: string }>();
+  return <button onclick={() => likes.value++}>{data.value?.name ?? "…"}: {likes.value}</button>;
+});
+
+const html = await renderShell({
+  component: App,
+  props: { id: "2" },
+  title: "Profile",
+  baseUrl: "http://localhost:8787",
+  stylesheets: [{ href: "/app.css" }],
+  // /client.js exports `default` (App) and `hydrate` (re-exported from sinwan/hydration);
+  // bootScript (default true) imports it and hydrates #app
+  scripts: ["/client.js"],
+});
+console.log(html.replace(/></g, ">\n<"));
+// <!doctype html>
+// <html lang="en">
+// <head>
+// <meta charset="utf-8">
+// <meta name="viewport" content="width=device-width, initial-scale=1">
+// <title>Profile</title>
+// <link rel="stylesheet" href="/app.css">
+// </head>
+// <body>
+// <div id="app" data-sinwan-root="">
+// <button data-sinwan-ev="click:0">
+// <!--sinwan-t:0-->Grace<!--/sinwan-t-->: <!--sinwan-t:1-->0<!--/sinwan-t-->
+// </button>
+// </div>
+// <script id="__SINWAN_DATA__" type="application/json">{"fetchData":{"GET:/api/users/2":{"data":{"id":"2","name":"Grace"},"statusCode":200,"error":null}}}</script>
+// <script type="application/json" data-sinwan-props>{"id":"2"}</script>
+// <script src="/client.js" type="module">
+// </script>
+// <script type="module">(async()=>{const m=await import("/client.js");const C=m["default"];const H=m["hydrate"];const p=JSON.parse(document.querySelector("script[data-sinwan-props]").textContent||"{}");const el=document.querySelector("#app");if(el&&C&&typeof H==="function")H(C,el,p);})();</script>
+// </body>
+// </html>
+
+const stream = streamShell({ component: App, props: { id: "3" }, baseUrl: "http://localhost:8787", bootScript: false });
+const streamed = await new Response(stream).text();
+console.log(streamed.includes("Linus"), streamed.includes("__SINWAN_DATA__")); // true true
+```
+
+```tsx
+// client.tsx — bundled as /client.js
+import { cc } from "sinwan/component";
+import { useFetch } from "sinwan/hook";
+import { signal } from "sinwan/reactivity";
+export { hydrate } from "sinwan/hydration";
+
+const App = cc<{ id: string }>((props) => {
+  const likes = signal(0);
+  const { data } = useFetch(`/api/users/${props.id}`).json<{ name: string }>();
+  return <button onclick={() => likes.value++}>{data.value?.name ?? "…"}: {likes.value}</button>;
+});
+export default App;
+```
+
+## Pitfalls
+
+- **The boot module must export the component and `hydrate`**: `export default App; export { hydrate } from "sinwan/hydration";` (or set `componentExport`, `hydrateModule`, `hydrateExport`). With the default `bootScript`, the first module script in `scripts` is that module.
+- **Relative `useFetch` URLs need `baseUrl`**; without it the request fails on the server, renders as not loaded, and the client fetches.
+- **`streamShell` sends the head at once, then the body as it is rendered**: a slow component delays only what comes after it (llms.stream.txt). Head elements the component renders stay in the body there (the head is already sent): pass `title`/`head` instead.
+- **One title**: a `title` option and a `<title>` in the component give two `<title>` elements; use one or the other.
+- **Props must survive JSON.** Functions are dropped and dates become strings unless `serializeProps` (and your client code) handle them.
+- **`head` and a string `bootScript` are inserted as is**: never put user input there. Do not add your own `__SINWAN_DATA__` script in `head` while `embedData` is on: there would be two with the same id.
+- The props script is read by the boot script with `document.querySelector("script[data-sinwan-props]")`: one shell per document.
+- Before 2.6.1: `bootScript: true` (the default) emitted nothing, the shell did not wait for `useFetch`, had no `baseUrl`, did not embed the fetched data, and left the component's head elements in the body.
+
+## Related
+
+- server/llms.index.txt — which renderer to use
+- server/llms.component.txt — the shared options
+- server/llms.hydration-markers.txt — the body renderer, `useFetch` data
+- server/llms.stream.txt — streaming
+- hydration/llms.hydrate.txt — what the boot script calls

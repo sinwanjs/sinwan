@@ -1,0 +1,82 @@
+# sinwan/server — index
+
+> Source: src/server/index.ts · Import: `sinwan/server` · Types: dist/server/index.d.ts (re-exported by dist/server.d.ts)
+
+## Purpose
+
+The public entry of `sinwan/server`: rendering components to HTML on the server, as a string, a stream or a complete document, with or without hydration markers. Use it in a process without a DOM (Bun, Node, an edge worker). The browser side is `sinwan/hydration` (`hydrate`, `hydrateIslands`).
+
+## API
+
+Everything exported by `sinwan/server`, and the file that documents it:
+
+| Export | Kind | Doc |
+| --- | --- | --- |
+| `renderToString`, `renderPage`, `renderToHydratablePage`, `registerPage`, `getPage`, `hasPage`, `isSlots` | static HTML, page registry | llms.renderer.txt |
+| `renderToHydratableString`, `renderNodeToHydratableString` | HTML with hydration markers | llms.hydration-markers.txt |
+| `streamPage`, `streamHydratablePage`, `streamHydratableNode` | `ReadableStream` output | llms.stream.txt |
+| `renderShell`, `streamShell`, `ShellOptions`, `ShellScript`, `ShellStylesheet` | a whole HTML document | llms.shell.txt |
+| `getSSRFetchData(): Record<string, FetchCacheEntry> \| null`, `FetchCacheEntry` | the `useFetch` results of the setup in progress | event/llms.ssr-context.txt |
+
+Every renderer takes the same options (`ServerRenderOptions`, llms.component.txt): `identifierPrefix`, `baseUrl` (origin for relative `useFetch` URLs) and `out` (receives the `useFetch` results as `out.fetchData`).
+
+`getSSRFetchData()` returns the fetch cache of the request whose component setup is running, keyed `"METHOD:url"`, each entry `{ data, statusCode, error }` (`FetchCacheEntry`); `null` when the cache is empty, outside a setup, and always in a browser. After a render, use the `out` option instead.
+
+### Which renderer
+
+| You need | Use | Hydration markers |
+| --- | --- | --- |
+| HTML that stays static (email, RSS, a page with no client code) | `renderToString(<App />, options)` | no |
+| HTML the client will `hydrate` | `renderToHydratableString(App, props, options)` | yes |
+| A whole document (doctype, head, props, data, scripts) | `renderShell({ component, … })` | yes |
+| A response that starts before the page is done | `streamShell(…)` / `streamHydratablePage(App, props)` / `streamPage(Page, data)` | yes / yes / no |
+| Pages looked up by name | `registerPage` + `renderPage` / `renderToHydratablePage` | no / yes |
+| A JSX tree instead of a component | `renderNodeToHydratableString(node)` / `streamHydratableNode(node)` | yes |
+
+All of them wait for `useFetch` (llms.component.txt) and run components under instances (hooks, `provide`/`inject`, `useId` work).
+
+## How it works
+
+1. Compiled JSX on the server (no `document`) produces server template results: the template's static HTML plus its dynamic values. The renderers fill them in; `renderToString` writes plain HTML, the hydratable renderers add markers (`<!--sinwan-t:N-->` around reactive text, `data-sinwan-ev="click:0"` for events, `<!--sinwan-a-->` around async content; hydration/llms.markers.txt).
+2. Each call is one render with its own request context: components run their setup once with the current props (again after their `useFetch` requests are done), `onServer` hooks run, `onMounted` never does. When the render ends its effects stop and `onDispose` runs.
+3. Async components and `Suspense` content are awaited: the HTML contains the resolved content, never a fallback. A stream sends everything before them first.
+4. In the browser, `hydrate(App, container, props)` runs the same components against that HTML and attaches signals and events to the existing nodes.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cc } from "sinwan/component";
+import { signal } from "sinwan/reactivity";
+import { renderToString, renderToHydratableString, streamHydratablePage } from "sinwan/server";
+
+const Counter = cc<{ start: number }>(({ start }) => {
+  const count = signal(start);
+  return <button onclick={() => count.value++}>Count: {count.value}</button>;
+});
+
+console.log(await renderToString(<Counter start={2} />));
+// <button>Count: 2</button>
+console.log(await renderToHydratableString(Counter, { start: 2 }));
+// <button data-sinwan-ev="click:0">Count: <!--sinwan-t:0-->2<!--/sinwan-t--></button>
+console.log(await new Response(streamHydratablePage(Counter, { start: 2 })).text());
+// <button data-sinwan-ev="click:0">Count: <!--sinwan-t:0-->2<!--/sinwan-t--></button>
+```
+
+## Pitfalls
+
+- **Render on the server without a DOM.** When a global `document` exists (a test with happy-dom, for example), compiled JSX builds real DOM nodes, and the server renderers cannot serialize them.
+- **HTML for `hydrate` needs a hydratable renderer.** `renderToString` output has no markers: hydrating it attaches nothing to reactive text and events.
+- **Relative `useFetch` URLs need `baseUrl`**, and the client needs the data: `renderShell` embeds it; with the other renderers, pass `out` and write `<script id="__SINWAN_DATA__">` yourself (llms.hydration-markers.txt). Without it the client fetches again.
+- **Call `useFetch` before the first `await`** in an async component, or the render does not wait for it (llms.component.txt).
+- Everything a renderer awaits (async components, `Suspense`, `useFetch`) delays what comes after it; with a stream, what comes before is already sent.
+- Before 2.6.1: only `renderToHydratableString` waited for `useFetch`; the static renderers threw on `onMounted`/`provide`/`inject`/`useId`; streams sent compiled pages in one chunk; effects created during a render kept running; concurrent renders could see each other's `provide` values; a sibling's `provide` leaked into the next sibling.
+
+## Related
+
+- llms.txt (package root) — how Sinwan works overall, and the index of every doc
+- server/llms.component.txt — how components run on the server, the shared options
+- hydration/llms.index.txt — the browser side
+- hydration/llms.hydrate.txt — `hydrate`
+- hook/llms.use-fetch.txt — data fetching and the server handoff
+- component/llms.island.txt — partial hydration

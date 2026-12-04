@@ -1,97 +1,133 @@
 /**
  * SinwanJS Event Bus — Core Implementation
  *
- * A type-safe EventEmitter with namespace support and lifecycle integration.
+ * A synchronous EventEmitter with namespace support, optionally typed by an
+ * event map (`new SinwanEventBus<{ "user:login": [user: User] }>()`).
  * Designed for component communication with automatic cleanup.
  */
 
-export type Listener = (...args: unknown[]) => void;
+/** Event name → the arguments `emit` passes for it. */
+export type EventMap = Record<string, unknown[]>;
+
+/**
+ * A listener for events carrying `Args`. Declared through a method, so a
+ * listener with typed parameters (`(user: User) => …`) is accepted on an
+ * untyped bus as well (method parameters are checked bivariantly).
+ */
+export type Listener<Args extends unknown[] = unknown[]> = {
+  bivarianceHack(...args: Args): void;
+}["bivarianceHack"];
+
+/** A namespace listener: the event name first, then the event's arguments. */
+export type NamespaceListener = Listener<[event: string, ...args: unknown[]]>;
+
+type AnyListener = Listener<unknown[]>;
 
 /**
  * Core event bus implementation with namespace support.
  */
-export class SinwanEventBus {
-  constructor() {}
-
-  private events = new Map<string, Set<Listener>>();
-  private wildcardListeners = new Map<string, Set<Listener>>();
+export class SinwanEventBus<Events extends EventMap = EventMap> {
+  private events = new Map<string, Set<AnyListener>>();
+  private wildcardListeners = new Map<string, Set<AnyListener>>();
 
   /**
    * Subscribe to an event.
    * Returns an unsubscribe function.
    */
-  on(event: string, listener: Listener): () => void {
-    if (!this.events.has(event)) {
-      this.events.set(event, new Set());
+  on<K extends keyof Events & string>(event: K, listener: Listener<Events[K]>): () => void {
+    const typed: AnyListener = listener;
+    let listeners = this.events.get(event);
+    if (!listeners) {
+      listeners = new Set();
+      this.events.set(event, listeners);
     }
-    this.events.get(event)!.add(listener);
+    listeners.add(typed);
     return () => this.off(event, listener);
   }
 
   /**
    * Subscribe to events matching a namespace pattern.
-   * Example: on("user:*", handler) matches "user:login", "user:logout", etc.
+   * Example: onNamespace("user:*", handler) matches "user:login", "user:logout", etc.
+   * The listener receives the event name first, then the arguments.
    */
-  onNamespace(pattern: string, listener: Listener): () => void {
-    if (!this.wildcardListeners.has(pattern)) {
-      this.wildcardListeners.set(pattern, new Set());
+  onNamespace(pattern: string, listener: NamespaceListener): () => void {
+    const typed: AnyListener = listener;
+    let listeners = this.wildcardListeners.get(pattern);
+    if (!listeners) {
+      listeners = new Set();
+      this.wildcardListeners.set(pattern, listeners);
     }
-    this.wildcardListeners.get(pattern)!.add(listener);
+    listeners.add(typed);
     return () => this.offNamespace(pattern, listener);
   }
 
   /**
    * Unsubscribe from an event.
    */
-  off(event: string, listener: Listener): void {
-    this.events.get(event)?.delete(listener);
+  off<K extends keyof Events & string>(event: K, listener: Listener<Events[K]>): void {
+    const typed: AnyListener = listener;
+    this.events.get(event)?.delete(typed);
   }
 
   /**
    * Unsubscribe from a namespace pattern.
    */
-  offNamespace(pattern: string, listener: Listener): void {
-    this.wildcardListeners.get(pattern)?.delete(listener);
+  offNamespace(pattern: string, listener: NamespaceListener): void {
+    const typed: AnyListener = listener;
+    this.wildcardListeners.get(pattern)?.delete(typed);
   }
 
   /**
-   * Emit an event with optional data.
+   * Emit an event with optional data. Calls the listeners subscribed when
+   * the emit starts (one subscribed meanwhile waits for the next emit), all
+   * of them even if one throws; then throws that error (an
+   * `AggregateError` when several threw).
    */
-  emit(event: string, ...args: unknown[]): void {
-    // Direct listeners
-    this.events.get(event)?.forEach((fn) => fn(...args));
-
-    // Namespace pattern listeners
-    for (const [pattern, listeners] of this.wildcardListeners) {
-      if (this.matchPattern(pattern, event)) {
-        listeners.forEach((fn) => fn(event, ...args));
+  emit<K extends keyof Events & string>(event: K, ...args: Events[K]): void {
+    const errors: unknown[] = [];
+    const call = (listener: AnyListener, callArgs: unknown[]) => {
+      try {
+        listener(...callArgs);
+      } catch (error) {
+        errors.push(error);
       }
+    };
+
+    const direct = this.events.get(event);
+    if (direct) {
+      for (const listener of [...direct]) call(listener, args);
+    }
+
+    const matching: AnyListener[] = [];
+    for (const [pattern, listeners] of this.wildcardListeners) {
+      if (this.matchPattern(pattern, event)) matching.push(...listeners);
+    }
+    for (const listener of matching) call(listener, [event, ...args]);
+
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) {
+      throw new AggregateError(errors, `${errors.length} listeners of "${event}" threw`);
     }
   }
 
   /**
    * Subscribe to an event that fires only once.
    */
-  once(event: string, listener: Listener): () => void {
-    const wrapper = (...args: unknown[]) => {
-      listener(...args);
+  once<K extends keyof Events & string>(event: K, listener: Listener<Events[K]>): () => void {
+    const wrapper: Listener<Events[K]> = (...args) => {
       this.off(event, wrapper);
+      listener(...args);
     };
     return this.on(event, wrapper);
   }
 
   /**
-   * Remove all listeners for an event or all events.
+   * Remove the listeners of one event (namespace subscriptions stay), or
+   * every listener and namespace subscription.
    */
-  clear(event?: string): void {
+  clear(event?: keyof Events & string): void {
     if (event) {
       this.events.delete(event);
-      // Also clear matching namespace patterns
-      for (const [pattern] of this.wildcardListeners) {
-        if (this.matchPattern(pattern, event)) {
-          this.wildcardListeners.delete(pattern);
-        }
-      }
     } else {
       this.events.clear();
       this.wildcardListeners.clear();
@@ -99,16 +135,21 @@ export class SinwanEventBus {
   }
 
   /**
-   * Get the number of listeners for an event.
+   * Get the number of listeners an emit of `event` would call: its own and
+   * the namespace listeners whose pattern matches it.
    */
-  listenerCount(event: string): number {
-    return this.events.get(event)?.size ?? 0;
+  listenerCount(event: keyof Events & string): number {
+    let count = this.events.get(event)?.size ?? 0;
+    for (const [pattern, listeners] of this.wildcardListeners) {
+      if (this.matchPattern(pattern, event)) count += listeners.size;
+    }
+    return count;
   }
 
   /**
-   * Check if an event has any listeners.
+   * Check if an emit of `event` would call any listener.
    */
-  hasListeners(event: string): boolean {
+  hasListeners(event: keyof Events & string): boolean {
     return this.listenerCount(event) > 0;
   }
 

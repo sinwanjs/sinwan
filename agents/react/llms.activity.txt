@@ -1,0 +1,69 @@
+# sinwan/react — activity
+
+> Source: src/react/activity.ts · Import: `sinwan/react` · Types: dist/react/activity.d.ts
+
+## Purpose
+
+`<Activity mode="visible" | "hidden">` hides a subtree without unmounting it: the DOM and component state are kept, effects stop while hidden and start again when shown. It is Sinwan's Activity (control-flow/components/activity/llms.activity.txt).
+
+## API
+
+### `Activity(props: ActivityProps): SinwanElement` — public
+
+Passes `mode` (default `"visible"`), `as` and `children` to the core Activity.
+
+### `interface ActivityProps` — public (type)
+
+- `mode?: ActivityMode | Signal<ActivityMode>` — reactive: `mode={tab() === "a" ? "visible" : "hidden"}` follows the state.
+- `as?: string` — wrapper tag, default `"div"`.
+- `children?: ReactNode`.
+
+### `type ActivityMode` — public (type)
+
+`"visible" | "hidden"`.
+
+## How it works
+
+The core Activity renders a wrapper element; `"hidden"` sets `hidden` on it and hides the components inside (their effects and lifecycle are stopped and re-run when shown). Server HTML includes hidden content with `hidden` set.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { Activity, createRoot, useState } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+let showTab!: (tab: "edit" | "preview") => void;
+function Editor() {
+  const [tab, setTab] = useState<"edit" | "preview">("edit");
+  showTab = setTab;
+  return (
+    <section>
+      <Activity mode={tab() === "edit" ? "visible" : "hidden"}>
+        <textarea />
+      </Activity>
+      <Activity mode={tab() === "preview" ? "visible" : "hidden"}>
+        <article>Preview</article>
+      </Activity>
+    </section>
+  );
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Editor />);
+el.querySelector("textarea")!.value = "draft";
+showTab("preview");
+await nextTick();
+showTab("edit");
+await nextTick();
+console.log(el.querySelector("textarea")!.value); // draft
+```
+
+## Pitfalls
+
+- Hidden content is still in the DOM (and in server HTML): do not hide secrets with it.
+- The wrapper element is always there (a `div` unless `as`); style it, or pick a tag that fits (`as="li"`).
+
+## Related
+
+- control-flow/components/activity/llms.activity.txt — full behaviour

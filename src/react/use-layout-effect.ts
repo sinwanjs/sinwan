@@ -1,7 +1,7 @@
 import { resolveDeps, useSlot } from "./_internal/bridge.ts";
-import { onUnmounted } from "../component/lifecycle.ts";
+import { onMounted, onUnmounted } from "../component/lifecycle.ts";
 import { isServer } from "./_internal/is-server.ts";
-import { effect as sinwanEffect } from "../reactivity/effect.ts";
+import { effect as sinwanEffect, untrack } from "../reactivity/effect.ts";
 import { depsAreEqual } from "./use-memo.ts";
 import type { EffectCallback, GetterDependencyList } from "./_types/hooks.ts";
 
@@ -15,13 +15,14 @@ interface LayoutEffectSlot {
 /**
  * React-compatible `useLayoutEffect` — `[CLIENT]`.
  *
- * Runs synchronously immediately after the component is mounted to the DOM
- * (and synchronously whenever deps change), before the browser paints.
- * On the server it is a no-op (React-compatible).
+ * Runs synchronously right after the component's DOM is inserted (refs are
+ * set, the browser has not painted yet), then synchronously whenever a state
+ * getter in `deps` changes (or, without `deps`, a signal it read), the
+ * previous cleanup first. On the server it is a no-op (React-compatible).
  *
  * SSR: guarded.
- * Reactivity: deps are watched inside a Sinwan `effect()`. When a dependency
- * changes, the previous cleanup runs and the setup runs synchronously.
+ * Reactivity: deps are watched inside a Sinwan `effect()` created at mount,
+ * so a re-run sees the DOM updated by the same change.
  *
  * @example
  * ```tsx
@@ -30,7 +31,7 @@ interface LayoutEffectSlot {
  * const Measure = () => {
  *   const ref = useRef<HTMLDivElement>(null);
  *   useLayoutEffect(() => {
- *     if (ref.current) console.log(ref.current.getBoundingClientRect());
+ *     console.log(ref.current!.getBoundingClientRect());
  *   }, []);
  *   return <div ref={ref} />;
  * };
@@ -61,55 +62,51 @@ export function useLayoutEffect(
   slot.registered = true;
 
   let unmounted = false;
+  const runCleanup = () => {
+    if (typeof slot.cleanup === "function") {
+      slot.cleanup();
+      slot.cleanup = undefined;
+    }
+  };
 
   if (deps === undefined) {
     // ── No dependency array ──────────────────────────────────────────────
-    // React: runs synchronously after every render (mount + every update).
-    // Sinwan equivalent: wrap the effect body in a reactive sinwanEffect
-    // so it re-runs whenever any signal read inside changes.
-    let cleanup: (() => void) | void;
-
-    const innerDispose = sinwanEffect(() => {
-      if (unmounted) return;
-      if (typeof cleanup === "function") {
-        cleanup();
-        cleanup = undefined;
-      }
-      cleanup = effect() as (() => void) | void;
-    });
-
-    slot.dispose = innerDispose;
-
-    onUnmounted(() => {
-      unmounted = true;
-      innerDispose();
-      if (typeof cleanup === "function") cleanup();
+    // Created at mount, so its first run sees the DOM; it re-runs whenever a
+    // signal read inside changes.
+    onMounted(() => {
+      if (unmounted || slot.dispose) return;
+      slot.dispose = sinwanEffect(() => {
+        if (unmounted) return;
+        runCleanup();
+        slot.cleanup = effect() as (() => void) | void;
+      });
     });
   } else {
     // ── Dependency array (empty [] or [a, b, ...]) ───────────────────────
-    slot.dispose = sinwanEffect(() => {
-      const currentDeps = resolveDeps(deps);
-
-      if (
-        slot.deps === undefined ||
-        currentDeps === undefined ||
-        !depsAreEqual(slot.deps, currentDeps)
-      ) {
-        if (typeof slot.cleanup === "function") {
-          slot.cleanup();
-          slot.cleanup = undefined;
+    // Watched from mount: the watcher subscribes after the component's DOM
+    // bindings, so when a dependency changes it re-runs after the DOM has
+    // been updated in the same flush. The callback itself is untracked:
+    // only the listed dependencies re-run it.
+    onMounted(() => {
+      if (unmounted || slot.dispose) return;
+      slot.dispose = sinwanEffect(() => {
+        const currentDeps = resolveDeps(deps);
+        if (
+          slot.deps === undefined ||
+          currentDeps === undefined ||
+          !depsAreEqual(slot.deps, currentDeps)
+        ) {
+          slot.deps = currentDeps;
+          runCleanup();
+          slot.cleanup = untrack(effect) as (() => void) | void;
         }
-        slot.deps = currentDeps;
-        if (!unmounted) {
-          slot.cleanup = effect() as (() => void) | void;
-        }
-      }
-    });
-
-    onUnmounted(() => {
-      unmounted = true;
-      if (slot.dispose) slot.dispose();
-      if (typeof slot.cleanup === "function") slot.cleanup();
+      });
     });
   }
+
+  onUnmounted(() => {
+    unmounted = true;
+    slot.dispose?.();
+    runCleanup();
+  });
 }

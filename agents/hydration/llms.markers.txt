@@ -1,0 +1,67 @@
+# sinwan/hydration — markers
+
+> Source: src/hydration/markers.ts · Import: `sinwan/hydration` · Types: dist/hydration/markers.d.ts
+
+## Purpose
+
+The wire format between the server renderers and hydration: the comments and attributes that hydratable HTML carries, their constants, helpers to write and read them, and `DEFAULT_HYDRATION_ADAPTER`, the implementation both sides use. You rarely call these directly; read this to understand hydratable HTML or to post-process it (strip markers for a static copy, debug a mismatch).
+
+## API
+
+### The markers
+
+| Marker | Meaning | Constants and helpers |
+| --- | --- | --- |
+| `<!--sinwan-t:N-->text<!--/sinwan-t-->` | reactive text (a signal, computed or getter child), N counted per render | `TEXT_MARKER_OPEN = "sinwan-t:"`, `TEXT_MARKER_CLOSE = "/sinwan-t"`, `textMarkerOpen(n)`, `textMarkerCloseStr()`, `parseTextOpenMarker(comment)` (index or `-1`), `isTextCloseMarker(comment)` |
+| `<!--sinwan-r-->…<!--/sinwan-r-->` | a reactive block (a getter child whose value is not text, or an empty one) | `FUNCTION_MARKER_OPEN = "sinwan-r"`, `FUNCTION_MARKER_CLOSE = "/sinwan-r"`, `functionMarkerOpen()`, `functionMarkerCloseStr()`, `isFunctionOpenMarker(comment)`, `isFunctionCloseMarker(comment)` |
+| `<!--sinwan-a-->…<!--/sinwan-a-->` | what an async component (or an awaited promise child) rendered (2.6.1), adopted when its promise resolves | `ASYNC_MARKER_OPEN = "sinwan-a"`, `ASYNC_MARKER_CLOSE = "/sinwan-a"`, `asyncWithMarkers(html)` (internal: not re-exported by `sinwan/hydration`) |
+| `<!--sinwan-s:PATH-->…<!--/sinwan-s-->` | a component that suspended on the server (2.6.1: `lazy`, `use(promise)`) and was rendered once its promise settled; `PATH` is its tree position, so hydration knows the nodes are that component's, not its first child's (component/llms.suspend.txt) | `SUSPENDED_MARKER_PREFIX = "sinwan-s:"`, `SUSPENDED_MARKER_CLOSE = "/sinwan-s"`, `suspendedMarkerOpen(path)` (the open marker's text), `suspendedWithMarkers(html, path)` (unchanged when `path` is `undefined`) (internal: not re-exported by `sinwan/hydration`) |
+| `<!--sinwan-h-->html<!--/sinwan-h-->` | a `safeHtml()` / `raw()` child (2.6.1), so hydration finds all its nodes | `TRUSTED_HTML_MARKER_OPEN = "sinwan-h"`, `TRUSTED_HTML_MARKER_CLOSE = "/sinwan-h"`, `trustedHtmlWithMarkers(html)` (internal: not re-exported by `sinwan/hydration`) |
+| `data-sinwan-ev="click:0,input:1"` | the element has event handlers (event name : index in document order) | `EVENT_ATTR = "data-sinwan-ev"`, `eventAttrValue(event, index)`, `parseEventAttr(value)` → `[event, index][]` |
+| `data-sinwan-id="c0"` | the root element of a component (jsx path only) | `COMP_ID_ATTR = "data-sinwan-id"`, `COMP_ID_PREFIX = "c"`, `compId(index)`, `parseCompId(value)` |
+
+Other attributes in hydratable HTML belong to other features: `data-sinwan-island` / `data-sinwan-island-props` / `data-sinwan-island-path` (component/llms.island.txt), `data-sinwan-root` (the `renderShell` container), `data-sinwan-head` (a head element the server moved into `<head>`, server/llms.component.txt), `data-sinwan-activity` (`Activity`).
+
+### `DEFAULT_HYDRATION_ADAPTER: HydrationAdapter` — public
+
+Emits and parses the markers above (llms.adapter.txt). `stripMarkers(html)` removes them all from an HTML string (also the island, root and activity attributes), giving static HTML; `renderToStaticMarkup` (sinwan/react) uses it.
+
+## How it works
+
+The server renderers write the markers with `DEFAULT_HYDRATION_ADAPTER`; the hydration walker reads them through the cursor's adapter (`hydrate(…, { adapter })`). Text markers keep a reactive value in its own text node (the HTML parser would merge it with neighbouring text otherwise). Event and component attributes are removed when the element is hydrated; handlers come from the client's own props, so the event indices are informational.
+
+## Examples
+
+```tsx
+// any environment with a DOM (the parse helpers take Comment nodes)
+import {
+  compId, parseCompId, eventAttrValue, parseEventAttr, textMarkerOpen, textMarkerCloseStr,
+  functionMarkerOpen, functionMarkerCloseStr, parseTextOpenMarker, isTextCloseMarker,
+  isFunctionOpenMarker, isFunctionCloseMarker, COMP_ID_ATTR, EVENT_ATTR, DEFAULT_HYDRATION_ADAPTER,
+} from "sinwan/hydration";
+
+console.log(compId(3), parseCompId("c3")); // "c3" 3
+console.log(eventAttrValue("click", 0), parseEventAttr("click:0,input:1")); // "click:0" [["click", 0], ["input", 1]]
+console.log(textMarkerOpen(2) + "hi" + textMarkerCloseStr()); // <!--sinwan-t:2-->hi<!--/sinwan-t-->
+console.log(functionMarkerOpen() + functionMarkerCloseStr()); // <!--sinwan-r--><!--/sinwan-r-->
+
+const open = document.createComment("sinwan-t:2");
+console.log(parseTextOpenMarker(open), parseTextOpenMarker(document.createComment("note"))); // 2 -1
+console.log(isTextCloseMarker(document.createComment("/sinwan-t")), isFunctionOpenMarker(document.createComment("sinwan-r")), isFunctionCloseMarker(document.createComment("/sinwan-r"))); // true true true
+
+// A static copy of hydratable HTML, without markers:
+const html = `<div ${COMP_ID_ATTR}="c0"><button ${EVENT_ATTR}="click:0"><!--sinwan-t:0-->2<!--/sinwan-t--></button><!--sinwan-h--><b>hi</b><!--/sinwan-h--><!--sinwan-a--><i>later</i><!--/sinwan-a--></div>`;
+console.log(DEFAULT_HYDRATION_ADAPTER.stripMarkers(html)); // <div><button>2</button><b>hi</b><i>later</i></div>
+```
+
+## Pitfalls
+
+- **Do not remove the comments from hydratable HTML** (HTML minifiers often strip comments): without the text markers, reactive text is not found and hydration falls back to rendering again. Configure the minifier to keep comments, or skip it for these pages.
+- **Do not edit the server HTML between render and hydration** (for example inserting nodes into the container): the walker matches nodes by position.
+- A custom adapter changes only what the client parses: the server renderers always write this default format (llms.adapter.txt).
+
+## Related
+
+- hydration/llms.adapter.txt — the adapter interface
+- hydration/llms.walk.txt — how the markers are read
+- server/llms.hydration-markers.txt — how they are written

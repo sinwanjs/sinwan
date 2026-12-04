@@ -1,0 +1,81 @@
+# sinwan/dev — warn
+
+> Source: src/dev/warn.ts · Import: `sinwan/dev` · Types: dist/dev/warn.d.ts
+
+## Purpose
+
+Development-only warnings for code that runs but misbehaves (the `SW2xx` codes in DIAGNOSTICS.md). Sinwan prints them in the browser console as `[Sinwan] SW2xx: …`, once per message. The production bundle contains neither the checks nor the messages. Libraries built on Sinwan (sinwan-ui-core reports SW202) use the same function, so every warning in the ecosystem looks the same.
+
+## API
+
+### `devWarn(code: DevWarningCode, message: string): void` — public
+
+Prints `[Sinwan] <code>: <message>` with `console.warn`, once per `code` + `message` pair. Does nothing in Sinwan's production bundle.
+
+### `isDev(): boolean` — public
+
+`true` in Sinwan's development bundle, `false` in the production bundle. When Sinwan runs from source (its own tests), it reads a global `__DEV__`.
+
+### `type DevWarningCode = \`SW2${number}\`` — public
+
+Runtime codes are `SW2xx`; `SW1xx` belong to the compiler. Pick a code that is not used yet and add it to `DIAGNOSTICS.md` (cause and fix).
+
+### `describeOwner(owner: ComponentInstance | null): string` — internal
+
+`<Name>` of a component, for messages ("`<Show>` in `<Results>` …"): the `cc` display name, else the function name, else `<Anonymous>`; `"the root"` for `null`.
+
+### `shallowEqual(a: object, b: object): boolean` — internal
+
+Same keys with `Object.is` values (arrays: same length and items). Used to detect "an equal copy" (SW201, SW203).
+
+### `resetDevWarnings(): void` — internal (tests)
+
+Forgets which warnings were printed. Not exported from `sinwan/dev`.
+
+## How it works
+
+`__DEV__` is a build-time constant of **Sinwan's own build** (`scripts/bundle.ts`): `true` in `*.development.js`, `false` in `*.production.min.js`. The app's bundler picks one through the `development` export condition. `devWarn` keeps a `Set` of printed `code:message` keys.
+
+**Guard the call site, not only the function.** In production `devWarn` returns early, but its arguments are still built and the message text stays in the bundle. Wrap every call in a condition the minifier can remove:
+
+- **Inside Sinwan** (code built by Sinwan's `build.ts`): `if (typeof __DEV__ !== "undefined" && __DEV__) devWarn(...)`.
+- **In a library or app** that ships one bundle (sinwan-ui-core does this for SW202): `if (process.env.NODE_ENV !== "production") devWarn(...)`. The app's bundler replaces `process.env.NODE_ENV`; nothing defines `__DEV__` for your code.
+
+## Examples
+
+```ts
+// A library helper (sinwan-ui-core style).
+import { devWarn, isDev } from "sinwan/dev";
+
+declare const process: { readonly env: { readonly NODE_ENV?: string } };
+
+const shown: string[] = [];
+const original = console.warn;
+console.warn = (message: string) => shown.push(message);
+
+function setLimit(limit: number) {
+  if (process.env.NODE_ENV !== "production" && limit < 0) {
+    devWarn("SW299", "limit must be positive");
+  }
+}
+setLimit(-1);
+setLimit(-1); // same message: printed once
+
+console.warn = original;
+console.log(isDev(), shown); // with Sinwan's development build: true ["[Sinwan] SW299: limit must be positive"]
+```
+
+## Pitfalls
+
+- **An unguarded call ships its message in production** (found on SW202 and SW208). Guard every call site (see How it works).
+- **Do not use `__DEV__` outside Sinwan.** Nothing defines it for your code: `typeof __DEV__ !== "undefined"` is always false there, so the warning never prints. Use `process.env.NODE_ENV`.
+- Inside Sinwan, `typeof __DEV__ !== "undefined"` is still required: running from source (tests) has no define, and a bare read of an undeclared name throws.
+- A warning prints only when the app runs Sinwan's development build, even if your guard passes.
+- Messages are deduplicated by exact text. Put stable text first and keep variable parts few, or each distinct value prints its own line.
+- Warnings explain a fix. A new code needs its entry in `DIAGNOSTICS.md`, and a test that the warning fires once in development and never outside it.
+
+## Related
+
+- dev/llms.index.txt — what `sinwan/dev` exports
+- reactivity/llms.scheduler.txt — SW208
+- DIAGNOSTICS.md (package root) — every SW code

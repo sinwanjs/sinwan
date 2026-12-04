@@ -1,0 +1,80 @@
+# sinwan/image — types
+
+> Source: src/image/types.ts · Import: `sinwan/image` (types only) · Types: dist/image/types.d.ts
+
+## Purpose
+
+The types of `sinwan/image`: the props of `<Img>`, what a static image becomes after the build (`ImageAsset`), the attributes `getImageProps` returns, and the loader and configuration shapes. Use them to type wrappers (`<Picture>`, an avatar component) and custom loaders.
+
+## API
+
+### `interface ImgProps` — public (type)
+
+The props of `<Img>` (behaviour: llms.img.txt): `src: Reactive<ImageAsset | string>` and `alt: Reactive<string>` (both required); `width`, `height`: `Reactive<number>`; `quality`, `format`, `fit`, `aspectRatio: number | string`, `sizes`, `densities`, `placeholder`, `blurDataURL`, `priority`, `loading`, `decoding`, `fetchPriority`, `fill`, `unoptimized`, `loader` (plain values); `id`, `class`, `title`: `Reactive<string>`; `style`: `Reactive<string | Record<string, string | number | null | undefined>>`; `crossOrigin`, `referrerPolicy`, `role`, `tabIndex`, `onload`, `onerror`, `ref`; `aria-*` and `data-*` (reactive).
+
+### `interface ImageAsset` — public (type)
+
+`{ src; srcSet; sizes?; width; height (CSS pixels); fit: ImageFit; format: "webp" | "avif" | "jpeg" | "png"; placeholder? (a `data:image/png;base64,…` ThumbHash blur) }`, all read-only: the default export of a static image import after the Bun build.
+
+### `interface ImgAttributes` — public (type)
+
+What `getImageProps` returns: `{ src; srcset?; sizes?; alt; width?; height?; loading: "lazy" | "eager"; decoding: "async" | "auto" | "sync"; fetchpriority?; style? }` (lowercase HTML names).
+
+### `type ImageFit = "cover" | "contain" | "fill" | "inside" | "outside"` — public
+
+How the image fills its box: `cover` fills and crops with `object-fit: cover` (Bun resizes, it does not crop pixels); `contain`/`inside` fit within; `fill` stretches; `outside` covers without cropping.
+
+### `type ImageFormat = "auto" | "webp" | "avif" | "jpeg" | "png"`, `type ImagePlaceholder = "blur" | "empty"` — public
+
+`auto` is WebP at build time and negotiated from the request's `Accept` header on demand.
+
+### `interface ImageLoaderParams`, `type ImageLoader` — public
+
+`(params: { src: string; width: number (physical pixels); quality: number; format?: ImageFormat }) => string`: the URL of an optimized copy.
+
+### `interface ImageRuntimeConfig` — public (type)
+
+`{ path; deviceSizes; imageSizes; quality }`: the settings of `configureImages` (llms.props.txt).
+
+## How it works
+
+Types only. `ImgProps` accepts reactive values for what can change after render (source, text, size, class, style); build-time options are plain values.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { cc } from "sinwan/component";
+import { Img, getImageProps, type ImageFormat, type ImgAttributes } from "sinwan/image";
+import { mount } from "sinwan/renderer";
+
+// A <picture> with an AVIF source and an <Img> fallback, from the same props.
+type PictureProps = { src: string; alt: string; width: number; height: number; formats: ImageFormat[] };
+const Picture = cc((props: PictureProps) => (
+  <picture>
+    {props.formats.map((format) => {
+      const { srcset }: ImgAttributes = getImageProps({ src: props.src, alt: props.alt, width: props.width, format });
+      return <source type={`image/${format}`} srcset={srcset} />;
+    })}
+    <Img src={props.src} alt={props.alt} width={props.width} height={props.height} />
+  </picture>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(cc(() => <Picture src="/uploads/tea.jpg" alt="Tea" width={64} height={64} formats={["avif"]} />), root);
+console.log(root.querySelector("source")!.getAttribute("srcset"));
+// /_sinwan/image?url=%2Fuploads%2Ftea.jpg&w=64&q=75&f=avif 1x, /_sinwan/image?url=%2Fuploads%2Ftea.jpg&w=128&q=75&f=avif 2x
+console.log(root.querySelector("img")!.getAttribute("src")); // /_sinwan/image?url=%2Fuploads%2Ftea.jpg&w=64&q=75
+```
+
+## Pitfalls
+
+- **`ImgProps` fields are reactive (`Reactive<string>`)**; `getImageProps` takes resolved values (`ResolvedImgProps`). A wrapper that forwards props to `getImageProps` should declare plain types (as in the example) or read them first.
+- `ImageAsset.width`/`height` are CSS pixels (the rendered size), not the source file's size.
+- `style` object numbers get `px` unless unitless (as on every element).
+
+## Related
+
+- image/llms.img.txt — the component
+- image/llms.props.txt — `getImageProps`, configuration
+- image/llms.index.txt — static vs runtime sources

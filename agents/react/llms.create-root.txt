@@ -1,0 +1,78 @@
+# sinwan/react — create-root
+
+> Source: src/react/create-root.ts · Import: `sinwan/react` (`hotSwapRootInstance`, `_hmrOnChildCreated`, `rootErrorHandlers`, `rootComponentOf`, `isSameRootComponent`, `toComponent` are internal) · Types: dist/react/create-root.d.ts
+
+## Purpose
+
+`createRoot(container).render(<App />)` is React's client entry point. In Sinwan it wraps `mount` (renderer/llms.mount.txt): the tree is built once and then updates itself; `render` is called once, not on every change.
+
+## API
+
+### `createRoot(container: Element, options?: CreateRootOptions): Root` — public
+
+- `container`: a DOM element, else throws `TypeError: [sinwan/react] createRoot: Target container is not a DOM element.`; on the server throws `[sinwan/react] createRoot cannot run on the server…`.
+- `root.render(node)`: `node` is JSX (`<App />`) or a component function (`App`). The first call mounts it (the container's previous content is replaced). A later call unmounts the old tree and mounts the new one; in development, rendering a new version of the **same** root component (the same function, its hot-swapped replacement, or a function with the same name) keeps its state instead (Fast Refresh).
+- `root.unmount()`: unmounts (cleanup, `onUnmounted`) and empties the container; `render` then throws `[sinwan/react] Cannot update an unmounted root.`
+- JSX passed to `render` is wrapped in a root component named `Root` (visible in `captureOwnerStack`).
+
+### `interface Root` — public (type)
+
+`{ render(children: ReactNode | SinwanComponent<any>): void; unmount(): void }`.
+
+### `interface CreateRootOptions` — public (type)
+
+- `identifierPrefix?: string` — prefix for `useId`.
+- `onUncaughtError(error, { componentStack })` — an error no `onError` or `ErrorBoundary` handled; replaces the `[Sinwan] Unhandled component error` log.
+- `onCaughtError(error, { componentStack })` — an error an `ErrorBoundary` (or an `onError` handler) caught.
+- `onRecoverableError(error, { componentStack })` — `hydrateRoot` only: the server HTML did not match and that part was rendered again.
+- `componentStack`: `"\n    at Name"` lines from the failing component up to the root.
+
+### `rootErrorHandlers(options?)`, `rootComponentOf(children)`, `isSameRootComponent(prev, next)`, `toComponent(children, name)` — internal
+
+The error options as the renderer's `RootErrorHandlers` (component/llms.instance.txt); the component a `render` argument stands for (a component, or a JSX element's component); whether a development `render` may keep state (same function, hot-swapped replacement, or same non-generic name); a `render` argument as a root component (JSX wrapped in a component named `Root` or `HydratedRoot`).
+
+### `hotSwapRootInstance(instance, newComponent, container): boolean` — internal
+
+Development Fast Refresh: keeps the hook and signal slots of the root and its children (by tree position), replaces the component function, renders again. Returns `false` to fall back to a full remount.
+
+### `_hmrOnChildCreated(instance): void` — internal
+
+Called by the renderer for each child created during a hot swap; gives it its saved slots.
+
+## How it works
+
+`render` converts its argument to a component (`toComponent`) and calls `mount(component, container, undefined, { identifierPrefix, errors })`; the error callbacks are set on the root instance (`_rootErrors`). In development, the root registers with the HMR registry so the bundler plugin's `$$sinwanRefresh()` re-renders it with the latest code.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useState } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+function App() {
+  const [name, setName] = useState("world");
+  return <h1 onClick={() => setName("Sinwan")}>Hello {name}</h1>;
+}
+
+const container = document.body.appendChild(document.createElement("div"));
+const root = createRoot(container, { identifierPrefix: "shop" });
+root.render(<App />);
+container.querySelector("h1")!.click();
+await nextTick();
+console.log(container.textContent); // Hello Sinwan
+root.unmount();
+console.log(container.innerHTML === ""); // true
+```
+
+## Pitfalls
+
+- **Call `render` once.** State changes update the DOM by themselves; calling `render(<App />)` again is not how you refresh (in production it remounts and loses all state).
+- For server-rendered HTML use `hydrateRoot`, not `createRoot` (that would replace the server DOM).
+
+- Before 2.6.1: in development, `render` with a different component kept the old one's state (slot by slot); the error options were never called.
+
+## Related
+
+- renderer/llms.mount.txt — `mount`, the native entry
+- react/llms.hydrate-root.txt

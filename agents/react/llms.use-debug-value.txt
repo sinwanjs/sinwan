@@ -1,0 +1,55 @@
+# sinwan/react — use-debug-value
+
+> Source: src/react/use-debug-value.ts · Import: `sinwan/react` (`getDebugValues`, `DebugValueEntry` are internal) · Types: dist/react/use-debug-value.d.ts
+
+## Purpose
+
+`useDebugValue` is accepted so custom hooks written for React run unchanged. Sinwan has no DevTools panel: the value is stored on the component instance and shown nowhere.
+
+## API
+
+### `useDebugValue<T>(value: T, formatter?: DebugValueFormatter<T>): void` — public
+
+Records `{ value, formatter }` on the current instance; the formatter is never called. Outside a component it does nothing.
+
+### `getDebugValues(instance): DebugValueEntry[]` — internal
+
+The recorded entries of an instance (tests).
+
+### `interface DebugValueEntry` — internal
+
+`{ value: unknown; formatter?: unknown }`.
+
+## How it works
+
+An array under a symbol key on the instance.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useDebugValue, useState } from "sinwan/react";
+
+function useOnline() {
+  const [online] = useState(true);
+  useDebugValue(online, (value) => (value() ? "Online" : "Offline")); // stored, never shown
+  return online;
+}
+
+function Status() {
+  const online = useOnline();
+  return <p>{online() ? "online" : "offline"}</p>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Status />);
+console.log(el.textContent); // online
+```
+
+## Pitfalls
+
+- It does nothing visible; do not rely on it for logging.
+
+## Related
+
+- react/llms.capture-owner-stack.txt — the other debugging helper

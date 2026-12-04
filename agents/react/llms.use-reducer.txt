@@ -1,0 +1,56 @@
+# sinwan/react — use-reducer
+
+> Source: src/react/use-reducer.ts · Import: `sinwan/react` · Types: dist/react/use-reducer.d.ts
+
+## Purpose
+
+`useReducer` for React-style code: state changed by dispatching actions to a reducer. Like `useState`, it returns a getter backed by a signal, not a value.
+
+## API
+
+### `useReducer<S, A>(reducer: Reducer<S, A>, initialState: S, init?: (initial: S) => S): [() => S, Dispatch<A>]` — public
+
+- `reducer(state, action)` returns the next state. Keep it pure.
+- `init(initialState)`, when given, computes the first state (called once).
+- Returns `[get, dispatch]`: `get()` reads the state (tracked; also a `StateGetter`, so it works in dependency lists); `dispatch(action)` runs the reducer right away with the current state and writes the result.
+
+## How it works
+
+A signal in a hook slot (react/_internal/llms._internal.txt). `dispatch` writes `signal.value = reducer(signal.peek(), action)` synchronously; the DOM follows in a microtask.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useReducer } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+type Action = { type: "add"; item: string } | { type: "clear" };
+const reducer = (items: string[], action: Action) => (action.type === "add" ? [...items, action.item] : []);
+
+let dispatchFromOutside!: (action: Action) => void;
+function Cart() {
+  const [items, dispatch] = useReducer(reducer, [], (start) => [...start, "tea"]);
+  dispatchFromOutside = dispatch;
+  return <p>{items().length} items: {items().join(", ")}</p>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Cart />);
+console.log(el.textContent); // 1 items: tea
+dispatchFromOutside({ type: "add", item: "coffee" });
+await nextTick();
+console.log(el.textContent); // 2 items: tea, coffee
+```
+
+## Pitfalls
+
+- **Call the getter**: `items().length`, not `items.length` (that is the function's parameter count, `0`).
+- The returned type is `() => S`: TypeScript catches `items.map(...)`, unlike `useState`'s values used in arithmetic.
+- `dispatch` runs the reducer immediately; a reducer that throws throws from `dispatch`.
+- Before 2.6.1 (sinwan-compiler 1.5.1), in a file that imported none of `useState`, `signal`, `computed` or `cc`, `{items().length}` was left static.
+
+## Related
+
+- react/llms.use-state.txt — the simple case
+- reactivity/llms.signal.txt — native state

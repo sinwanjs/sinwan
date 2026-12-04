@@ -1,0 +1,50 @@
+# sinwan/react — prerender
+
+> Source: src/react/prerender.ts · Import: `sinwan/react` · Types: dist/react/prerender.d.ts
+
+## Purpose
+
+`prerender(<Page />)` renders a page completely (every async part awaited) for static generation: build-time HTML files, cached pages. Returns the HTML as a stream (`prelude`), like React's.
+
+## API
+
+### `prerender(node: ReactNode, options?: PrerenderOptions): Promise<PrerenderResult>` — public
+
+- Renders hydratable HTML (async components, `lazy` and `use(promise)` awaited), appends the bootstrap tags (`bootstrapScriptContent` escaped, `bootstrapScripts`, `bootstrapModules`; attributes HTML-escaped; no `nonce`), and resolves to `{ prelude: ReadableStream<Uint8Array>, postponed: null }`.
+- `signal`: already aborted → rejects with its reason; aborted during the render → rejects after it. `cacheSignal()` returns it during the render.
+- On an error: `onError(error)`, then rejects.
+- `identifierPrefix`: for `useId`. Other React options are ignored.
+
+### `prerenderToNodeStream(node: ReactNode, options?: PrerenderOptions): Promise<PrerenderToNodeStreamResult>` — public
+
+The same, with `prelude` converted to a Node.js readable stream (`Readable.fromWeb`, `node:stream` imported on demand).
+
+## How it works
+
+`renderNodeToHydratableString` with the `signal` (the whole page as one string), then one chunk in a `ReadableStream`; `bootstrapHtml` (react/_internal/llms._internal.txt) writes the tags.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { prerender } from "sinwan/react";
+
+async function Article(props: { slug: string }) {
+  const title = await Promise.resolve(props.slug === "signals" ? "Signals" : "Docs"); // read the CMS
+  return <article><h1>{title}</h1></article>;
+}
+
+const { prelude, postponed } = await prerender(<Article slug="signals" />, { bootstrapModules: ["/client.js"] });
+const html = await new Response(prelude).text();
+console.log(html.replace(/<!--[^>]*-->/g, ""), postponed);
+// <article><h1>Signals</h1></article><script src="/client.js" type="module"></script> null
+```
+
+## Pitfalls
+
+- Before 2.6.1, `bootstrapScriptContent` was written unescaped, `lazy` and `use(promise)` made it reject, and `cacheSignal()` was shared between concurrent renders.
+
+## Related
+
+- react/llms.resume-and-prerender.txt
+- server/llms.renderer.txt — native renderers

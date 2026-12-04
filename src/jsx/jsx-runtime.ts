@@ -6,7 +6,7 @@
  */
 
 import type { SinwanComponent, SinwanElement, SinwanNode } from "../types.ts";
-import type { SinwanIntrinsicElements, SinwanSVGElements } from "./jsx-types";
+import type { SinwanCustomElementProps, SinwanIntrinsicElements, SinwanSVGElements } from "./jsx-types";
 
 // ─── Internal JSX types ─────────────────────────────────────
 
@@ -39,7 +39,16 @@ type EnhancerFn = (props: JSXProps) => JSXProps | SinwanElement;
  * );
  * ```
  */
-export const Fragment = Symbol("Fragment");
+/**
+ * The type of `Fragment`: a symbol at runtime, with a component signature
+ * so `<Fragment>…</Fragment>` type-checks (as React's types do). It is a
+ * JSX tag only: never call it.
+ */
+export type FragmentTag = symbol & {
+  (props: { children?: SinwanNode }): SinwanNode;
+};
+
+export const Fragment = Symbol("Fragment") as FragmentTag;
 
 /**
  * A string that has been marked as safe HTML (already escaped).
@@ -102,8 +111,12 @@ function mergeAdjacentText(children: SinwanNode[]): SinwanNode[] {
  */
 export function normalizeChildren(children: unknown): SinwanNode[] {
   if (children == null || typeof children === "boolean") return [];
-  if (Array.isArray(children))
-    return mergeAdjacentText(children.flat(Infinity) as SinwanNode[]);
+  if (Array.isArray(children)) {
+    // `null`/`undefined`/booleans render nothing: dropped, so the text around
+    // them merges as the HTML parser merges it (`["a ", false, "b"]` → `["a b"]`).
+    const flat = children.flat(Infinity) as SinwanNode[];
+    return mergeAdjacentText(flat.filter((child) => child != null && typeof child !== "boolean"));
+  }
   return [children as SinwanNode];
 }
 
@@ -169,7 +182,12 @@ function buildElement(
       return result as SinwanElement;
     }
     const finalProps = stripChildrenProp(result);
-    return { tag: type, props: finalProps, children };
+    // The enhancer may give the content (a textarea's value on the server,
+    // a title's joined text).
+    const finalChildren = Object.prototype.hasOwnProperty.call(result, "children")
+      ? normalizeChildren(result.children)
+      : children;
+    return { tag: type, props: finalProps, children: finalChildren };
   }
 
   // Functional components and intrinsic HTML elements both pass the type
@@ -256,7 +274,10 @@ export namespace JSX {
     children: {};
   }
   export interface IntrinsicElements
-    extends SinwanIntrinsicElements, SinwanSVGElements {}
+    extends SinwanIntrinsicElements, SinwanSVGElements {
+    /** Custom elements: any tag with a dash. */
+    [tag: `${string}-${string}`]: SinwanCustomElementProps;
+  }
 }
 
 // Load enhanced element wrappers (Form, Input, Button, etc.) so the JSX

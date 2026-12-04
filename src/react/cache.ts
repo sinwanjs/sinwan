@@ -1,3 +1,6 @@
+import { getSSRContext } from "../event/ssr-context.ts";
+import { isServer } from "./_internal/is-server.ts";
+
 interface CacheEntry {
   value: unknown;
   isError: boolean;
@@ -34,18 +37,18 @@ function setEntry(node: CacheNode, args: unknown[], entry: CacheEntry): void {
 /**
  * React-compatible `cache(fn)` — `[SHARED]`.
  *
- * Returns a memoized version of `fn` with the same type signature.
- * Each call to `cache(fn)` creates a **new** memoized function that does
- * not share a cache with any other call.
+ * Returns a memoized version of `fn` with the same type signature: called
+ * again with the same arguments (`Object.is`, one by one), it returns the
+ * first result, or throws the first error, without calling `fn`. Each
+ * `cache(fn)` call makes an independent cache.
  *
- * The cache is keyed by arguments using `Object.is` equality (implemented
- * via a trie of `Map`s).  Cached errors are re-thrown on subsequent hits.
- *
- * SSR: safe.  In Sinwan the cache persists for the lifetime of the current
- * JS realm (there is no per-request invalidation because Sinwan does not
- * enforce a Server-Component request boundary).  Define memoized
- * functions at module scope and import them across components to maximise
- * cache hits.
+ * Where the cache lives:
+ * - **On the server**, one cache per render (request), like React's: calls
+ *   made while a component sets up (in the body, before the first `await`)
+ *   share it; it is dropped with the render, so one user's data never
+ *   reaches another request. Outside a render, `fn` is called every time and
+ *   nothing is cached (as React does outside components).
+ * - **In the browser**, one cache for the page, kept until the page closes.
  *
  * @example
  * ```ts
@@ -55,12 +58,27 @@ function setEntry(node: CacheNode, args: unknown[], entry: CacheEntry): void {
  * ```
  */
 export function cache<F extends (...args: any[]) => any>(fn: F): F {
-  const root: CacheNode = { children: new Map() };
+  const pageRoot: CacheNode = { children: new Map() };
+  const key = {};
 
-  return function (
+  function rootFor(): CacheNode | null {
+    if (!isServer()) return pageRoot;
+    const caches = getSSRContext()?.caches;
+    if (!caches) return null;
+    let root = caches.get(key) as CacheNode | undefined;
+    if (!root) {
+      root = { children: new Map() };
+      caches.set(key, root);
+    }
+    return root;
+  }
+
+  const cached = function (
     this: ThisParameterType<F>,
     ...args: Parameters<F>
   ): ReturnType<F> {
+    const root = rootFor();
+    if (!root) return fn.apply(this, args);
     const entry = getEntry(root, args);
 
     if (entry) {
@@ -76,5 +94,6 @@ export function cache<F extends (...args: any[]) => any>(fn: F): F {
       setEntry(root, args, { value: error, isError: true });
       throw error;
     }
-  } as unknown as F;
+  };
+  return cached as F;
 }

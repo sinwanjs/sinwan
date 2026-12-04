@@ -510,20 +510,26 @@ describe("applyRef", () => {
 // ─── Hydration mismatch ─────────────────────────────────────────────────────
 
 describe("hydrateIntrinsic mismatch", () => {
-  it("warns when expected element node is missing", async () => {
+  it("warns (SW210) in development when expected element node is missing, silent in production", async () => {
     const App = cc(() => el("div", {}, "hello"));
     const html = await renderToHydratableString(App);
-    container.innerHTML = "text" + html;
 
     const warnings: string[] = [];
     const originalWarn = console.warn;
     console.warn = (msg: string) => warnings.push(msg);
+    try {
+      container.innerHTML = "text" + html;
+      hydrate(App, container).unmount();
+      expect(warnings).toEqual([]);
 
-    const app = hydrate(App, container);
-    expect(warnings.some((w) => w.includes("expected <div>"))).toBe(true);
-
-    console.warn = originalWarn;
-    app.unmount();
+      (globalThis as { __DEV__?: boolean }).__DEV__ = true;
+      container.innerHTML = "text" + html;
+      hydrate(App, container).unmount();
+      expect(warnings.some((w) => w.includes("SW210") && w.includes("expected <div>, found #text"))).toBe(true);
+    } finally {
+      Reflect.deleteProperty(globalThis, "__DEV__");
+      console.warn = originalWarn;
+    }
   });
 });
 
@@ -1567,21 +1573,24 @@ describe("hydrateErrorBoundary edge cases", () => {
   });
 
   it("renders fallback on re-render error after hydration", async () => {
-    let shouldThrow = false;
+    // A component body runs once (not again when a signal it read changes),
+    // so the later error comes from content a Show renders after hydration.
     const trigger = signal(0);
-    const Child = cc(() => {
-      void trigger.value;
-      if (shouldThrow) throw new Error("rerender-boom");
-      return el("span", {}, "ok");
+    const Ok = cc(() => el("span", {}, "ok"));
+    const Child = cc((): never => {
+      throw new Error("rerender-boom");
     });
     const App = cc(() =>
-      el(ErrorBoundary, { fallback: "caught-rerender" }, el(Child)),
+      el(
+        ErrorBoundary,
+        { fallback: "caught-rerender" },
+        el(Show, { when: () => trigger.value > 0, fallback: el(Ok) }, el(Child)),
+      ),
     );
     const html = await renderToHydratableString(App);
     container.innerHTML = html;
     const app = hydrate(App, container);
     expect(container.textContent).toContain("ok");
-    shouldThrow = true;
     trigger.value = 1;
     await nextTick();
     expect(container.textContent).toContain("caught-rerender");
@@ -1669,11 +1678,11 @@ describe("hydrateSuspense edge cases", () => {
   });
 
   it("re-renders Suspense fallback when child throws promise on update", async () => {
-    const trigger = signal(0);
-    let shouldThrow = false;
+    // A component body runs once, so the boundary renders its content again
+    // only on a retry: the child suspends while hydrating, then again.
+    const state = { suspend: false, pending: Promise.withResolvers<void>() };
     const Child = cc(() => {
-      void trigger.value;
-      if (shouldThrow) throw Promise.resolve("re-suspend");
+      if (state.suspend) throw state.pending.promise;
       return el("span", {}, "content");
     });
     const App = cc(() =>
@@ -1685,12 +1694,19 @@ describe("hydrateSuspense edge cases", () => {
     );
     const html = await renderToHydratableString(App);
     container.innerHTML = html;
-    const app = hydrate(App, container);
-    expect(container.textContent).toContain("content");
-    shouldThrow = true;
-    trigger.value = 1;
+    state.suspend = true;
+    const app = hydrate(App, container); // suspends on the first promise
+    const first = state.pending;
+    state.pending = Promise.withResolvers<void>(); // the retry suspends on this one
+    first.resolve();
+    await first.promise;
     await nextTick();
     expect(container.textContent).toContain("loading");
+    state.suspend = false;
+    state.pending.resolve();
+    await state.pending.promise;
+    await nextTick();
+    expect(container.textContent).toContain("content");
     app.unmount();
   });
 });
@@ -2119,11 +2135,9 @@ describe("Virtual hydration missing content div", () => {
 
 describe("hydrateSuspense remaining error paths", () => {
   it("removes already-rendered nodes when a later sibling suspends on update", async () => {
-    const trigger = signal(0);
-    let shouldThrow = false;
+    const state = { suspend: false, pending: Promise.withResolvers<void>() };
     const Child = cc(() => {
-      void trigger.value;
-      if (shouldThrow) throw Promise.resolve("re-suspend");
+      if (state.suspend) throw state.pending.promise;
       return el("span", { id: "late" }, "late");
     });
     const App = cc(() =>
@@ -2134,21 +2148,23 @@ describe("hydrateSuspense remaining error paths", () => {
     );
     const html = await renderToHydratableString(App);
     container.innerHTML = html;
-    const app = hydrate(App, container);
-    expect(container.querySelector("#first")).toBeTruthy();
-    shouldThrow = true;
-    trigger.value = 1;
+    state.suspend = true;
+    const app = hydrate(App, container); // suspends on the first promise
+    const first = state.pending;
+    state.pending = Promise.withResolvers<void>(); // the retry suspends on this one
+    first.resolve();
+    await first.promise;
     await nextTick();
+    // The retry rendered #first, then the sibling suspended: #first is removed.
+    expect(container.querySelector("#first")).toBeNull();
     expect(container.textContent).toContain("loading");
     app.unmount();
   });
 
   it("rethrows non-thenable errors from Suspense updates after a retry", async () => {
-    const trigger = signal(0);
-    let throwPromise = false;
+    const state = { suspend: false, pending: Promise.withResolvers<void>() };
     const Child = cc(() => {
-      void trigger.value;
-      if (throwPromise) throw Promise.resolve("retry");
+      if (state.suspend) throw state.pending.promise;
       return el("span", { id: "ok" }, "ok");
     });
     const kids: any[] = [el(Child)];
@@ -2157,18 +2173,15 @@ describe("hydrateSuspense remaining error paths", () => {
     );
     const html = await renderToHydratableString(App);
     container.innerHTML = html;
+    state.suspend = true;
     const app = hydrate(App, container);
-    expect(container.textContent).toContain("ok");
-
-    throwPromise = true;
-    trigger.value = 1;
-    await nextTick();
-    expect(container.textContent).toContain("loading");
 
     const errors = spyOn(console, "error").mockImplementation(() => {});
     try {
-      throwPromise = false;
+      state.suspend = false;
       kids.push(explodingElement("suspense-update-boom"));
+      state.pending.resolve();
+      await state.pending.promise;
       await Bun.sleep(0);
       expect(
         errors.mock.calls.some((args) =>

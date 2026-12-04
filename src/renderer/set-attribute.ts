@@ -9,6 +9,8 @@
 import { domOps } from "./dom-ops.ts";
 import { resolve } from "../reactivity/index.ts";
 import { booleanAttributeValue } from "../common/boolean-attributes.ts";
+import { htmlContentOf } from "../common/html-content.ts";
+import { styleValueToString } from "../common/style-value.ts";
 
 /** Props that map to DOM properties rather than attributes. */
 export const DOM_PROPERTIES = new Set([
@@ -61,6 +63,18 @@ export function setSingleAttribute(
   // JSX writes the label association attribute as htmlFor (the DOM
   // property); the HTML attribute is `for`. Matches renderServerAttribute.
   if (key === "htmlFor") key = "for";
+  // `className` (the DOM property name) is an alias of `class`.
+  if (key === "className") key = "class";
+
+  // `innerHTML` / `dangerouslySetInnerHTML` set the element's content as HTML.
+  const html = htmlContentOf(key, value);
+  if (html !== null) {
+    // Code from compilers before 1.5.1 left an empty placeholder attribute.
+    if (el.hasAttribute(key)) domOps.removeAttribute(el, key);
+    // Same HTML already there (hydration, an unchanged update): keep its nodes.
+    if ((el as HTMLElement).innerHTML !== html) (el as HTMLElement).innerHTML = html;
+    return;
+  }
 
   if (key === "style") {
     patchStyle(el as HTMLElement, value, state);
@@ -141,7 +155,9 @@ function patchStyle(
   state?: AttributeBindingState,
 ): void {
   if (value == null || value === false || value === true || value === "") {
+    // No style: no `style` attribute (not an empty `style=""`).
     el.style.cssText = "";
+    el.removeAttribute("style");
     if (state) {
       state.previousStyleProps.clear();
     }
@@ -187,7 +203,7 @@ function patchStyle(
       }
 
       const kebabProp = key.startsWith("--") ? key : camelToKebab(key);
-      el.style.setProperty(kebabProp, String(val));
+      el.style.setProperty(kebabProp, styleValueToString(key, val));
     }
   }
 

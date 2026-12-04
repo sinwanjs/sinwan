@@ -1,0 +1,56 @@
+# sinwan/hook — use-media-recorder
+
+> Source: src/hook/use-media-recorder.ts · Import: `sinwan/hook` · Types: dist/hook/use-media-recorder.d.ts
+
+## Purpose
+
+Records a `MediaStream` (voice notes, video messages) into a `Blob`, with pause and resume, a live duration and a supported MIME type picked from your preferences. The result can be sent with `useWebSocket().sendFile` or `useWebRTC().sendFile`.
+
+## API
+
+### `useMediaRecorder(options?): UseMediaRecorderReturn` — public
+
+### `interface UseMediaRecorderOptions` — public
+
+`mimeType` (one type, or candidates in order of preference), `audioBitsPerSecond`, `videoBitsPerSecond`, `timeslice` (emit a chunk every this many ms instead of only at the end), `MediaRecorder` (a different constructor).
+
+### `interface UseMediaRecorderReturn` — public
+
+- `state: Signal<RecordingState>` (`"inactive" | "recording" | "paused"`), `blob` (the last finished recording), `duration` (ms recorded, excluding pauses; updated every 200 ms while recording), `mimeType` (the type in use), `error`.
+- `start(stream): boolean` — `false` when a recording is running, the recorder is unavailable or the browser refuses (see `error`).
+- `stop(): Promise<Blob | null>` — stops and resolves with the recording (`null` when not recording). `pause()`, `resume()`.
+- Events: `onData(fn)` (each chunk), `onStop(fn)` (the finished recording).
+
+### `pickMimeType(candidates, isSupported): string` — public
+
+The first candidate `isSupported` accepts, or `""` to let the browser choose (`pickMimeType(["audio/ogg", "audio/webm"], MediaRecorder.isTypeSupported)`).
+
+## How it works
+
+`start` creates the recorder with the picked type, collects chunks, and on stop builds one `Blob` of that type. The calling component's unmount stops a running recording.
+
+## Examples
+
+```ts
+import { useMediaRecorder, useUserMedia } from "sinwan/hook";
+
+const microphone = useUserMedia({ constraints: { audio: true } });
+const recorder = useMediaRecorder({ mimeType: ["audio/ogg;codecs=opus", "audio/webm"] });
+
+const stream = await microphone.start();
+console.log(recorder.start(stream!), recorder.state.value, recorder.mimeType.value); // true "recording" "audio/webm"
+const note = await recorder.stop();
+microphone.stop();
+console.log(note?.type, recorder.state.value); // "audio/webm" "inactive"
+```
+
+## Pitfalls
+
+- Supported types differ between browsers (Safari records `audio/mp4`): pass several candidates.
+- Stopping the recorder does not stop the microphone: call `stop()` on `useUserMedia` too (or `stopStream`).
+- `duration` is measured by the page clock, not read from the file.
+
+## Related
+
+- hook/llms.use-user-media.txt — get the stream
+- hook/llms.transfer.txt — send the recording

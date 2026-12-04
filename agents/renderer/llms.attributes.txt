@@ -1,0 +1,55 @@
+# sinwan/renderer — attributes
+
+> Source: src/renderer/attributes.ts · Import: `sinwan/renderer` (`applyAttributes`) · Types: dist/renderer/attributes.d.ts
+
+## Purpose
+
+Applies all non-event props of an element on the runtime render path (elements created through `jsx()`, for example those with a spread `{...props}`, which the compiler does not hoist into a template). Reactive values become effects that update one attribute each.
+
+## API
+
+### `applyAttributes(el, props): ApplyAttrsResult` — public
+
+For each own prop except `children`, `key`, `ref` and event props (content props `innerHTML`/`dangerouslySetInnerHTML` included, so they can be reactive):
+- a reactive value (signal, computed, zero-argument getter, binding descriptor), or a `class`/`style` object or array that **contains** a reactive value: an effect calls `setSingleAttribute` with the resolved value on every change, and queues the owner's `onUpdated`;
+- anything else: `setSingleAttribute` once.
+
+### `interface ApplyAttrsResult` — public
+
+`{ disposers: CleanupFn[] | null; hasEventProps: boolean }`: the attribute effects to dispose on unmount, and whether event props remain for `bindEvents`.
+
+### `setSingleAttribute`, `DOM_PROPERTIES`, `AttributeBindingState` — internal (re-exported from llms.set-attribute.txt)
+
+## How it works
+
+The compiler wraps reactive reads in JSX attributes in getters (`class={x.value}` → `() => x.value`), and `applyAttributes` turns each getter into one effect. A `class` or `style` object with a getter inside (`style={{ color: color.value }}`) re-evaluates the whole object on change; style keys that disappear are removed.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { signal, nextTick } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+const color = signal("red");
+const shared = { title: "a spread makes this element use applyAttributes" };
+const App = cc(() => <p {...shared} style={{ color: color.value }} class={["note", color.value === "red" && "warn"]} />);
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+const p = root.querySelector("p")!;
+color.value = "blue";
+await nextTick();
+console.log(p.getAttribute("style"), p.getAttribute("class")); // "color: blue;" "note"
+```
+
+## Pitfalls
+
+- Same value rules as llms.set-attribute.txt (`className` = `class`, `px` for `style` numbers, `false` removes).
+- **A spread passes values as they are**: spreading a plain object with values (not getters) gives static attributes. Spread component props in JSX (`{...props}`), never a copy made in code (llms.live-props.txt).
+
+## Related
+
+- renderer/llms.set-attribute.txt — the value rules
+- renderer/llms.events.txt — event props
+- component/llms.live-props.txt — spreading props

@@ -1,0 +1,48 @@
+# sinwan/renderer — types
+
+> Source: src/renderer/types.ts · Import: `sinwan/renderer` (types) · Types: dist/renderer/types.d.ts
+
+## Purpose
+
+The records the renderer keeps for what it mounted. Each one knows which DOM nodes it owns and what to undo when it is unmounted. Library code that walks or moves mounted trees uses these types; apps mostly meet `AppInstance`.
+
+## API
+
+All public types.
+
+- `interface MountedText` — `{ type: "text", node: Text }`.
+- `interface MountedReactiveText` — `{ type: "reactive-text", node, dispose }`: text updated by an effect.
+- `interface MountedElement` — `{ type: "element", node: Element, children, eventCleanups, attrDisposers, refCleanup }`. A compiled template with a single root element mounts as one `MountedElement` whose `attrDisposers` hold all the template's bindings (its `children` list is empty).
+- `interface MountedFragment` — `{ type: "fragment", children, anchor?, disposers? }`: several siblings (a JSX fragment, a compiled template with several roots, which keeps its binding disposers here).
+- `interface MountedReactiveBlock` — `{ type: "reactive-block", dispose, children, startAnchor, endAnchor }`: content between two comments, replaced on updates (reactive children, control flow).
+- `interface MountedComponent` — `{ type: "component", children, disposers, instance }`.
+- `interface MountedAsync` — `{ type: "async", startAnchor, endAnchor, placeholder, children, disposed }`: a promise's content.
+- `interface MountedPortal` — `{ type: "portal", anchor, children, dispose, target?, targetAnchor? }`.
+- `type MountedNode` — the union of the eight.
+- `interface AppInstance` — `{ root: MountedNode; unmount(): void; _instance?: ComponentInstance }`, returned by `mount`, `render` and `hydrate`. `_instance` (the root component instance) is internal (HMR).
+
+## How it works
+
+`renderNodeToDOM` returns one of these for every node; `unmountNode` switches on `type` (llms.unmount.txt). Comment anchors (`<!--sinwan-b-->`, `<!--sinwan-r-->`, `<!--sinwan-f-->`, …) mark where block content goes, so you see them in `innerHTML`.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { mount, type AppInstance } from "sinwan/renderer";
+
+const App = cc(() => <p>hi</p>);
+const app: AppInstance = mount(App, document.body.appendChild(document.createElement("div")));
+console.log(app.root.type); // "element": a compiled template with one root element
+app.unmount();
+```
+
+## Pitfalls
+
+- The comment anchors are part of the DOM Sinwan manages: do not remove them or move nodes across them by hand.
+- `innerHTML` of a Sinwan container includes these comments; compare `textContent` in tests.
+
+## Related
+
+- renderer/llms.unmount.txt
+- renderer/llms.mount.txt — `AppInstance`

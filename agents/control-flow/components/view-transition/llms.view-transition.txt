@@ -1,0 +1,56 @@
+# sinwan/control-flow — ViewTransition
+
+> Source: src/control-flow/components/view-transition/ (client.ts, hydrate.ts, index.ts, ssr.ts) · Import: `sinwan/react` (`ViewTransition`; the core factory is internal) · Types: dist/control-flow/components/view-transition/*.d.ts
+
+## Purpose
+
+Gives its content a CSS `view-transition-name`, so the browser's View Transitions API can animate it between two states. The core primitive only renders the named wrapper; starting transitions and the React-style `enter`/`exit`/`update` classes are handled by the `sinwan/react` `ViewTransition`.
+
+## API
+
+### `ViewTransition(props: ViewTransitionProps): SinwanElement` — public through `sinwan/react` (which adds more props)
+
+### `interface ViewTransitionProps` — public (core)
+
+- `name?: string` — the `view-transition-name`. Without it, the children render with no wrapper.
+- `as?: string` — the wrapper tag, default `"div"`.
+- `children?: SinwanNode`.
+
+### `isViewTransitionElement(element)`, `VIEW_TRANSITION_TYPE` — internal
+
+### `renderViewTransitionBlock(element, block, parent, namespace, owner)` — internal (client.ts)
+
+### `createViewTransitionWrapperElement(element)` — internal (re-exported by ssr.ts; llms.shared.txt)
+
+### `resolveViewTransitionRenderNode(element)` — internal (ssr.ts); `hydrateViewTransition(element, cursor)` — internal (hydrate.ts)
+
+## How it works
+
+**Client**, **Server** and **Hydration**: with a `name`, the children are wrapped in `<as style="view-transition-name: name">`; without one, they are rendered as they are. `name` is read once, when the element renders.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { ViewTransition } from "sinwan/react";
+import { mount } from "sinwan/renderer";
+
+const App = cc(() => (
+  <ViewTransition name="hero" as="figure">
+    <img alt="cover" />
+  </ViewTransition>
+));
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(App, root);
+console.log(root.querySelector("figure")!.style.viewTransitionName); // "hero"
+```
+
+## Pitfalls
+
+- A `view-transition-name` must be unique on the page at the moment of a transition: two visible elements with the same name break the animation.
+- The name is not reactive; remount (for example with `Key`) to change it.
+
+## Related
+
+- control-flow/llms.shared.txt — `createViewTransitionWrapperElement`

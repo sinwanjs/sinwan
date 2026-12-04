@@ -12,14 +12,17 @@ const ENUMERATED_BOOLEAN_ATTRIBUTES = new Set([
 
 /**
  * Serialized attribute value for a boolean JSX prop, or `null` when the
- * attribute must be absent. WAI-ARIA states are enumerated strings, so
- * `aria-*` renders an explicit "true" / "false".
+ * attribute must be absent. WAI-ARIA states and the enumerated attributes
+ * above take the strings "true" / "false" (for them a missing attribute is
+ * not "false": an image stays draggable, spellcheck stays on), so both
+ * values are written. Other attributes are present (`""`) or absent.
  */
 export function booleanAttributeValue(
   key: string,
   value: boolean,
 ): string | null {
-  if (key.startsWith("aria-")) return value ? "true" : "false";
-  if (!value) return null;
-  return ENUMERATED_BOOLEAN_ATTRIBUTES.has(key) ? "true" : "";
+  if (key.startsWith("aria-") || ENUMERATED_BOOLEAN_ATTRIBUTES.has(key)) {
+    return value ? "true" : "false";
+  }
+  return value ? "" : null;
 }

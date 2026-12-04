@@ -11,7 +11,7 @@ import { hostOf } from "../../shared/hostOf.ts";
 import { renderBlockContent } from "../../shared/renderBlockContent.ts";
 import { withOptionalInstance } from "../../shared/withOptionalInstance.ts";
 import {
-  isControlFlowResult,
+  asControlFlowElement,
   selectSwitchBranch,
   type ExpandComponent,
   type SwitchBranch,
@@ -49,10 +49,11 @@ export function renderSwitchBlock(
     if (known) return known;
     const setup = setupComponentElement(child);
     if (!setup) return child;
-    if (isControlFlowResult(setup.result)) {
+    const controlFlow = asControlFlowElement(setup.result);
+    if (controlFlow) {
       setup.discard();
-      probed.set(child, setup.result);
-      return setup.result;
+      probed.set(child, controlFlow);
+      return controlFlow;
     }
     probed.set(child, PLAIN);
     return setup.element;

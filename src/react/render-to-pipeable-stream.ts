@@ -1,24 +1,26 @@
-import { streamHydratableNode } from "../server/stream.ts";
 import type { ReactNode } from "./_types/core.ts";
 import type { SinwanNode } from "../types.ts";
 import type {
   PipeableStream,
   NodeJS_WritableStream,
   RenderToPipeableStreamOptions,
-  BootstrapScript,
 } from "./_types/server.ts";
-import { setRequestAbortSignal } from "./cache-signal.ts";
+import { bootstrapHtml, startShellStream } from "./_internal/shell.ts";
 
 /**
  * React-compatible `renderToPipeableStream` — `[SERVER]`.
  *
- * Returns a `PipeableStream`-shaped object whose `.pipe(writable)` method
- * pumps Sinwan's hydratable stream into a Node.js `Writable` (also works
- * with Bun's `node:stream` shim). The shell-ready callback fires on the
- * first chunk; `onAllReady` fires when the inner stream closes.
+ * Starts rendering right away (like React). `onShellReady` fires when the
+ * shell has rendered — everything before the first `<Suspense>` boundary,
+ * or the whole page without one — so the usual pattern works:
+ * `onShellReady() { res.setHeader(…); pipe(res); }`. If the render fails
+ * before that, `onShellError` then `onError` are called and nothing is
+ * written. `pipe(destination)` writes what is ready and the rest as it
+ * comes, then the bootstrap tags, ends the destination and calls
+ * `onAllReady`. Errors after the shell call `onError` (the destination is
+ * left open). `abort()` stops the render and ends the destination.
  *
  * SSR: server-only.
- * Reactivity: pass-through.
  *
  * @example
  * ```ts
@@ -26,9 +28,11 @@ import { setRequestAbortSignal } from "./cache-signal.ts";
  * import { createServer } from "node:http";
  *
  * createServer((_, res) => {
- *   res.setHeader("content-type", "text/html");
  *   const { pipe } = renderToPipeableStream(<App />, {
- *     onShellReady() { pipe(res); },
+ *     onShellReady() {
+ *       res.setHeader("content-type", "text/html");
+ *       pipe(res);
+ *     },
  *   });
  * }).listen(3000);
  * ```
@@ -37,106 +41,61 @@ export function renderToPipeableStream(
   node: ReactNode,
   options: RenderToPipeableStreamOptions = {},
 ): PipeableStream {
-  setRequestAbortSignal(null);
-  let aborted = false;
-  let writable: NodeJS_WritableStream | null = null;
-  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  let bytesEmitted = false;
-  let shellReadyFired = false;
-
-  const inner = streamHydratableNode(node as SinwanNode, {
+  const render = startShellStream(node as SinwanNode, {
     identifierPrefix: options.identifierPrefix,
   });
-  let started = false;
+  let aborted = false;
+  let piping = false;
 
-  function buildBootstrapScripts(): string {
-    const parts: string[] = [];
-    if (options.bootstrapScriptContent !== undefined) {
-      const nonce = options.nonce ? ` nonce="${options.nonce}"` : "";
-      parts.push(`<script${nonce}>${options.bootstrapScriptContent}</script>`);
-    }
-    for (const s of options.bootstrapScripts ?? []) {
-      parts.push(scriptTag(s, options.nonce, false));
-    }
-    for (const s of options.bootstrapModules ?? []) {
-      parts.push(scriptTag(s, options.nonce, true));
-    }
-    return parts.join("");
-  }
+  render.shell.then(
+    () => {
+      if (!aborted) options.onShellReady?.();
+    },
+    (error: unknown) => {
+      if (aborted) return;
+      options.onShellError?.(error);
+      options.onError?.(error);
+    },
+  );
 
-  const pump = async () => {
-    if (started) return;
-    started = true;
-    reader = inner.getReader();
+  const pump = async (destination: NodeJS_WritableStream) => {
     const encoder = new TextEncoder();
     try {
-      while (!aborted) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!shellReadyFired) {
-          shellReadyFired = true;
-          options.onShellReady?.();
-        }
-        bytesEmitted = true;
-        writable?.write(value);
+      for (;;) {
+        const chunk = await render.next();
+        if (aborted) return;
+        if (!chunk) break;
+        destination.write(chunk);
       }
-      if (aborted) {
-        // Abort requested before stream finished — don't write bootstrap or end
-        return;
-      }
-      // Bootstrap scripts (after main content)
-      const bootstrap = buildBootstrapScripts();
-      if (bootstrap.length > 0) {
-        bytesEmitted = true;
-        writable?.write(encoder.encode(bootstrap));
-      }
-
-      writable?.end();
+      const bootstrap = bootstrapHtml(options);
+      if (bootstrap) destination.write(encoder.encode(bootstrap));
+      destination.end();
       options.onAllReady?.();
-    } catch (err) {
-      if (!bytesEmitted) {
-        options.onShellError?.(err);
-      }
-      options.onError?.(err);
-    } finally {
-      setRequestAbortSignal(null);
+    } catch (error) {
+      // Before the shell, the shell callbacks above reported it.
+      if (!aborted && render.shellReady()) options.onError?.(error);
     }
   };
 
+  let target: NodeJS_WritableStream | null = null;
   return {
     pipe<W extends NodeJS_WritableStream>(destination: W): W {
-      writable = destination;
-      void pump();
+      if (!piping) {
+        piping = true;
+        target = destination;
+        void pump(destination);
+      }
       return destination;
     },
     abort(reason?: unknown) {
+      if (aborted) return;
       aborted = true;
-      // The inner stream has no `cancel` hook and this reader is never
-      // released, so cancelling always resolves.
-      void reader?.cancel(reason);
+      render.cancel(reason);
       try {
-        writable?.end();
+        target?.end();
       } catch {
-        /* ignore */
+        /* the destination may already be closed */
       }
     },
   };
-}
-
-function scriptTag(
-  s: string | BootstrapScript,
-  nonce: string | undefined,
-  module: boolean,
-): string {
-  const src = typeof s === "string" ? s : s.src;
-  const integrity =
-    typeof s === "object" && s.integrity ? ` integrity="${s.integrity}"` : "";
-  const crossOrigin =
-    typeof s === "object" && s.crossOrigin
-      ? ` crossorigin="${s.crossOrigin}"`
-      : "";
-  const nonceAttr = nonce ? ` nonce="${nonce}"` : "";
-  const typeAttr = module ? ` type="module"` : "";
-  const asyncAttr = module ? "" : ` async=""`;
-  return `<script src="${src}"${typeAttr}${nonceAttr}${integrity}${crossOrigin}${asyncAttr}></script>`;
 }

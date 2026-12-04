@@ -1,0 +1,73 @@
+# sinwan/hydration — index
+
+> Source: src/hydration/index.ts · Import: `sinwan/hydration` · Types: dist/hydration/index.d.ts (re-exported by dist/hydration.d.ts)
+
+## Purpose
+
+The public entry of `sinwan/hydration`: the browser side of server rendering. `hydrate` takes over a whole server-rendered app, `hydrateIslands` only the `island()` parts of a static page; the marker exports describe the HTML format both sides share; `getSinwanData` reads data the server embedded in the page.
+
+## API
+
+Everything exported by `sinwan/hydration`, and the file that documents it:
+
+| Export | Kind | Doc |
+| --- | --- | --- |
+| `hydrate` | hydrate a whole app | llms.hydrate.txt |
+| `hydrateIslands`, `IslandRegistry`, `HydrateIslandsOptions`, `HydratedIsland` | partial hydration | llms.islands.txt |
+| `HydrationAdapter` | marker format interface | llms.adapter.txt |
+| `DEFAULT_HYDRATION_ADAPTER`, `COMP_ID_ATTR`, `COMP_ID_PREFIX`, `TEXT_MARKER_OPEN`, `TEXT_MARKER_CLOSE`, `FUNCTION_MARKER_OPEN`, `FUNCTION_MARKER_CLOSE`, `EVENT_ATTR`, `compId`, `textMarkerOpen`, `textMarkerCloseStr`, `functionMarkerOpen`, `functionMarkerCloseStr`, `eventAttrValue`, `parseTextOpenMarker`, `isTextCloseMarker`, `isFunctionOpenMarker`, `isFunctionCloseMarker`, `parseEventAttr`, `parseCompId` | marker format | llms.markers.txt |
+| `HydrationCursor` | walker position (type) | llms.walk.txt |
+| `getSinwanData` | read embedded server data | this file |
+
+### `getSinwanData(): any` — public
+
+Parses the text of `<script id="__SINWAN_DATA__">` as JSON and returns it. Returns `{}` without a `document`, without that element, or when the JSON is invalid. It reads the script every time it is called (no cache). `useFetch` reads the same script by itself (its `fetchData` entries, hook/llms.use-fetch.txt); use `getSinwanData` for your own data in it.
+
+## How it works
+
+1. The server renders with a hydratable renderer (sinwan/server) and sends the HTML, the props, and optionally the `__SINWAN_DATA__` script.
+2. The client bundle imports the same components and calls `hydrate(App, container, props)` (or `hydrateIslands(registry)` for islands).
+3. Setup runs, the walker adopts the server nodes and binds reactivity and events, then `onMounted` and `onHydrated` fire. From then on the app behaves as if it had been mounted.
+
+## Examples
+
+```tsx
+// client.tsx — the browser, after the server's page has loaded
+import { cc } from "sinwan/component";
+import { hydrate, getSinwanData } from "sinwan/hydration";
+import { signal, nextTick } from "sinwan/reactivity";
+
+const App = cc<{ user: string }>((props) => {
+  const likes = signal(0);
+  return <button onclick={() => likes.value++}>{props.user}: {likes.value}</button>;
+});
+
+// The body renderShell produced (see server/llms.shell.txt), plus a data script of your own:
+document.body.innerHTML =
+  '<div id="app" data-sinwan-root=""><button data-sinwan-ev="click:0"><!--sinwan-t:0-->Ada<!--/sinwan-t-->: <!--sinwan-t:1-->0<!--/sinwan-t--></button></div>' +
+  '<script type="application/json" data-sinwan-props>{"user":"Ada"}</script>' +
+  '<script id="__SINWAN_DATA__" type="application/json">{"theme":"dark"}</script>';
+
+// A client entry that boots by itself (instead of renderShell's bootScript):
+const props = JSON.parse(document.querySelector("script[data-sinwan-props]")?.textContent || "{}");
+const app = hydrate(App, document.getElementById("app")!, props);
+document.querySelector("button")!.click();
+await nextTick();
+console.log(document.querySelector("button")!.textContent, getSinwanData().theme); // "Ada: 1" "dark"
+app.unmount();
+```
+
+## Pitfalls
+
+- **`hydrate`, not `mount`, for server HTML** (`mount` empties the container).
+- **Same components, props and data as the server**, or the differing parts are rendered again (SW210 in development; llms.walk.txt).
+- **`getSinwanData()` returns `any`**: type the result yourself (`const data: { theme?: string } = getSinwanData()`).
+- **One `__SINWAN_DATA__` script per page**, shared with `useFetch`: when you add your own keys, keep the `fetchData` key for `useFetch`. `useFetch` removes its entries as it uses them, so read your keys whenever you like but do not expect `fetchData` to stay.
+- Before 2.6.1, async components, islands inside `hydrate`, `useId` and double hydration had issues fixed in 2.6.1 (llms.hydrate.txt, llms.islands.txt).
+
+## Related
+
+- llms.txt (package root) — how Sinwan works overall, and the index of every doc
+- server/llms.index.txt — the server side, which renderer to use
+- renderer/llms.mount.txt — client-only apps
+- component/llms.island.txt — `island()`

@@ -3,13 +3,18 @@
  */
 
 import type { REACT_CONTEXT_TYPE } from "../_internal/symbols.ts";
-import type { ReactNode, FC } from "./core.ts";
+import type { ReactNode } from "./core.ts";
+import type { SinwanNode } from "../../types.ts";
 
-export interface Provider<T> extends FC<{ value: T; children?: ReactNode }> {
+/** `<Ctx.Provider value>`: provides `value` to the components below. */
+export interface Provider<T> {
+  (props: { value: T; children?: ReactNode }): SinwanNode;
   displayName?: string;
 }
 
-export interface Consumer<T> extends FC<{ children: (value: T) => ReactNode }> {
+/** `<Ctx.Consumer>{(value) => …}</Ctx.Consumer>`: one function child. */
+export interface Consumer<T> {
+  (props: { children: (value: T) => ReactNode }): SinwanNode;
   displayName?: string;
 }
 
@@ -17,8 +22,8 @@ export interface Context<T> {
   $$typeof: typeof REACT_CONTEXT_TYPE;
   Provider: Provider<T>;
   Consumer: Consumer<T>;
-  /** React — `<MyContext value={x}>` shorthand. */
-  (props: { value?: T; children?: ReactNode }): unknown;
+  /** React 19 — `<MyContext value={x}>` shorthand (without `value`, provides nothing). */
+  (props: { value?: T; children?: ReactNode }): SinwanNode;
   displayName?: string;
   _defaultValue: T;
   _key: symbol;

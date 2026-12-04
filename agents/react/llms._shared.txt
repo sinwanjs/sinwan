@@ -1,0 +1,57 @@
+# sinwan/react — _shared
+
+> Source: src/react/_shared.ts · Import: `sinwan/react` · Types: dist/react/_shared.d.ts
+
+## Purpose
+
+The part of `sinwan/react` that behaves the same in the browser and on the server: `Fragment`, context, component wrappers, `use`, caching, transition labels, and the core React types. Re-exported by `sinwan/react`.
+
+## API
+
+| Export | Doc |
+| --- | --- |
+| `Fragment` | llms.fragment.txt |
+| `createContext` | llms.create-context.txt |
+| `memo` | llms.memo.txt |
+| `lazy` | llms.lazy.txt |
+| `forwardRef` | llms.forward-ref.txt |
+| `Children`, `ChildrenType` (the type of `Children`) | llms.children.txt |
+| `use` | llms.use.txt |
+| `cache` | llms.cache.txt |
+| `cacheSignal` | llms.cache-signal.txt |
+| `addTransitionType`, `getActiveTransitionTypes`, `clearTransitionTypes` | llms.add-transition-type.txt |
+| `captureOwnerStack` | llms.capture-owner-stack.txt |
+| `ReactNode`, `ReactElement`, `Key`, `Ref`, `RefObject`, `MutableRefObject`, `RefCallback`, `ComponentType`, `FunctionComponent`, `FC`, `PropsWithChildren`, `MemoExoticComponent`, `LazyExoticComponent`, `ForwardRefExoticComponent`, `ForwardRefRenderFunction`, `ErrorInfo` | _types/llms._types.txt |
+| `Context`, `Provider`, `Consumer`, `ContextType` | _types/llms._types.txt |
+
+## How it works
+
+Re-exports; nothing here touches the DOM.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { Children, createContext, renderToStaticMarkup, useContext, type FC, type PropsWithChildren } from "sinwan/react";
+
+const Locale = createContext("en");
+
+const Greeting: FC = () => <p>{useContext(Locale) === "fr" ? "Bonjour" : "Hello"}</p>;
+const Count: FC<PropsWithChildren> = (props) => <small>{Children.count(props.children)} children</small>;
+
+console.log(await renderToStaticMarkup(
+  <Locale.Provider value="fr">
+    <Greeting />
+    <Count><b /><i /></Count>
+  </Locale.Provider>,
+)); // <p>Bonjour</p><small>2 children</small>
+```
+
+## Pitfalls
+
+- On the server, `cache` and `cacheSignal` belong to the current render: call them in a component's body before its first `await` (their docs).
+
+## Related
+
+- react/llms.index.txt
+- react/llms._type.txt — all the types

@@ -1,0 +1,60 @@
+# sinwan/react — use-title
+
+> Source: src/react/use-title.ts · Import: `sinwan/react` · Types: dist/react/use-title.d.ts
+
+## Purpose
+
+`useTitle(title)` sets `document.title` while the component is mounted and restores the previous title when it unmounts. (Not a React API; Sinwan's own helper exported here.) A `<title>` element in JSX does the same and also works in server HTML (jsx/llms.enhanced-elements.txt).
+
+## API
+
+### `useTitle(title: string | (() => string), options?: UseTitleOptions): void` — public
+
+- `title`: a string, or a getter (a `useState` getter, `() => …`, a signal): the title then follows it.
+- `options.restoreOnUnmount` (default `true`): put back the title that was there when the component set up.
+- On the server it does nothing.
+
+### `interface UseTitleOptions` — public (type)
+
+`{ restoreOnUnmount?: boolean }`.
+
+## How it works
+
+Sets `document.title` during setup; for a reactive `title`, an `effect` updates it; `onUnmounted` restores it.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useState, useTitle } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+document.title = "Shop";
+let setCount!: (n: number) => void;
+
+function Cart() {
+  const [count, set] = useState(1);
+  setCount = set;
+  useTitle(() => `Cart (${count()})`);
+  return <p>{count} items</p>;
+}
+
+const root = createRoot(document.body.appendChild(document.createElement("div")));
+root.render(<Cart />);
+console.log(document.title); // Cart (1)
+setCount(2);
+await nextTick();
+console.log(document.title); // Cart (2)
+root.unmount();
+console.log(document.title); // Shop
+```
+
+## Pitfalls
+
+- `useTitle(\`Cart (${count()})\`)` (a string) is computed once; pass a function or a getter to follow state.
+- Two mounted components with `useTitle` overwrite each other; the last to update wins.
+- Server HTML gets no title from it: use `<title>` for server-rendered pages.
+
+## Related
+
+- jsx/llms.enhanced-elements.txt — `<title>` in JSX, hoisted to `<head>`

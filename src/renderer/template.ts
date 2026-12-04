@@ -22,7 +22,7 @@ import { unmountNode } from "./unmount.ts";
 import { assignClassName, setSingleAttribute } from "./set-attribute.ts";
 import { applyRef } from "./apply-ref.ts";
 import { bindEvent } from "./events.ts";
-import { type TemplateDef } from "./template-protocol.ts";
+import { type TemplateDef, type TemplateSlot } from "./template-protocol.ts";
 import type { SinwanNode } from "../types.ts";
 import {
   SINWAN_TEMPLATE,
@@ -168,6 +168,11 @@ export function setHydrationMode(value: boolean): void {
   hydrationMode = value;
 }
 
+/** Whether hydration mode is on (to restore it after a temporary change). */
+export function isHydrationMode(): boolean {
+  return hydrationMode;
+}
+
 /** Create a DOM tree from a compiled template and bind dynamic expressions. */
 export function _$createTemplate(
   def: TemplateDef,
@@ -189,7 +194,53 @@ export function _$createTemplate(
     };
   }
 
+  // Outside any component (JSX evaluated at module level, or the argument of
+  // `render(<App />, el)`), build when the result is first used, not now: it
+  // is then built under whatever renders it, so its components get a parent
+  // and their lifecycle hooks run.
+  if (!owner) return deferredTemplate(def, dynamics);
+
   return buildLiveTemplate(def, dynamics);
+}
+
+/** Deferred templates whose DOM is not built yet. */
+const unbuiltTemplates = new WeakSet<object>();
+
+/**
+ * Whether `result` is a deferred template whose DOM was never built: its
+ * `def` and `dynamics` can still be hydrated onto server HTML in place (the
+ * JSX an async component returns after hydration, for example).
+ */
+export function isUnbuiltTemplate(result: object): boolean {
+  return unbuiltTemplates.has(result);
+}
+
+/** A template result that builds its DOM on first access to `fragment` / `disposers`. */
+function deferredTemplate(
+  def: TemplateDef,
+  dynamics: unknown[],
+): SinwanTemplateResult {
+  let built: SinwanTemplateResult | null = null;
+  const build = (): SinwanTemplateResult => {
+    if (!built) {
+      unbuiltTemplates.delete(result);
+      built = buildLiveTemplate(def, dynamics);
+    }
+    return built;
+  };
+  const result: SinwanTemplateResult = {
+    [SINWAN_TEMPLATE]: true as const,
+    get fragment() {
+      return build().fragment;
+    },
+    get disposers() {
+      return build().disposers;
+    },
+    def,
+    dynamics,
+  };
+  unbuiltTemplates.add(result);
+  return result;
 }
 
 function buildLiveTemplate(
@@ -205,6 +256,19 @@ function buildLiveTemplate(
   } finally {
     setActiveEffectScope(prevScope);
   }
+}
+
+/**
+ * A live template built from a server result's `def` and `dynamics`. JSX
+ * created while hydrating is a server result; when it is rendered later on
+ * the client (a `Show` fallback after a toggle), it is built live here.
+ */
+export function liveTemplateFrom(
+  result: SinwanServerTemplateResult,
+): SinwanTemplateResult {
+  const live = buildLiveTemplate(result.def, result.dynamics);
+  live.mounted = true;
+  return live;
 }
 
 /**
@@ -227,14 +291,10 @@ export function templateToMount(
   return fresh;
 }
 
-function createLiveTemplate(
-  def: TemplateDef,
-  dynamics: unknown[],
-): SinwanTemplateResult {
-  // Reuse the parsed <template> element and compiled slot resolvers across
-  // renders. Hoisted defs are module-level singletons, so we cache one entry
-  // per def per document (see `templateCache` doc for the document-keying
-  // rationale).
+function cachedTemplate(def: TemplateDef): {
+  templateEl: HTMLTemplateElement;
+  resolvers: ((root: DocumentFragment) => Node)[];
+} {
   let perDocument = templateCache.get(document);
   if (!perDocument) {
     perDocument = new Map();
@@ -249,6 +309,26 @@ function createLiveTemplate(
     };
     perDocument.set(def, cached);
   }
+  return cached;
+}
+
+/**
+ * The parsed (never mutated) content of a template, for code that reads its
+ * structure, such as hydration matching it against server HTML.
+ */
+export function getTemplateContent(def: TemplateDef): DocumentFragment {
+  return cachedTemplate(def).templateEl.content;
+}
+
+function createLiveTemplate(
+  def: TemplateDef,
+  dynamics: unknown[],
+): SinwanTemplateResult {
+  // Reuse the parsed <template> element and compiled slot resolvers across
+  // renders. Hoisted defs are module-level singletons, so we cache one entry
+  // per def per document (see `templateCache` doc for the document-keying
+  // rationale).
+  const cached = cachedTemplate(def);
   const root = cached.templateEl.content.cloneNode(true) as DocumentFragment;
   const resolvers = cached.resolvers;
   const disposers: CleanupFn[] = [];
@@ -320,57 +400,7 @@ function createLiveTemplate(
       }
     } else {
       const target = slotTargets[dynIdx - 1];
-      if (!target) continue;
-
-      if (slot.type === "attr" && slot.name) {
-        if (target instanceof Element) {
-          const attrName = slot.name;
-          // previousStyleProps is only needed for style object diffing — not class.
-          const state =
-            attrName === "style"
-              ? { previousStyleProps: new Set<string>() }
-              : undefined;
-
-          if (isBindingDescriptor(value)) {
-            if (value.type === "text") continue;
-            const getter = value.getter;
-            const dispose = effect(() => {
-              if (attrName === "class") {
-                applyClassString(target, getter());
-              } else {
-                setSingleAttribute(target, attrName, getter(), state);
-              }
-            });
-            disposers.push(dispose);
-          } else if (isReactive(value)) {
-            const dispose = effect(() => {
-              const next = resolve(value);
-              if (attrName === "class") {
-                applyClassString(target, next);
-              } else {
-                setSingleAttribute(target, attrName, next, state);
-              }
-            });
-            disposers.push(dispose);
-          } else if (attrName === "class") {
-            applyClassString(target, value);
-          } else {
-            setSingleAttribute(target, attrName, value, state);
-          }
-        }
-      } else if (slot.type === "event" && slot.name) {
-        if (target instanceof Element && typeof value === "function") {
-          const eventName = slot.name.slice(2).toLowerCase();
-          disposers.push(
-            bindEvent(target, eventName, value as EventListener),
-          );
-        }
-      } else if (slot.type === "ref") {
-        if (target instanceof Element) {
-          const refCleanup = applyRef(target, value);
-          if (refCleanup) disposers.push(refCleanup);
-        }
-      }
+      if (target instanceof Element) bindElementSlot(slot, target, value, disposers);
     }
   }
 
@@ -462,6 +492,63 @@ function bindReactiveChildSlot(
       dispose();
     }
   };
+}
+
+/**
+ * Bind an attribute, event or ref slot to its element (child slots are
+ * handled by the caller). Shared by live templates and template hydration,
+ * which binds the same slots to server-rendered elements.
+ */
+export function bindElementSlot(
+  slot: TemplateSlot,
+  target: Element,
+  value: unknown,
+  disposers: CleanupFn[],
+): void {
+  if (slot.type === "attr" && slot.name) {
+    // `className` is an alias of `class` (fast class path).
+    const attrName = slot.name === "className" ? "class" : slot.name;
+    // previousStyleProps is only needed for style object diffing — not class.
+    const state =
+      attrName === "style" ? { previousStyleProps: new Set<string>() } : undefined;
+
+    if (isBindingDescriptor(value)) {
+      if (value.type === "text") return;
+      const getter = value.getter;
+      disposers.push(
+        effect(() => {
+          if (attrName === "class") {
+            applyClassString(target, getter());
+          } else {
+            setSingleAttribute(target, attrName, getter(), state);
+          }
+        }),
+      );
+    } else if (isReactive(value)) {
+      disposers.push(
+        effect(() => {
+          const next = resolve(value);
+          if (attrName === "class") {
+            applyClassString(target, next);
+          } else {
+            setSingleAttribute(target, attrName, next, state);
+          }
+        }),
+      );
+    } else if (attrName === "class") {
+      applyClassString(target, value);
+    } else {
+      setSingleAttribute(target, attrName, value, state);
+    }
+  } else if (slot.type === "event" && slot.name) {
+    if (typeof value === "function") {
+      const eventName = slot.name.slice(2).toLowerCase();
+      disposers.push(bindEvent(target, eventName, value as EventListener));
+    }
+  } else if (slot.type === "ref") {
+    const refCleanup = applyRef(target, value);
+    if (refCleanup) disposers.push(refCleanup);
+  }
 }
 
 /**

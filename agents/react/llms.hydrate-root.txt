@@ -1,0 +1,60 @@
+# sinwan/react — hydrate-root
+
+> Source: src/react/hydrate-root.ts · Import: `sinwan/react` · Types: dist/react/hydrate-root.d.ts
+
+## Purpose
+
+`hydrateRoot(container, <App />)` makes server-rendered HTML interactive: it walks the existing DOM, attaches events and reactive bindings, and keeps the server's nodes. It wraps `hydrate` (hydration/llms.hydrate.txt).
+
+## API
+
+### `hydrateRoot(container: Element, children: ReactNode | SinwanComponent<any>, options?: CreateRootOptions): Root` — public
+
+- Hydrates immediately. `children` is JSX or a component; JSX is wrapped in a root component named `HydratedRoot`.
+- Throws like `createRoot` for a non-element container or on the server.
+- Returns a `Root`: `render(next)` later replaces the tree with a client-side mount (in development, a new version of the same root component is hot-swapped keeping state, like `createRoot`); `unmount()`.
+- `options`: `identifierPrefix` (must equal the server's) and the error callbacks (react/llms.create-root.txt); `onRecoverableError` is called when the server HTML does not match and a part is rendered again.
+- The server HTML must come from a hydratable renderer: `renderToString`, `renderToReadableStream`, `renderToPipeableStream`, `prerender` from `sinwan/react`, or the `sinwan/server` hydratable renderers.
+
+### `HydrateRootOptions` — public (type)
+
+Exported by `sinwan/react` as an alias of `CreateRootOptions`.
+
+## How it works
+
+`hydrate(component, container, undefined, { identifierPrefix, errors })`. In development the root registers for Fast Refresh.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { hydrateRoot, useState } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+function Counter() {
+  const [count, setCount] = useState(0);
+  return <button onClick={() => setCount((c) => c + 1)}>Clicks: {count}</button>;
+}
+
+// What `await renderToString(<Counter />)` (sinwan/react) wrote on the server:
+const container = document.body.appendChild(document.createElement("div"));
+container.innerHTML = "<button>Clicks: <!--sinwan-t:0-->0<!--/sinwan-t--></button>";
+const serverButton = container.querySelector("button")!;
+
+hydrateRoot(container, <Counter />);
+serverButton.click();
+await nextTick();
+console.log(serverButton.textContent, container.querySelector("button") === serverButton); // Clicks: 1 true
+```
+
+## Pitfalls
+
+- Render the same tree with the same props on both sides; a mismatch is patched (compiled templates re-render with SW210 in development, `onRecoverableError` in every build).
+- A `lazy` component (or `use(promise)`) whose module is not loaded yet keeps its server HTML and becomes interactive when it is (component/llms.suspend.txt).
+- Do not call `render` on it to update; state changes update the DOM.
+
+## Related
+
+- hydration/llms.hydrate.txt — `hydrate`
+- react/llms.render-to-string.txt — the server side
+- react/llms.create-root.txt

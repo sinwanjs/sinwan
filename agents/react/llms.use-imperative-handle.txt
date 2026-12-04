@@ -1,0 +1,54 @@
+# sinwan/react — use-imperative-handle
+
+> Source: src/react/use-imperative-handle.ts · Import: `sinwan/react` · Types: dist/react/use-imperative-handle.d.ts
+
+## Purpose
+
+`useImperativeHandle(ref, init, deps)` puts an object of methods (`focus`, `reset`, `scrollTo`) on a ref the parent passed, instead of the raw element.
+
+## API
+
+### `useImperativeHandle<T, R extends T>(ref: Ref<T> | null | undefined, init: () => R, deps?: GetterDependencyList): void` — public
+
+- After mount, sets `ref.current = init()` (or calls a callback ref with it; a cleanup it returns runs when the handle is replaced or removed).
+- With `deps`: the handle is rebuilt when a state getter in `deps` changes. Without `deps`: rebuilt after each `onUpdated` of the component.
+- On unmount, `ref.current = null`. Nothing on the server, nothing when `ref` is `null`.
+
+## How it works
+
+`onMounted` assigns the handle; a Sinwan `effect` watches `deps`; `onUnmounted` clears it.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, forwardRef, useImperativeHandle, useRef } from "sinwan/react";
+
+type FieldHandle = { focus(): void; clear(): void };
+
+const Field = forwardRef<FieldHandle, { name: string }>((props, ref) => {
+  const input = useRef<HTMLInputElement>(null);
+  useImperativeHandle(ref, () => ({
+    focus: () => input.current?.focus(),
+    clear: () => { if (input.current) input.current.value = ""; },
+  }), []);
+  return <input ref={input} name={props.name} value="draft" />;
+});
+
+const field = { current: null as FieldHandle | null };
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Field ref={field} name="title" />);
+field.current!.clear();
+field.current!.focus();
+console.log(JSON.stringify(el.querySelector("input")!.value), document.activeElement?.getAttribute("name")); // "" title
+```
+
+## Pitfalls
+
+- The component must receive the ref: wrap it in `forwardRef` (react/llms.forward-ref.txt) or take it as a prop with another name (`apiRef`).
+- `ref.current` is `null` until the component is mounted.
+
+## Related
+
+- react/llms.forward-ref.txt
+- react/llms.use-ref.txt

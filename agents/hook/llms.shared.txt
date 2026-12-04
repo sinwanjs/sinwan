@@ -1,0 +1,52 @@
+# sinwan/hook — shared
+
+> Source: src/hook/shared.ts · Import: `sinwan/hook` (the `Fn` and `EventHookOn` types; the rest is internal) · Types: dist/hook/shared.d.ts
+
+## Purpose
+
+Small helpers the hooks share: event hooks (`onMessage(fn)` style subscriptions), cleanup when the calling component unmounts, and the browser check.
+
+## API
+
+### `type Fn = () => void` — public; `type EventHookOn<T> = (fn: (param: T) => void) => Fn` — public
+
+What every `onX` method of a hook is: subscribe a listener, get back the function that unsubscribes it.
+
+### `interface EventHook<T>`, `createEventHook<T>(): EventHook<T>` — internal
+
+`{ on, trigger }`: a listener set; `trigger(param)` calls every listener.
+
+### `tryOnUnmounted(fn)` — internal
+
+Registers `fn` with `onUnmounted` when called during a component setup; does nothing elsewhere (module scope, stores, tests), where the caller cleans up itself.
+
+### `isClient(): boolean` — internal
+
+`true` when `window` exists (not during server rendering).
+
+## How it works
+
+Plain functions; the hooks use `tryOnUnmounted` for their `autoClose`/`autoStop` options.
+
+## Examples
+
+```ts
+import { createEventHook } from "../src/hook/shared.ts"; // internal: inside the sinwan repository
+
+const changed = createEventHook<number>();
+const seen: number[] = [];
+const off = changed.on((value) => seen.push(value));
+changed.trigger(1);
+off();
+changed.trigger(2);
+console.log(seen); // [1]
+```
+
+## Pitfalls
+
+- Hook listeners are not removed with the component automatically: keep the function `onX` returns and call it in `onUnmounted` when the hook outlives the component (a store).
+
+## Related
+
+- hook/llms.index.txt
+- component/llms.lifecycle.txt — `onUnmounted`

@@ -1,0 +1,57 @@
+# sinwan/react — use-memo
+
+> Source: src/react/use-memo.ts · Import: `sinwan/react` (`depsAreEqual` is internal) · Types: dist/react/use-memo.d.ts
+
+## Purpose
+
+`useMemo` for React-style code. Because a Sinwan component body runs once, `useMemo` computes its value **once**, during setup, and never again: it is not a derived value. For a value that follows state, use `computed` (reactivity/llms.computed.txt) or write the expression in JSX.
+
+## API
+
+### `useMemo<T>(factory: () => T, deps?: GetterDependencyList): T` — public
+
+- With `deps`: `factory()` is called during setup and its result returned. The comparison with the previous `deps` exists for code that runs the body again (Fast Refresh); in a normal component there is no second call.
+- Without `deps`: `factory()` is called on every call of `useMemo` (once, in a normal component).
+- Returns the value, not a getter.
+
+### `depsAreEqual(a: readonly unknown[], b: readonly unknown[]): boolean` — internal
+
+Same length and each pair `Object.is`-equal; two state getters are equal when they read the same signal. Used by the effect hooks.
+
+## How it works
+
+A hook slot `{ deps, value }`. The body is not re-run when state changes, so the slot is filled once.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useMemo, useState } from "sinwan/react";
+import { computed, nextTick } from "sinwan/reactivity";
+
+let setPrices!: (next: number[]) => void;
+function Total() {
+  const [prices, set] = useState([3, 4]);
+  setPrices = set;
+  const atSetup = useMemo(() => prices().reduce((a, b) => a + b, 0), [prices]); // computed once
+  const total = computed(() => prices().reduce((a, b) => a + b, 0)); // follows prices
+  return <p>setup {atSetup} · live {total.value}</p>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Total />);
+setPrices([3, 4, 5]);
+await nextTick();
+console.log(el.textContent); // setup 7 · live 12
+```
+
+## Pitfalls
+
+- **`useMemo(fn, [state])` does not recompute when the state changes**, even with a state getter in `deps`: the component body never runs again. Use `computed(() => …)` and read `.value` in JSX.
+- Expensive one-time work (building a lookup table from props) is fine in `useMemo`, or simply in a `const` in the body.
+
+## Related
+
+- reactivity/llms.computed.txt — derived values that update
+- react/llms.use-callback.txt — the same for functions
+- react/llms.use-effect.txt — dependency lists that do re-run

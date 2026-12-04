@@ -1,0 +1,113 @@
+# sinwan/server — renderer
+
+> Source: src/server/renderer.ts · Import: `sinwan/server` · Types: dist/server/renderer.d.ts
+
+## Purpose
+
+Static server rendering: `renderToString` turns a JSX tree into an HTML string with no hydration markers, for HTML that stays static (emails, feeds, pages without client code). It also holds a small page registry (`registerPage`, `renderPage`, `renderToHydratablePage`) for servers that pick a page by name.
+
+## API
+
+### `renderToString(node: SinwanNode, options?: ServerRenderOptions): Promise<string>` — public
+
+Renders any node: `null`/`undefined`/booleans give `""`; strings are escaped; numbers as is; `safeHtml()`/`raw()` strings are inserted unescaped; a signal, computed or zero-argument getter gives its current value (`""` for `null`/booleans); arrays are concatenated; promises (async components) are awaited; compiled templates are filled in; elements are rendered as below. Takes a node (`<App />`), not a component. `options`: `identifierPrefix`, `baseUrl`, `out` (llms.component.txt).
+
+- Intrinsic elements: attributes through `renderServerAttribute` (llms.attribute-utils.txt); event props, `ref`, `key`, `children` are dropped; void elements have no closing tag; `innerHTML` / `dangerouslySetInnerHTML.__html` replace the children, unescaped.
+- Components run under instances (`onMounted`, `provide`/`inject`, `useId` work; `onMounted` never fires on the server) and wait for their `useFetch` requests (llms.component.txt); their result is rendered.
+- Control flow renders its current branch: `Show`, `Switch`/`Match`, `For`/`Index` (every row), `Key`, `Dynamic`, `Visible`, `Activity`, `ViewTransition`; `Suspense` renders its children, awaited (never the fallback); `ErrorBoundary` renders its fallback when a child throws; `Portal` renders nothing; `Virtual` renders its first window.
+- Islands (`island()`, component/llms.island.txt) render with hydration markers inside their wrapper, even here.
+
+### `renderNodeS(node, scope)`, `renderElement(element, scope)`, `StaticRenderScope` — internal
+
+The node and element halves of `renderToString`, inside a render: `StaticRenderScope` is `{ owner, render }`, the component instance that owns the nodes and the render (llms.component.txt). Not exported by `sinwan/server`.
+
+### `renderAttributes(props): string`, `VOID_ELEMENTS`, `staticTemplateChild(value)` — internal
+
+The attributes of a runtime element in static HTML (events, `ref`, `key`, `children`, `dangerouslySetInnerHTML` dropped; values through `renderServerAttribute`); the void tag names; a template child value with a binding descriptor reduced to its getter. Shared with the static stream.
+
+### `registerPage<D>(name: string, page: SinwanComponent<D>): void` — public
+
+Stores `page` under `name` in a module-level map (one per process; registering a name again replaces it).
+
+### `getPage<D>(name): SinwanComponent<D> | undefined`, `hasPage(name): boolean` — public
+
+Look a page up.
+
+### `renderPage<D>(name: string, data: D, options?: ServerRenderOptions): Promise<string>` — public
+
+Renders the registered page with `data` as its props: static HTML. Throws `Page "<name>" not found in registry` for an unknown name.
+
+### `renderToHydratablePage<D>(name: string, data: D, options?: ServerRenderOptions): Promise<string>` — public
+
+`renderToHydratableString(page, data, options)` (llms.hydration-markers.txt) for a registered page: HTML with hydration markers. Same error for an unknown name.
+
+### `isSlots(children: unknown): children is SinwanSlots` — public
+
+True for a plain object that is not an array or `safeHtml` string: named slots (`children={{ header: …, body: … }}`).
+
+## How it works
+
+`renderToString` starts a render (its own request context and a hidden root instance), recurses through the node and awaits every promise, so the string is complete when it resolves; children of an element render in parallel and are joined in order, each component under the right parent. Compiled JSX on the server is a server template result (static HTML plus values); `fillServerTemplate` (llms.hydration-markers.txt) replaces its attribute placeholders with the rendered attributes, drops event slots, and renders child slots. When the string is done, the render is torn down (effects stop, `onDispose` runs).
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cc } from "sinwan/component";
+import { ErrorBoundary, For, Portal } from "sinwan/control-flow";
+import { Suspense } from "sinwan/react";
+import { registerPage, hasPage, renderPage, renderToHydratablePage, renderToString, isSlots } from "sinwan/server";
+
+const Price = cc(async (props: { id: number }) => {
+  await Bun.sleep(5); // a database read
+  return <b>{props.id * 10} €</b>;
+});
+const Broken = cc((): never => {
+  throw new Error("no stock data");
+});
+
+registerPage("products", (data: { ids: number[] }) => (
+  <ul>
+    <For each={data.ids}>
+      {(id: number) => (
+        <li>
+          <Suspense fallback={<i>…</i>}><Price id={id} /></Suspense>
+        </li>
+      )}
+    </For>
+    <ErrorBoundary fallback={(error: Error) => <li>{error.message}</li>}><Broken /></ErrorBoundary>
+    <Portal mount="body"><div>toast</div></Portal>
+  </ul>
+));
+
+console.log(hasPage("products"), hasPage("missing")); // true false
+console.log(await renderPage("products", { ids: [1, 2] }));
+// <ul><li><b>10 €</b></li><li><b>20 €</b></li><li>no stock data</li></ul>
+// (Suspense content awaited, ErrorBoundary fallback, Portal: nothing)
+console.log(await renderToHydratablePage("products", { ids: [1] }));
+// <ul><li><!--sinwan-a--><b>10 €</b><!--/sinwan-a--></li><li>no stock data</li></ul>  (async content marked for hydration)
+console.log(await renderToString(<p class={["a", false, "b"]} style={{ marginTop: 4 }} hidden={false}>{"<x>"}</p>));
+// <p style="margin-top:4px" class="a b">&lt;x&gt;</p>
+console.log(isSlots({ header: "h" }), isSlots(["a"])); // true false
+await renderPage("missing", {}).catch((error: Error) => console.log(error.message));
+// Page "missing" not found in registry
+```
+
+## Pitfalls
+
+- **`renderToString` takes a node**: `renderToString(<App />)`. `renderToString(App)` (the component itself) silently gives `""`.
+- **Relative `useFetch` URLs need `baseUrl`** (`renderToString(<App />, { baseUrl })`).
+- Before 2.6.1, components ran without an instance here (`onMounted`, `provide`, `inject`, `useId` threw "called outside of component setup"), `useFetch` was not awaited, and a signal holding `null` rendered as `null`.
+- **`Suspense` and async components delay the whole string**; there is no streamed fallback on the server.
+- **`Portal` content is not in the server HTML**; it appears after the client mounts or hydrates.
+- `renderPage` passes `data` as the page's only argument; `renderToHydratablePage` passes it as props (the same object).
+- The page registry is global to the process: name pages uniquely when several apps share a server.
+
+## Related
+
+- server/llms.index.txt — which renderer to use
+- server/llms.component.txt — how components run on the server
+- server/llms.hydration-markers.txt — hydratable strings, `useFetch` on the server
+- server/llms.stream.txt — the same output as a stream
+- server/llms.attribute-utils.txt — how attribute values are written
+- control-flow/llms.index.txt — server behaviour of each control-flow component

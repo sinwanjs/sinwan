@@ -1,0 +1,33 @@
+# sinwan/control-flow — const
+
+> Source: src/control-flow/const.ts · Import: none (internal) · Types: dist/control-flow/const.d.ts
+
+## Purpose
+
+The element tags of the control-flow primitives. `Show`, `For` and the others are factories that return a plain element `{ tag: SHOW_TYPE, props, children: [] }`; the client renderer, the server renderers and the hydration walker recognize the primitive by this symbol.
+
+## API
+
+All internal: `SHOW_TYPE`, `FOR_TYPE`, `SWITCH_TYPE`, `MATCH_TYPE`, `INDEX_TYPE`, `KEY_TYPE`, `DYNAMIC_TYPE`, `PORTAL_TYPE`, `SUSPENSE_TYPE`, `ACTIVITY_TYPE`, `VIEW_TRANSITION_TYPE`, `ERROR_BOUNDARY_TYPE`, `VIRTUAL_TYPE`. Each is `Symbol.for("Sinwan.<Name>")`. `Visible` has no tag: it expands to an ordinary element.
+
+## How it works
+
+`Symbol.for` makes the tags global: two copies of Sinwan in one page (duplicated bundles, the `sinwan/react` entry) still recognize each other's elements. Each component folder's `index.ts` re-exports its own tag.
+
+## Examples
+
+```ts
+import { Show } from "sinwan/control-flow";
+
+const element = Show({ when: true, children: "hi" });
+console.log(element.tag === Symbol.for("Sinwan.Show")); // true
+```
+
+## Pitfalls
+
+- Do not compare tags with `element.tag.toString()` or create elements by hand: call the factory (`Show(props)`) or write JSX.
+
+## Related
+
+- control-flow/llms.identity.txt — the factories that use these tags
+- control-flow/llms.registry.txt — how a tag is mapped to its renderer

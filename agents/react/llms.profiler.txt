@@ -1,0 +1,54 @@
+# sinwan/react — profiler
+
+> Source: src/react/profiler.ts · Import: `sinwan/react` · Types: dist/react/profiler.d.ts
+
+## Purpose
+
+`<Profiler id onRender>` reports how long its subtree took to set up and mount, for code that uses React's Profiler. Sinwan has no render phases, so the numbers are rough: one `"mount"` report with the setup-to-mount time, and an `"update"` report (durations `0`) each time a reactive update runs inside it.
+
+## API
+
+### `Profiler(props: ProfilerProps): SinwanElement` — public
+
+Renders its children unchanged. In the browser, calls `props.onRender` after mount and after each `onUpdated`; on the server, never.
+
+### `interface ProfilerProps` — public (type)
+
+`{ id: string; onRender: ProfilerOnRender; children? }`.
+
+### `type ProfilerOnRender` — public (type)
+
+`(id, phase: "mount" | "update" | "nested-update", actualDuration, baseDuration, startTime, commitTime) => void`, times in milliseconds from `performance.now()`. `"nested-update"` is never reported.
+
+## How it works
+
+`performance.now()` at setup, `onMounted` for the mount report, `onUpdated` for updates. Marked with the profiler symbol (`$$typeof`).
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, Profiler, useState } from "sinwan/react";
+
+const reports: string[] = [];
+function Feed() {
+  const [items] = useState(["a", "b"]);
+  return <ul>{items().map((item) => <li>{item}</li>)}</ul>;
+}
+
+createRoot(document.body.appendChild(document.createElement("div"))).render(
+  <Profiler id="feed" onRender={(id, phase, actual) => reports.push(`${id} ${phase} ${actual >= 0}`)}>
+    <Feed />
+  </Profiler>,
+);
+console.log(reports); // [ "feed mount true" ]
+```
+
+## Pitfalls
+
+- Durations are not comparable with React's; use the browser's performance tools for real profiling.
+- `onRender` is read once (at setup); an `"update"` report has no duration.
+
+## Related
+
+- component/llms.lifecycle.txt — `onMounted`, `onUpdated`

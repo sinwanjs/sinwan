@@ -1,0 +1,46 @@
+# sinwan/react — capture-owner-stack
+
+> Source: src/react/capture-owner-stack.ts · Import: `sinwan/react` · Types: dist/react/capture-owner-stack.d.ts
+
+## Purpose
+
+`captureOwnerStack()` returns the chain of components above the one being set up, as text, for error reports and debug logs.
+
+## API
+
+### `captureOwnerStack(): string | null` — public
+
+- During a component's setup: one line per ancestor, nearest first, `    at <name>` (the component's display name or function name, `Anonymous` otherwise); `null` if it has no ancestors.
+- Outside setup (an event handler, after an `await`): `null`.
+- Includes the root wrapper `createRoot` adds (`Root`, or `HydratedRoot` for `hydrateRoot`) and internal scopes such as an `ErrorBoundary`'s.
+
+## How it works
+
+Walks `getCurrentInstance().parent` up to the root.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { captureOwnerStack, createRoot } from "sinwan/react";
+
+function Price() {
+  console.log(captureOwnerStack());
+  return <b>4 €</b>;
+}
+function Product() {
+  return <p>Tea <Price /></p>;
+}
+
+createRoot(document.body.appendChild(document.createElement("div"))).render(<Product />);
+//     at Product
+//     at Root
+```
+
+## Pitfalls
+
+- Call it during setup; in an event handler it is `null` (capture it in the body and keep it if needed).
+
+## Related
+
+- component/llms.instance.txt — the instance tree

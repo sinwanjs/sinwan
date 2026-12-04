@@ -1,0 +1,55 @@
+# sinwan/react — use
+
+> Source: src/react/use.ts · Import: `sinwan/react` · Types: dist/react/use.d.ts
+
+## Purpose
+
+`use(resource)` reads a context, or the value of a promise: until the promise settles, the component waits (the nearest `<Suspense>` shows its fallback; without one, the component's place stays empty). It works in the browser, on the server and when hydrating. Sinwan's native ways to wait for data are an async component (`async () => …`) and `useFetch`; `use` is for React-style code.
+
+## API
+
+### `use<T>(usable: Usable<T> | Context<T>): T` — public
+
+- **A context** (from `createContext`): same as `useContext` (react/llms.use-context.txt). Must run during setup.
+- **A promise** (any thenable): resolved → its value; rejected → throws the reason (to `onError` / an `ErrorBoundary`); pending → throws the promise: the component **suspends** (component/llms.suspend.txt) and its setup runs again once the promise settles — inside a `<Suspense>`, the boundary shows its fallback meanwhile; server renders wait for it. Results are cached per promise object, so create the promise once (module level, `cache`, a parent), not inside the component.
+- Anything else throws `[sinwan/react] use() expected a Promise or Context.`
+
+## How it works
+
+A `WeakMap` from promise to `{ status, value | reason }`. A thrown promise goes to the active Suspense boundary (control-flow/components/suspense/llms.suspense.txt), or, without one, the renderer sets the component up again when it settles (component/llms.suspend.txt).
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, Suspense, use } from "sinwan/react";
+
+const userPromise = new Promise<{ name: string }>((resolve) => setTimeout(() => resolve({ name: "Ada" }), 10));
+
+function UserName() {
+  const user = use(userPromise);
+  return <b>{user.name}</b>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(
+  <Suspense fallback={<i>Loading…</i>}>
+    <UserName />
+  </Suspense>,
+);
+console.log(el.textContent); // Loading…
+await new Promise((resolve) => setTimeout(resolve, 30));
+console.log(el.textContent); // Ada
+```
+
+## Pitfalls
+
+- The setup runs again from the start when the promise settles: anything before `use` (a request started in the body) runs twice. Create promises outside the component.
+- A promise created in the body is a new promise on every setup run, so `use` never sees it settle: create it outside (module level, `cache`) or receive it as a prop.
+- Before 2.6.1, a pending promise outside `<Suspense>` rendered nothing forever (logging `[Sinwan] Unhandled component error: Promise`), and server renders rejected with `[object Promise]`.
+
+## Related
+
+- react/llms.suspense.txt — the boundary
+- react/llms.lazy.txt — the same mechanism for code
+- hook/llms.use-fetch.txt — data loading with SSR support

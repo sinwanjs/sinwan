@@ -1,0 +1,59 @@
+# sinwan/react — children
+
+> Source: src/react/children.ts · Import: `sinwan/react` (the type as `ChildrenType`) · Types: dist/react/children.d.ts
+
+## Purpose
+
+`Children` is React's helper for the `children` prop: `map`, `forEach`, `count`, `only`, `toArray`. It works on the children as given; it does not see what they render.
+
+## API
+
+### `Children: Children` — public (object)
+
+- `Children.toArray(children): ReactNode[]` — nested arrays flattened; `null`, `undefined`, `true`, `false` removed.
+- `Children.map(children, fn): T[] | null` — `fn(child, index)` over `toArray(children)`; `null` when there are none.
+- `Children.forEach(children, fn): void`.
+- `Children.count(children): number`.
+- `Children.only(children): ReactNode` — the single child, else throws `[sinwan/react] Children.only expected to receive a single child, but received N children.`
+
+### `interface Children` — public (type, exported as `ChildrenType` from `sinwan/react`)
+
+The shape of the object above.
+
+## How it works
+
+Pure array operations on `props.children`. Keys are not added (Sinwan does not use them).
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { Children, createRoot, type ReactNode } from "sinwan/react";
+
+function Steps(props: { children?: ReactNode }) {
+  return (
+    <ol data-count={Children.count(props.children)}>
+      {Children.map(props.children, (child, i) => <li class={i === 0 ? "first" : ""}>{child}</li>)}
+    </ol>
+  );
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(
+  <Steps>
+    <span>Cart</span>
+    {false}
+    {["Address", "Payment"].map((label) => <span>{label}</span>)}
+  </Steps>,
+);
+console.log(el.querySelector("ol")!.dataset.count, el.querySelector("li.first")!.textContent, el.textContent); // 3 Cart CartAddressPayment
+```
+
+## Pitfalls
+
+- **Children are read once**, when the component sets up. A child that is a reactive expression (`{show.value && <Tip />}`) arrives as a getter function and counts as one child, whatever it shows; `Children.map` gives you the function, not what it renders.
+- `Children.map` returns a new array of nodes: it is rebuilt only if the component's JSX re-reads it reactively.
+
+## Related
+
+- component/llms.live-props.txt — `children` as a live prop

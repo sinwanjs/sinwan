@@ -6,7 +6,7 @@
  * against React patterns compiles unchanged when consuming sinwan/react.
  */
 
-import type { SinwanElement, SinwanNode } from "../../types.ts";
+import type { SinwanNode } from "../../types.ts";
 import type { REACT_ELEMENT_TYPE } from "../_internal/symbols.ts";
 
 // ─── Keys / refs ───────────────────────────────────────────
@@ -50,24 +50,20 @@ export interface ReactElement<
 }
 
 export type JSXElementConstructor<P> =
-  | ((
-      props: P,
-    ) =>
-      | ReactElement<unknown, string | JSXElementConstructor<unknown>>
-      | SinwanElement
-      | null)
+  | ((props: P) => SinwanNode)
   | (new (props: P) => unknown);
 
 // ─── Component types ───────────────────────────────────────
 
+/**
+ * A function component. It returns what JSX produces (`SinwanNode`), so a
+ * component typed `FC<P>` can be used as `<Component />`.
+ */
 export interface FunctionComponent<P = {}> {
   (
     props: P & { children?: ReactNode },
     deprecatedLegacyContext?: never,
-  ):
-    | ReactElement<unknown, string | JSXElementConstructor<unknown>>
-    | SinwanElement
-    | null;
+  ): SinwanNode;
   displayName?: string;
 }
 export type FC<P = {}> = FunctionComponent<P>;
@@ -75,7 +71,7 @@ export type FC<P = {}> = FunctionComponent<P>;
 export type ComponentType<P = {}> = FunctionComponent<P>;
 
 export interface ExoticComponent<P = {}> {
-  (props: P): ReactElement | null;
+  (props: P): SinwanNode;
   readonly $$typeof: symbol;
 }
 

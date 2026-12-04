@@ -166,20 +166,23 @@ describe("SW201 Show rebuilds", () => {
     instance.unmount();
   });
 
-  it("stays quiet for scalars, falsy values and production", async () => {
+  it("warns for a changed number with static children (2.6.1), stays quiet for falsy values and production", async () => {
     const count = signal(1);
     const user = signal<{ id: number } | null>({ id: 1 });
     const scalar = mount(app(jsx("p", { children: "n" }), () => count.value), container);
     count.value = 2;
     user.value = null;
     await nextTick();
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0]).toContain("changed from one number to another");
     const object = mount(app(jsx("p", { children: "u" }), () => user.value), container);
-    user.value = { id: 2 };
+    user.value = { id: 2 }; // from null: a real toggle
     await nextTick();
     setDev(undefined);
     user.value = { id: 3 };
+    count.value = 3;
     await nextTick();
-    expect(messages()).toEqual([]);
+    expect(messages()).toHaveLength(1);
     scalar.unmount();
     object.unmount();
   });

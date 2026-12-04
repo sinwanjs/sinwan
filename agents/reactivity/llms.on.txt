@@ -1,0 +1,83 @@
+# sinwan/reactivity — on
+
+> Source: src/reactivity/on.ts · Import: `sinwan/reactivity` · Types: dist/reactivity/on.d.ts
+
+## Purpose
+
+`on` makes an effect's dependencies explicit. You list the values to watch; the handler runs when one of them changes (by `Object.is`) and receives the new and previous values. Everything the handler reads is untracked, so only the listed values trigger it. It is the closest thing to a dependency array, and the way to react to a change without depending on everything you read.
+
+## API
+
+### `on(deps, fn, options?)` — public
+
+```ts
+on<T extends (() => any) | Array<() => any>, U>(
+  deps: T,
+  fn: (input: Deref<T>, prevInput: Deref<T>, prevValue?: U) => U,
+  options?: { defer?: boolean },
+): (prevValue?: U) => U | undefined
+```
+
+- `deps`: one getter (`() => count.value`) or an array of getters.
+- `fn(input, prevInput, prevValue)`: `input` is the getter's value (or an array of values for an array of getters); `prevInput` the values of the previous call (equal to `input` on the first call). `fn` runs inside `untrack`.
+- `options.defer`: skip the first call; `fn` runs only on changes.
+- Returns a function to pass to `effect(...)` (or to call yourself). Each call reads every getter (tracked), and calls `fn` only on the first call (unless deferred) or when at least one value changed.
+
+## How it works
+
+The returned function keeps the previous inputs in a closure. On each call it reads the getters (this is what the surrounding effect tracks), compares each value with `Object.is`, and returns early when nothing changed. Otherwise it calls `fn` inside `untrack`.
+
+## Examples
+
+```ts
+import { signal, effect, on, flushSync } from "sinwan/reactivity";
+
+const count = signal(0);
+const label = signal("clicks");
+const log: string[] = [];
+
+effect(
+  on(
+    () => count.value,
+    (value, previous) => {
+      // label is read untracked: changing it does not re-run this
+      log.push(`${label.value}: ${previous} -> ${value}`);
+    },
+  ),
+);
+
+label.value = "taps";
+flushSync(); // nothing: label is not a dependency
+count.value = 1;
+flushSync();
+console.log(log); // ["clicks: 0 -> 0", "taps: 0 -> 1"]
+```
+
+```ts
+import { signal, effect, on, flushSync } from "sinwan/reactivity";
+
+const a = signal(1);
+const b = signal(2);
+const sums: number[] = [];
+
+effect(on([() => a.value, () => b.value], ([x, y]) => {
+  sums.push(x + y);
+}, { defer: true }));
+
+a.value = 10;
+flushSync();
+console.log(sums); // [12]: deferred, so no call for the initial values
+```
+
+## Pitfalls
+
+- **`prevValue` is always `undefined` when used with `effect`.** `effect` calls the returned function with no argument; the third parameter only works when you call the function yourself and pass the previous result.
+- **Whatever `fn` returns becomes the effect's return value.** If `fn` returns a function, `effect` treats it as a cleanup and calls it before the next run. Return nothing unless that is what you want.
+- **Equality is per input, `Object.is`.** A getter that builds a new object or array every time (`() => [a.value]`) always counts as changed. Return primitives or stable references.
+- The getters themselves are tracked: anything they read is a dependency, so keep them to plain reads.
+- `on` alone does nothing: wrap it in `effect(...)`.
+
+## Related
+
+- reactivity/llms.effect.txt — `effect`, `untrack`, cleanups
+- reactivity/llms.computed.txt — derived values (no change detection)

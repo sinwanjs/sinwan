@@ -200,7 +200,7 @@ describe("resume — Edge cases", () => {
       null,
     );
     expect(await streamToString(stream)).toBe(
-      '<div data-sinwan-id="c0">async</div>',
+      '<!--sinwan-a--><div data-sinwan-id="c0">async</div><!--/sinwan-a-->',
     );
   });
 });

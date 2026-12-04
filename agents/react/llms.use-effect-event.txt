@@ -1,0 +1,53 @@
+# sinwan/react — use-effect-event
+
+> Source: src/react/use-effect-event.ts · Import: `sinwan/react` · Types: dist/react/use-effect-event.d.ts
+
+## Purpose
+
+`useEffectEvent(fn)` returns a function that calls the latest `fn`, for reading current values inside an effect without listing them as dependencies. In Sinwan, getters already read current values, so this matters only for shared React code.
+
+## API
+
+### `useEffectEvent<A extends any[], R>(fn: (...args: A) => R): (...args: A) => R` — public
+
+Returns a wrapper with the same `length` as `fn` that calls the most recent `fn` passed. The wrapper's identity is new on each call of the hook (do not list it in `deps`).
+
+## How it works
+
+A hook slot `{ latest }` updated on each call; the wrapper calls `slot.latest(...args)`.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useEffect, useEffectEvent, useState } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+const log: string[] = [];
+let setRoom!: (room: string) => void;
+
+function Room() {
+  const [room, set] = useState("lobby");
+  const [theme] = useState("dark");
+  setRoom = set;
+  const onConnected = useEffectEvent(() => log.push(`connected to ${room()} (${theme()})`));
+  useEffect(() => {
+    onConnected();
+  }, [room]); // theme is read without being a dependency
+  return <p>{room}</p>;
+}
+
+createRoot(document.body.appendChild(document.createElement("div"))).render(<Room />);
+await nextTick();
+setRoom("kitchen");
+await nextTick();
+console.log(log.join(" | ")); // connected to lobby (dark) | connected to kitchen (dark)
+```
+
+## Pitfalls
+
+- Not needed in native code: a plain function reading signals is never stale.
+
+## Related
+
+- react/llms.use-effect.txt

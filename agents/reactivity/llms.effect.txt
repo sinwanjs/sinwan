@@ -1,0 +1,129 @@
+# sinwan/reactivity — effect
+
+> Source: src/reactivity/effect.ts · Import: `sinwan/reactivity` · Types: dist/reactivity/effect.d.ts
+
+## Purpose
+
+The core of the reactive system: dependency tracking and effects. An effect is a function that runs once immediately, records every signal/computed it reads, and runs again whenever one of them changes. This file also holds `untrack` (read without subscribing), effect scopes (how components dispose their effects), and the `track`/`trigger` primitives that signals, computeds and the renderer build on.
+
+## API
+
+### `effect(fn: EffectFn, options?: EffectOptions): CleanupFn` — public
+
+Creates an effect, **runs `fn` synchronously once**, and returns `dispose`.
+
+- Re-runs are scheduled on the microtask queue (llms.scheduler.txt), not run inside the write.
+- If `fn` returns a function, it is the cleanup: it runs before the next run and on dispose.
+- If an effect scope is active (a component setup, for example), `dispose` is pushed onto `scope.effects`, so the effect is disposed with the scope (unmount, `Activity` hide, HMR swap). Calling `dispose` yourself is still safe (idempotent).
+- An error thrown in the first run propagates to the caller. An error in a scheduled re-run is caught and logged as `[Sinwan] Effect flush error:`; other effects keep running.
+
+### `type EffectFn = () => CleanupFn | void` — public
+### `type CleanupFn = () => void` — public
+
+### `interface EffectOptions` — public
+
+- `fixed?: boolean` — when a re-run reads exactly the same dependencies in the same order, keep the subscriptions instead of unsubscribing and resubscribing. New dependencies are still tracked. A performance option used by the renderer for template text bindings (`src/renderer/template.ts`); application code rarely needs it.
+
+### `untrack<T>(fn: () => T): T` — public
+
+Runs `fn` with no active effect, so reads inside it do not subscribe anything, and returns its result. Use it to read a value inside an effect without depending on it. Sinwan runs component setup inside `untrack`, so reads in a component body never subscribe the parent.
+
+### `interface EffectScope` — public
+
+`{ effects: CleanupFn[] }`. A component instance satisfies it structurally.
+
+### `setActiveEffectScope(scope: EffectScope | null): EffectScope | null` — public
+
+Makes `scope` the active scope and returns the previous one; restore it when done (`try/finally`). Effects created while a scope is active register their `dispose` on it. Used by the component instance, the renderer and the React `useEffect` bridge. The slot lives on `globalThis` (`Symbol.for("sinwan.effectScope")`), so duplicated bundles share it.
+
+### `getActiveEffectScope(): EffectScope | null` — public
+
+Returns the active scope, or `null`.
+
+### `class ReactiveEffect` — internal
+
+The effect object behind `effect()` and `computed()`: `run()` executes and tracks, `notify()` schedules (computed overrides it), `dispose()` stops it, `deps` holds what it is subscribed to, `fixed` enables the stable-deps fast path. Not exported from `sinwan/reactivity`.
+
+### `interface Dep` — internal
+
+Anything effects can subscribe to: `{ subscribers: ReactiveEffect[]; onEmpty?: () => void }`. Signals, computeds and `createSelector` keys are `Dep`s. `onEmpty` is called when the last subscriber leaves.
+
+### `track(dep: Dep): void` — internal
+
+Subscribes the active effect to `dep` (once per run). No-op outside an effect. Called by signal/computed getters, and by the renderer, the component instance and control-flow components that expose their own reactive state.
+
+### `trigger(dep: Dep): void` — internal
+
+Notifies every active subscriber of `dep` (scheduling them). Safe if a subscriber disposes during notification (iterates a snapshot).
+
+### `getActiveEffect(): ReactiveEffect | null` — internal
+
+The effect currently running, or `null`. Used by `createSelector` to skip tracking outside effects.
+
+## How it works
+
+1. `effect(fn)` creates a `ReactiveEffect` and calls `run()`.
+2. `run()` calls the previous cleanup, pushes itself as the active effect, and calls `fn`. Each `.value` read calls `track(dep)`, which adds the dep to this run's list and the effect to the dep's subscribers.
+3. After `fn`, dependencies that were not read this time are unsubscribed. Dependencies are dynamic: `flag.value ? a.value : b.value` subscribes to `a` or `b` depending on `flag`.
+4. A write calls `trigger(dep)` → `notify()` → the scheduler queues the effect → it re-runs in the next microtask flush, in creation order.
+5. `dispose()` runs the cleanup, unsubscribes from every dep, and removes the effect from the queue.
+
+Re-entry guard: an effect that is already on the run stack is not run again recursively.
+
+## Examples
+
+```ts
+import { signal, effect, untrack, flushSync } from "sinwan/reactivity";
+
+const user = signal("ada");
+const theme = signal("dark");
+const log: string[] = [];
+
+const dispose = effect(() => {
+  // depends on user only; theme is read without subscribing
+  log.push(`${user.value} (${untrack(() => theme.value)})`);
+  return () => log.push("cleanup");
+});
+
+theme.value = "light";
+flushSync(); // no re-run: theme is untracked
+user.value = "grace";
+flushSync(); // cleanup, then re-run
+dispose(); // cleanup again
+console.log(log); // ["ada (dark)", "cleanup", "grace (light)", "cleanup"]
+```
+
+```ts
+import { signal, effect, setActiveEffectScope } from "sinwan/reactivity";
+
+// What a component does for you: collect effects, dispose them together.
+const scope = { effects: [] as Array<() => void> };
+const previous = setActiveEffectScope(scope);
+try {
+  effect(() => {});
+  effect(() => {});
+} finally {
+  setActiveEffectScope(previous);
+}
+scope.effects.forEach((dispose) => dispose()); // "unmount"
+console.log(scope.effects.length); // 2
+```
+
+## Pitfalls
+
+- **Not `useEffect`.** No dependency array, no render cycle: dependencies are whatever `fn` reads, and the first run is synchronous (not after paint). For explicit dependencies use `on()` (llms.on.txt).
+- **Re-runs are asynchronous.** After a write, the effect has not run yet. Tests need `flushSync()` / `await nextTick()`.
+- **An effect that writes a signal it reads loops.** Each flush re-runs it up to 11 times, then stops with the effect still queued (SW208 in development); the next update runs it 11 more times, so the value keeps drifting. Before 2.6.1, a `flushSync()` or `batch()` while it was queued froze the page. Never write a signal an effect reads; derive with `computed`, or read the old value with `peek()`/`untrack`.
+- **Effects created inside an effect are not disposed when the outer one re-runs.** Each outer re-run adds another inner effect (they all stay alive unless a scope disposes them). Create inner effects outside, or dispose them in the outer effect's cleanup.
+- **Effects created outside any scope live until you call `dispose`.** At module level or in event handlers, keep and call the returned function.
+- **Reads after an `await` are not tracked**: tracking only covers the synchronous part of `fn`. Async functions passed to `effect` also return a Promise, which is not a cleanup.
+- An exception in the first run is thrown from `effect()`; later ones are only logged.
+
+## Related
+
+- reactivity/llms.scheduler.txt — the queue that runs effects
+- reactivity/llms.batch.txt — synchronous flush after several writes
+- reactivity/llms.signal.txt, reactivity/llms.computed.txt — the deps
+- component/llms.instance.txt — the component instance is the effect scope during setup
+- reactivity/llms.on.txt — explicit dependencies for effects
+- reactivity/llms.selector.txt — custom `Dep`s with `track`/`trigger`

@@ -6,6 +6,8 @@
  * queued and flushed in a microtask (like Vue's nextTick).
  */
 
+import { devWarn } from "../dev/warn.ts";
+
 export interface EffectNode {
   id: number;
   run(): void;
@@ -58,6 +60,10 @@ function extractEffects(): EffectNode[] {
 }
 
 function flush(): void {
+  // Writes made while flushing join this flush instead of queueing another
+  // microtask. A flush started by `flushSync` (or the stale microtask it
+  // leaves behind) must not chain new flushes forever.
+  flushScheduled = true;
   isFlushing = true;
 
   let effects = extractEffects();
@@ -88,6 +94,13 @@ function flush(): void {
         }
       }
     }
+  }
+
+  if (pendingEffects.size > 0 && typeof __DEV__ !== "undefined" && __DEV__) {
+    devWarn(
+      "SW208",
+      `${pendingEffects.size} effect(s) were still queued after 11 passes of one flush: an effect probably writes a signal it reads. They stay queued and run again on the next update. Derive the value with computed, or read it with peek() or untrack().`,
+    );
   }
 
   flushScheduled = false;

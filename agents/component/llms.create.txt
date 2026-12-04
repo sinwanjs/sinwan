@@ -1,0 +1,71 @@
+# sinwan/component — create
+
+> Source: src/component/create.ts · Import: `sinwan/component` · Types: dist/component/create.d.ts
+
+## Purpose
+
+`cc` defines a component. A Sinwan component is a setup function: it runs **once** per mount, creates its state, registers effects and lifecycle hooks, and returns JSX. It never runs again for a state or prop change: only the JSX bindings and effects that read a changed signal update. This is the biggest difference from React. There is no re-render, no hook order rule, no `useState`, and no memo.
+
+## API
+
+### `cc<P extends object = {}, R = SinwanNode>(fn: (props: PropsWithAutoChildren<P>) => R): SinwanComponent<P>` — public
+
+- `P`: the props type. `children` is added automatically as `SinwanNode` unless `P` declares its own `children` (for named slots, declare `children?: SinwanSlots`).
+- Returns a component function marked `_SinwanComponent = true`, with `_displayName = fn.name || "AnonymousComponent"` (used in warnings such as SW201).
+- When the component is rendered, `fn` receives a **live props** view (`createLiveProps`, llms.live-props.txt): each read of `props.x` returns the current value.
+- `fn` may be `async`; the content renders when the promise resolves (see Pitfalls).
+
+## How it works
+
+`cc` wraps `fn` as `(props) => fn(createLiveProps(props))` and tags it. The renderer, on mount:
+
+1. creates a `ComponentInstance` (llms.instance.txt) whose parent is the enclosing component;
+2. runs `fn` with that instance current and as the active effect scope, inside `untrack`. Reads in the body subscribe nobody; `effect()`s created in the body belong to the component and are disposed with it;
+3. renders the returned JSX once. The compiler turned reactive reads in that JSX (`{count.value}`, `class={x.value}`) into bindings that update the DOM directly;
+4. fires `onMounted` hooks (children first) once the DOM is in the document.
+
+The compiler adds `cc` for you around **exported**, uppercase functions with 0 or 1 parameter that return JSX (`export function App() {}` → `export const App = cc(function App() {})`). Non-exported components, and components defined inside other functions, need an explicit `cc(...)`.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { signal } from "sinwan/reactivity";
+import { mount } from "sinwan/renderer";
+
+let setups = 0;
+const Counter = cc<{ step?: number }>(({ step = 1 }) => {
+  setups++;
+  const count = signal(0); // state: created once, never reset by updates
+  return (
+    <button onclick={() => (count.value += step)}>
+      {count.value}
+    </button>
+  );
+});
+
+const root = document.body.appendChild(document.createElement("div"));
+mount(Counter, root, { step: 2 });
+const button = root.querySelector("button")!;
+button.click();
+button.click();
+await Promise.resolve(); // DOM updates run in the next microtask
+console.log(button.textContent, setups); // "4" 1: the body ran once
+```
+
+## Pitfalls
+
+- **The body is not a render function.** `const doubled = count.value * 2` in the body is computed once (compiler diagnostic SW110). Read in JSX (`{count.value * 2}`), or use `computed`. The compiler's opt-in `derivedLocals` option turns such constants into getters.
+- **No React hooks, no hook rules.** Use `signal`, `computed`, `effect` (sinwan/reactivity) and the lifecycle functions (llms.lifecycle.txt). They can be called in `if` branches or loops; it is still setup, run once.
+- **A non-exported function component without `cc` gets raw getters.** The parent passes reactive props as zero-argument functions (`value={n.value}` becomes `value={() => n.value}`). Inside `cc` the live props call them for you; in a plain function `props.value` is the function itself, so `props.value + 1` is wrong. Wrap every component in `cc` unless it is exported (auto-wrapped).
+- **Do not call a component as a function** (`Counter({ step: 2 })`): it runs without an instance, so lifecycle hooks throw and effects are never disposed. Render it with JSX.
+- **Async components:** call lifecycle hooks, `provide`/`inject` and `effect` before the first `await`. After it, no instance is current: `onMounted()` throws "called outside of component setup", and effects are not owned by the component. The content appears when the promise resolves; wrap it in `Suspense` (sinwan/control-flow) for a fallback.
+- `_displayName` comes from the function name: `cc(function Card() {...})` names warnings `<Card>`; an inline arrow is `AnonymousComponent`.
+
+## Related
+
+- component/llms.live-props.txt — what `props` is inside `cc`
+- component/llms.lifecycle.txt — `onMounted`, `onUnmounted`, …
+- component/llms.instance.txt — the instance created for each mount
+- reactivity/llms.effect.txt — effects in setup, `untrack`
+- DIAGNOSTICS.md (package root) — SW101, SW110

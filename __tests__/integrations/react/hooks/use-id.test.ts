@@ -204,7 +204,9 @@ describe("useId — SSR", () => {
     });
 
     const html = await renderToString(el(App));
-    expect(html).toMatch(/id=":s[0-9a-z]+-[0-9]+:"/);
+    // A tree position, the same on every render of the process.
+    expect(html).toContain('id=":t0.0-0:"');
+    expect(await renderToString(el(App))).toBe(html);
   });
 
   it("renderToString with identifierPrefix prefixes ids", async () => {
@@ -216,7 +218,7 @@ describe("useId — SSR", () => {
     const html = await renderToString(el(App), {
       identifierPrefix: "ssr-app-",
     });
-    expect(html).toMatch(/id="ssr-app-:s[0-9a-z]+-[0-9]+:"/);
+    expect(html).toContain('id="ssr-app-:t0.0-0:"');
   });
 
   it("SSR ids match between renderToString and client mount", async () => {
@@ -244,7 +246,7 @@ describe("useId — SSR", () => {
     // hydration the DOM already exists and useId is called during hydration
     // against the same component tree. We verify determinism by checking
     // that both produce valid ids.
-    expect(ssrId).toMatch(/^:s[0-9a-z]+-[0-9]+:$/);
+    expect(ssrId).toMatch(/^:t[0-9a-z.]+-[0-9]+:$/);
   });
 });
 

@@ -1,0 +1,65 @@
+# sinwan/react — render-to-pipeable-stream
+
+> Source: src/react/render-to-pipeable-stream.ts · Import: `sinwan/react` · Types: dist/react/render-to-pipeable-stream.d.ts
+
+## Purpose
+
+`renderToPipeableStream(<App />, options)` streams hydratable HTML into a Node.js writable (`http.ServerResponse`, Express `res`), with React's callbacks and React's usual pattern: pipe in `onShellReady`, answer an error page in `onShellError`.
+
+## API
+
+### `renderToPipeableStream(node: ReactNode, options?: RenderToPipeableStreamOptions): PipeableStream` — public
+
+- Rendering starts at once, before `pipe`.
+- `onShellReady()` — the shell has rendered (everything before the first `<Suspense>` boundary, or the whole page without one). Call `pipe(res)` here (after setting headers).
+- `onShellError(error)` then `onError(error)` — the render failed before the shell; nothing is written.
+- `pipe(destination)` — writes what is ready and the rest as it comes, then the bootstrap tags (as in react/llms.render-to-readable-stream.txt, escaped), `destination.end()`, `onAllReady()`. Calling it again does nothing.
+- `onError(error)` — an error after the shell; the destination is left open (end it yourself).
+- `abort(reason?)` — stops the render and ends the destination (no bootstrap tags, no `onAllReady`).
+- `cacheSignal()` is `null` during this render (it has no `signal` option).
+
+### `PipeableStream`, `RenderToPipeableStreamOptions`, `NodeJS_WritableStream` — public (types)
+
+In react/_types/llms._types.txt.
+
+## How it works
+
+`startShellStream` (react/_internal/llms._internal.txt) starts the render and keeps the chunks; `pipe` writes them to the destination as they come.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { renderToPipeableStream } from "sinwan/react";
+import { Writable } from "node:stream";
+
+// Stand-in for an http.ServerResponse.
+const chunks: string[] = [];
+const res = new Writable({
+  write(chunk, _encoding, done) { chunks.push(String(chunk)); done(); },
+});
+
+const { pipe } = renderToPipeableStream(<main><h1>Orders</h1></main>, {
+  bootstrapScripts: ["/client.js"],
+  onShellReady() {
+    pipe(res);
+  },
+  onShellError() {
+    // res.statusCode = 500; res.end("Something went wrong");
+  },
+  onAllReady() {
+    console.log(chunks.join("").replace(/<!--[^>]*-->/g, ""));
+    // <main><h1>Orders</h1></main><script src="/client.js" async=""></script>
+  },
+});
+```
+
+## Pitfalls
+
+- Errors after the shell leave the response open: end it in `onError` (`res.destroy(error)`).
+- Before 2.6.1 nothing rendered until `pipe()` was called, so `onShellReady() { pipe(res) }` never fired and the response hung; bootstrap tags were written unescaped.
+
+## Related
+
+- react/llms.render-to-readable-stream.txt
+- react/llms.resume.txt — `resumeToPipeableStream`

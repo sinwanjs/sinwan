@@ -202,13 +202,13 @@ Use `configureImages({ path, deviceSizes, imageSizes, quality })` when the route
 
 Type image imports once (for example in `src/env.d.ts`): `declare module "*.jpg" { const src: string; export default src; }`.
 
-With Vite, start it on Bun (`bunx --bun vite`, `bunx --bun vite build`): `vite-plugin-sinwan` 1.1 then runs the same pipeline. Vite on Node fails with an error that says so.
+With Vite, start it on Bun (`bunx --bun vite`, `bunx --bun vite build`): `vite-plugin-sinwan` 1.1 then runs the same pipeline. On Vite on Node, a static `<Img>` source fails with an error that says so; runtime sources (`src={url}`) work on any host.
 
 ## SSR and Hydration
 
 ```tsx
 // Server
-import { renderToHydratableString } from "sinwan/react";
+import { renderToHydratableString } from "sinwan/server";
 
 const html = await renderToHydratableString(App, { initial: 5 });
 ```

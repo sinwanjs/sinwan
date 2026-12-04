@@ -1,0 +1,63 @@
+# sinwan/hmr — Fast Refresh registry
+
+> Source: src/hmr/ (component-registry.ts, component-registry.prod-stub.ts) · Import: internal (`$$sinwanReplace`, `$$sinwanRefresh` from `sinwan/react`, for the bundler plugins) · Types: dist/hmr/*.d.ts
+
+## Purpose
+
+Fast Refresh in development: when you edit a component, the Bun and Vite plugins (bun-plugin-sinwan, vite-plugin-sinwan) re-evaluate its module and tell Sinwan which function replaced which; Sinwan then re-renders its roots with the new code while keeping component state. In production the registry is replaced by a stub that does nothing.
+
+## API
+
+### component-registry.ts (development)
+
+- `replaceComponent(oldFn: unknown, newFn: unknown): void` — records that `oldFn` was replaced by `newFn` (two different functions; anything else is ignored). Exported by `sinwan/react` as `$$sinwanReplace`.
+- `resolveLatestComponent<T>(fn: T): T` — follows the replacement chain to the newest version (the input when never replaced or not a function; a cycle stops after 10 000 steps). The renderer calls it for each component it creates, so a parent that still imports the old function renders the new one.
+- `registerRefreshRoot(rerender: () => void): () => void` — a root registers how to re-render itself (`createRoot`, `hydrateRoot`); returns the unregister function.
+- `rerenderRefreshRoots(): void` — re-renders every registered root (an error in one is logged as `[sinwan] Fast Refresh re-render failed:` and does not stop the others). Exported by `sinwan/react` as `$$sinwanRefresh`.
+
+### component-registry.prod-stub.ts (production)
+
+The same four functions doing nothing (`resolveLatestComponent` returns its input). Sinwan's production build redirects imports of the registry to it (`scripts/hmr-prod-plugin.ts`).
+
+## How it works
+
+A `WeakMap` from old to new function and a `Set` of root re-render callbacks. A root's re-render (react/llms.create-root.txt, `hotSwapRootInstance`) keeps the hook and signal slots of the root and of every child, by tree position, runs the new code with them, and replaces the DOM.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { $$sinwanRefresh, $$sinwanReplace, createRoot, useState } from "sinwan/react";
+
+function Counter() {
+  const [count, setCount] = useState(0);
+  return <button onClick={() => setCount(count() + 1)}>v1: {count}</button>;
+}
+// The same component after an edit (what the module exports once hot-updated).
+function CounterEdited() {
+  const [count, setCount] = useState(0);
+  return <button onClick={() => setCount(count() + 1)}>v2: {count}</button>;
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<Counter />);
+el.querySelector("button")!.click();
+await Promise.resolve();
+console.log(el.textContent); // v1: 1
+
+// What the Bun/Vite plugin's injected footer does after the edit:
+$$sinwanReplace(Counter, CounterEdited);
+$$sinwanRefresh();
+console.log(el.textContent); // development: "v2: 1" (new code, state kept) · production: "v1: 1" (no-op)
+```
+
+## Pitfalls
+
+- Only roots created with `createRoot`/`hydrateRoot` (`sinwan/react`) register for refresh; `mount`/`hydrate` roots are re-rendered by the plugins' own module reload.
+- State is kept by slot position: adding or reordering hooks or signals in the edited component mixes them up until a full reload.
+- Do not call `$$sinwanReplace`/`$$sinwanRefresh` in application code; they exist for the plugins.
+
+## Related
+
+- react/llms.create-root.txt — `hotSwapRootInstance`, the development `render` rule
+- react/llms._client.txt — the `$$sinwan…` exports

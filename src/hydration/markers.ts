@@ -32,6 +32,53 @@ export const TEXT_MARKER_OPEN = "sinwan-t:";
 /** Closing comment for reactive text slots. */
 export const TEXT_MARKER_CLOSE = "/sinwan-t";
 
+/**
+ * Comments around trusted HTML (`safeHtml`, `raw`) in hydratable output:
+ * `<!--sinwan-h--><b>html</b><!--/sinwan-h-->`, so hydration knows how many
+ * server nodes the HTML produced.
+ */
+export const TRUSTED_HTML_MARKER_OPEN = "sinwan-h";
+export const TRUSTED_HTML_MARKER_CLOSE = "/sinwan-h";
+
+/** Trusted HTML wrapped in its hydration markers. */
+export function trustedHtmlWithMarkers(html: string): string {
+  return `<!--${TRUSTED_HTML_MARKER_OPEN}-->${html}<!--${TRUSTED_HTML_MARKER_CLOSE}-->`;
+}
+
+/**
+ * Async marker: the hydratable server renderers wrap what an async component
+ * (or an awaited promise child) rendered in
+ * `<!--sinwan-a-->…<!--/sinwan-a-->`, so hydration knows which server nodes
+ * belong to it and hydrates them in place once its promise resolves.
+ */
+export const ASYNC_MARKER_OPEN = "sinwan-a";
+export const ASYNC_MARKER_CLOSE = "/sinwan-a";
+
+export function asyncWithMarkers(html: string): string {
+  return `<!--${ASYNC_MARKER_OPEN}-->${html}<!--${ASYNC_MARKER_CLOSE}-->`;
+}
+
+/**
+ * Suspended marker: a component whose setup threw a promise on the server
+ * (`lazy`, `use(promise)`) was rendered once that promise settled; its HTML
+ * is wrapped in `<!--sinwan-s:<tree position>-->…<!--/sinwan-s-->`. The
+ * position says which component the nodes belong to (a component and its
+ * first child start at the same node), so hydration keeps them while the
+ * browser waits for the same promise.
+ */
+export const SUSPENDED_MARKER_PREFIX = "sinwan-s:";
+export const SUSPENDED_MARKER_CLOSE = "/sinwan-s";
+
+/** The open marker's data for the component at tree position `idPath`. */
+export function suspendedMarkerOpen(idPath: string): string {
+  return `${SUSPENDED_MARKER_PREFIX}${idPath}`;
+}
+
+export function suspendedWithMarkers(html: string, idPath: string | undefined): string {
+  if (idPath === undefined) return html;
+  return `<!--${suspendedMarkerOpen(idPath)}-->${html}<!--${SUSPENDED_MARKER_CLOSE}-->`;
+}
+
 /** Opening comment for reactive function blocks: `sinwan-r` */
 export const FUNCTION_MARKER_OPEN = "sinwan-r";
 
@@ -207,9 +254,17 @@ export const DEFAULT_HYDRATION_ADAPTER: HydrationAdapter = {
       .replace(/<!--\/sinwan-t-->/g, "")
       .replace(/<!--sinwan-r-->/g, "")
       .replace(/<!--\/sinwan-r-->/g, "")
+      .replace(/<!--sinwan-h-->/g, "")
+      .replace(/<!--\/sinwan-h-->/g, "")
+      .replace(/<!--sinwan-a-->/g, "")
+      .replace(/<!--\/sinwan-a-->/g, "")
+      .replace(/<!--sinwan-s:[\w.]*-->/g, "")
+      .replace(/<!--\/sinwan-s-->/g, "")
       .replace(/\s+data-sinwan-activity="[^"]*"/g, "")
       .replace(/\s+data-sinwan-root="[^"]*"/g, "")
       .replace(/\s+data-sinwan-island="[^"]*"/g, "")
-      .replace(/\s+data-sinwan-island-props="[^"]*"/g, "");
+      .replace(/\s+data-sinwan-island-props="[^"]*"/g, "")
+      .replace(/\s+data-sinwan-island-path="[^"]*"/g, "")
+      .replace(/\s+data-sinwan-head="[^"]*"/g, "");
   },
 };

@@ -1,0 +1,51 @@
+# sinwan/reactivity — selector
+
+> Source: src/reactivity/selector.ts · Import: `sinwan/reactivity` · Types: dist/reactivity/selector.d.ts
+
+## Purpose
+
+`createSelector` makes "is this row the selected one?" cheap in long lists. Reading `selected.value === row.id` in every row subscribes every row to `selected`, so one change re-runs all of them. A selector gives each key its own dependency: when the selection moves, only the row that lost it and the row that gained it re-run. Same API as Solid's `createSelector`.
+
+## API
+
+### `createSelector<T>(source: () => T, equals?: (key: T, selected: T) => boolean): (key: T) => boolean` — public
+
+- `source`: a getter for the selected value (`() => selectedId.value`).
+- `equals`: how a key matches the selection; defaults to `Object.is`.
+- Returns `isSelected(key)`: `equals(key, current)`. Inside an effect it subscribes that effect to `key` only; outside an effect it just returns the boolean.
+
+## How it works
+
+`createSelector` creates one internal effect over `source`. It keeps a `Map` from key to a private `Dep`. When `source` changes, it triggers only the keys whose `equals` result flipped. A key's `Dep` is removed from the map when its last subscriber goes away (`onEmpty`).
+
+## Examples
+
+```ts
+import { signal, effect, createSelector, flushSync } from "sinwan/reactivity";
+
+const selectedId = signal(1);
+const isSelected = createSelector(() => selectedId.value);
+const runs: Record<number, number> = { 1: 0, 2: 0, 3: 0 };
+
+for (const id of [1, 2, 3]) {
+  effect(() => {
+    isSelected(id); // one row's binding, e.g. a class
+    runs[id]++;
+  });
+}
+
+selectedId.value = 2;
+flushSync();
+console.log(runs); // { 1: 2, 2: 2, 3: 1 }: row 3 did not re-run
+```
+
+## Pitfalls
+
+- **The internal effect is created with `effect()`**: inside a component setup it is disposed with the component; at module level it lives forever. Create the selector where its lifetime matches the list.
+- Keys are compared with `Object.is` in the map: use stable keys (ids), not objects rebuilt on each render.
+- Use it in the per-row bindings (`class={isSelected(row.id) ? "active" : ""}`). Reading `selectedId.value` directly in the rows brings back the "every row re-runs" cost.
+
+## Related
+
+- reactivity/llms.effect.txt — `track`, `trigger`, `Dep`, `getActiveEffect`
+- control-flow/components/for/llms.for.txt — the lists that use selectors

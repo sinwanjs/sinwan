@@ -1,0 +1,91 @@
+# sinwan/react — index
+
+> Source: src/react/index.ts · Import: `sinwan/react` · Types: dist/react/index.d.ts (re-exported by dist/react.d.ts)
+
+## Purpose
+
+`sinwan/react` lets code written against React's API (hooks, `createRoot`, `renderToString`, `lazy`, `Suspense`…) run on Sinwan, without React installed. It is a compatibility layer: **components still run once**. Hooks return getters backed by signals, and the DOM updates in place; nothing re-renders.
+
+Use it to port React code or share it between both. For new Sinwan code, prefer the native APIs (`signal`, `computed`, `effect`, `mount`, `renderShell`, llms.txt "Start here"); they say what actually happens.
+
+## API
+
+`index.ts` re-exports five barrels; each lists its exports:
+
+| Barrel | Contents | Doc |
+| --- | --- | --- |
+| `_client.ts` | hooks, `createRoot`/`hydrateRoot`, `Suspense`, `Activity`, `ViewTransition`, `Profiler`, `StrictMode`, portals, resource hints, `act`, hook types | llms._client.txt |
+| `_server.ts` | `renderToString`, `renderToStaticMarkup`, `renderToReadableStream`, `renderToPipeableStream`, `resume*`, `renderShell`/`streamShell`, `island` | llms._server.txt |
+| `_shared.ts` | `Fragment`, `createContext`, `memo`, `lazy`, `forwardRef`, `Children`, `use`, `cache`, `cacheSignal`, transition types, `captureOwnerStack`, core types | llms._shared.txt |
+| `_static.ts` | `prerender`, `prerenderToNodeStream`, `resumeAndPrerender*` | llms._static.txt |
+| `_type.ts` | every React-compatible type (`ReactNode`, `FC`, `Context`…) | llms._type.txt, _types/llms._types.txt |
+
+## How it works
+
+The rules that differ from React:
+
+- **The component body runs once.** It is setup. Hooks are called once per component; `useMemo` computes once (llms.use-memo.txt); a `const` derived from state in the body never updates.
+- **State hooks return getters**, and their types say so (`StateGetter<T>`). `const [count, setCount] = useState(0)`: `count` is a function. Call it in code (`count()`), pass it whole in JSX (`{count}`) or write the call in JSX (`{count() * 2}`, made reactive by the compiler), and pass `count` (not `count()`) in dependency lists. The same goes for `useReducer`, `useOptimistic`, `useTransition`'s `isPending`, `useActionState`'s state and pending flag, `useDeferredValue`, `useSyncExternalStore` and `useFormStatus`'s fields: `isPending() ? "…" : "Save"`.
+- **Dependency lists track getters only.** `useEffect(fn, [count])` re-runs when `count` changes; `[props.id]` or `[count()]` are values read once.
+- **No stale closures.** A handler that reads `count()` always gets the current value.
+- **Context values are read once**: provide a signal for changing data (llms.use-context.txt).
+- **`render` once**: `createRoot(el).render(<App />)` mounts; later state changes update the DOM by themselves.
+- **Server renderers return promises** (`await renderToString(…)`) and await async components, `lazy`, `use(promise)` and `useFetch`.
+- **Actions**: `startTransition`, `useActionState` and form actions run as actions; `useOptimistic` keeps its optimistic value until they have finished.
+- JSX follows Sinwan's rules (jsx/llms.jsx-runtime.txt): `class` or `className`, `onClick` or `onclick`, `style` objects with `px` numbers, `htmlFor`.
+
+## Examples
+
+```tsx
+// any environment with a DOM
+import { createRoot, useEffect, useRef, useState } from "sinwan/react";
+import { nextTick } from "sinwan/reactivity";
+
+function TodoApp() {
+  const [todos, setTodos] = useState<string[]>([]);
+  const [draft, setDraft] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    document.title = `${todos().length} todos`;
+  }, [todos]);
+
+  const add = () => {
+    if (!draft().trim()) return;
+    setTodos([...todos(), draft()]);
+    setDraft("");
+    input.current?.focus();
+  };
+
+  return (
+    <section>
+      <input ref={input} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} />
+      <button onClick={add}>Add</button>
+      <ul>{todos().map((todo) => <li>{todo}</li>)}</ul>
+    </section>
+  );
+}
+
+const el = document.body.appendChild(document.createElement("div"));
+createRoot(el).render(<TodoApp />);
+const input = el.querySelector("input")!;
+input.value = "Buy tea";
+input.dispatchEvent(new Event("input", { bubbles: true }));
+el.querySelector("button")!.click();
+await nextTick();
+await nextTick();
+console.log(el.querySelectorAll("li").length, JSON.stringify(input.value), document.title); // 1 "" 1 todos
+```
+
+## Pitfalls
+
+- **Do not port code line by line expecting re-renders**: anything computed in the body from state is a snapshot. Move it into JSX, `computed`, or an effect with getter dependencies.
+- **Hooks inside JSX** (`id={useId()}`) run during setup (sinwan-compiler 1.5.1), but a `const` is clearer and needed to use the value twice.
+- **Per-request server state** (`cache`, `cacheSignal`) is read while a component sets up: call them in the body, before the first `await`.
+- Before 2.6.1 (and sinwan-compiler 1.5.1) several of these APIs behaved differently: each doc's Pitfalls ends with a "Before 2.6.1" note.
+
+## Related
+
+- llms.txt (package root) — how Sinwan works, and the index of every doc
+- react/llms._client.txt, react/llms._server.txt, react/llms._shared.txt, react/llms._static.txt, react/llms._type.txt
+- reactivity/llms.signal.txt — the native state

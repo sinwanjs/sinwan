@@ -1,0 +1,46 @@
+# sinwan/react — render-to-static-markup
+
+> Source: src/react/render-to-static-markup.ts · Import: `sinwan/react` · Types: dist/react/render-to-static-markup.d.ts
+
+## Purpose
+
+`renderToStaticMarkup(<Email />)` renders HTML without hydration markers, for output that is never hydrated: emails, RSS, static pages, PDFs. Returns a promise.
+
+## API
+
+### `renderToStaticMarkup(node: ReactNode, options?: { identifierPrefix?: string }): Promise<string>` — public
+
+The same render as `renderToString`, then the markers are removed (`stripMarkers`, hydration/llms.markers.txt).
+
+## How it works
+
+`renderNodeToHydratableString` followed by `DEFAULT_HYDRATION_ADAPTER.stripMarkers(html)`.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { renderToStaticMarkup } from "sinwan/react";
+
+function OrderEmail(props: { name: string; items: string[] }) {
+  return (
+    <table>
+      <caption>Thanks {props.name}!</caption>
+      {props.items.map((item) => <tr><td>{item}</td></tr>)}
+    </table>
+  );
+}
+
+console.log(await renderToStaticMarkup(<OrderEmail name="Ada" items={["Tea", "Cups"]} />));
+// <table><caption>Thanks Ada!</caption><tr><td>Tea</td></tr><tr><td>Cups</td></tr></table>
+```
+
+## Pitfalls
+
+- The output cannot be hydrated; use `renderToString` for pages that become interactive.
+- `useId` still produces tree-position ids (`:t0.0-0:`).
+
+## Related
+
+- react/llms.render-to-string.txt
+- server/llms.renderer.txt — `renderToString` from `sinwan/server` (static, no markers)

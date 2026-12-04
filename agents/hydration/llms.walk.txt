@@ -1,0 +1,106 @@
+# sinwan/hydration — walk
+
+> Source: src/hydration/walk.ts · Import: internal (only the `HydrationCursor` type is exported by `sinwan/hydration`) · Types: dist/hydration/walk.d.ts
+
+## Purpose
+
+The hydration walker: it goes through what the components return and the server DOM side by side, adopts the existing nodes, and binds reactivity, events and refs to them. `hydrate` (llms.hydrate.txt) calls it for the root; control-flow components call it for their content. Read this to understand what is kept, what is rendered again, and why.
+
+## API
+
+### `interface HydrationCursor` — public type
+
+`{ parent: Node; current: Node | null; adapter: HydrationAdapter }`: the parent being walked, the next server node to claim (`null` when none is left), and the marker parser.
+
+### `advance(cursor): Node | null` — internal
+
+Returns `cursor.current` and moves the cursor to its next sibling.
+
+### `hydrateNode(node: SinwanNode, cursor): MountedNode` — internal
+
+Hydrates any node at the cursor:
+
+- string / number: claims the server text node; when the HTML parser merged it with the next text, the node is split so each part gets its own text node.
+- `null` / booleans: an empty text node inserted at the cursor (the server wrote nothing for them, so no server node is claimed).
+- `safeHtml()` string: claims the nodes between `<!--sinwan-h-->` and `<!--/sinwan-h-->` (one node with HTML from an older server).
+- signal / computed / state getter: `<!--sinwan-t:N-->text<!--/sinwan-t-->` → an effect updates that text node.
+- zero-argument getter: a reactive block (text, or any content between `sinwan-r` markers) that re-renders when its dependencies change.
+- array: each item in turn.
+- compiled template (server template result, what compiled JSX returns while hydrating, or a deferred template never built, what an async component returns after `hydrate()`): **matched in place** (How it works).
+- element: `hydrateElement`.
+- promise (an async component's result, an awaited child): **async content** (How it works).
+
+### `hydrateElement(element: SinwanElement, cursor): MountedNode` — internal
+
+Fragments hydrate their children; control-flow elements go to their component's hydrate function (control-flow docs); `ErrorBoundary` is called directly, as on the server; components run their setup once, untracked, under a new instance that owns the effects it creates (as with `mount`; `setupAndHydrate`) (errors: nearest `ErrorBoundary`, else `onError`, else logged and the node left static), and hydrate their result; islands hydrate their wrapper and component (`islandWrapperElement`, component/llms.island.txt); head elements (`<title>`, `<meta>`, stylesheets… marked by their enhancer) that are not at the cursor are taken from `document.head` (the copy the server moved there, marked `data-sinwan-head`), or rendered by the client when there is none; intrinsic elements claim the next element node, remove `data-sinwan-id` / `data-sinwan-ev`, bind reactive attributes (static ones are trusted as is), events and `ref`, then hydrate their children.
+
+### `setupAndHydrate(instance, component, props, cursor): { child, prevScope }` — internal
+
+Runs a component's setup (with `instance` current) and hydrates its result at the cursor; used for every component and for the `hydrate()` root. A setup that suspends (throws a promise: `lazy`, `use(promise)`) gets a promise of its setup run again once that settles (component/llms.suspend.txt). When the cursor is at this component's suspended marker (`<!--sinwan-s:<its tree position>-->`, hydration/llms.markers.txt), the server nodes are kept and hydrated in place when the promise settles, even inside a `<Suspense>`; if the browser does not suspend, the result is hydrated at once and the markers are stepped over. Without a marker, a suspending setup goes to an active Suspense boundary, else its nodes stay static (like an async component without markers, SW212).
+
+### `hydrateContent(content: unknown, cursor): MountedNode` — internal
+
+`hydrateNode` for control-flow content: `null`/booleans become an empty fragment, arrays a fragment.
+
+### `makeReactiveBlock(initialMounted, getContent, getCompareValue?): MountedNode` — internal
+
+Wraps hydrated content in anchor comments (`Sinwan-hyd-b`) and an effect: the first run keeps the hydrated nodes; later runs (when `getCompareValue()`, or what `getContent` reads, changes) render `getContent()` with the client renderer between the anchors. Used by `Show`, `Match`, `Dynamic` and others.
+
+### `createHydrationReactiveBlock(startAnchor, endAnchor, children): { block, attachDispose }` — internal
+
+Creates the `reactive-block` mounted node for such anchors; `attachDispose` sets the function its `dispose()` calls.
+
+## How it works
+
+**Compiled templates are hydrated in place** (2.6.1). The template's HTML is parsed once (cached per definition) and walked next to the server DOM: each template element must match a server element with the same tag; static text must match the server text (a longer merged text node is split); each slot is bound to the server node it lands on (attribute effects, events, refs, `innerHTML` content, reactive text, child content hydrated recursively). The server's nodes are kept, so focus, scroll position, selections and third-party changes survive.
+
+**Mismatch fallback**: if a template node does not match (another tag, missing node, different text), the bindings made so far are disposed, the cursor goes back, and the template is rendered on the client and swapped for the server nodes it covers. Development warns SW210 ("Hydration mismatch in <Component>: … (expected <b>, found i)"); in every build, the root's `onRecoverableError` (`hydrateRoot`, react/llms.hydrate-root.txt) is called.
+
+**Async content**: the server wrapped an async component's output in `<!--sinwan-a-->…<!--/sinwan-a-->`. The walker keeps those comments as the anchors of an `async` mounted node, skips past the close marker, and marks the component as pending (its `onMounted`/`onHydrated` wait). When the promise resolves, the result is hydrated in place between the anchors (hydration mode on, the component as owner), then the hooks run. A rejection goes to the nearest `ErrorBoundary` or `onError`. Inside `Suspense` this happens the same way: the fallback is never shown during hydration. Without the markers (HTML from elsewhere), a `Suspense` boundary handles the promise as before; outside one the part stays static (SW212 in development).
+
+On the jsx path (elements built with `jsx()`, or trees the compiler could not hoist, for example with a spread on the root element) there is no tag check: the next element node is adopted whatever its tag; when no element is left, that element is not rendered.
+
+## Examples
+
+```tsx
+// client.tsx — the browser
+import { cc } from "sinwan/component";
+import { hydrate } from "sinwan/hydration";
+import { signal, nextTick } from "sinwan/reactivity";
+
+const name = signal("Ada");
+const Greeting = cc(() => <p class="greet">Hello <b>{name.value}</b>!</p>);
+
+const container = document.body.appendChild(document.createElement("div"));
+// Server HTML from renderToHydratableString(Greeting):
+container.innerHTML = '<p class="greet">Hello <b><!--sinwan-t:0-->Ada<!--/sinwan-t--></b>!</p>';
+const p = container.querySelector("p");
+const app = hydrate(Greeting, container);
+name.value = "Grace";
+await nextTick();
+console.log(container.querySelector("p") === p, container.textContent); // true "Hello Grace!"
+app.unmount();
+
+// Server HTML that does not match the template (<i> instead of <b>):
+container.innerHTML = '<p class="greet">Hello <i>Ada</i>!</p>';
+const stale = container.querySelector("p");
+const again = hydrate(Greeting, container);
+// development: [Sinwan] SW210: Hydration mismatch in <AnonymousComponent>: … (expected <b>, found i) …
+console.log(container.querySelector("p") === stale, container.innerHTML.includes("<b>")); // false true
+again.unmount();
+```
+
+## Pitfalls
+
+- **A mismatch costs the server nodes of the whole template**, not just the differing node: keep server and client rendering identical (no `Date.now()`, random values, `typeof window` checks or browser-only data while rendering).
+- **Attributes are not compared.** In compiled templates, dynamic attributes are written again with the client's value while hydrating; static ones (written in the template) keep the server value. On the jsx path only reactive attributes are written.
+- **Keep the async markers** (and all comments) in the HTML: without `<!--sinwan-a-->`, an async component's server nodes stay static.
+- Before 2.6.1 only templates whose slots were all reactive text were kept; any other compiled template was rendered again and swapped in. `null`/`false` children claimed the next server node (shifting the rest), and a missing element warned in production. Async components and islands stayed static (or, in `Suspense`, were rendered again with a false SW210), and effects created in component bodies kept running after `unmount()`. A component that suspended (`lazy`, `use(promise)`) could not be hydrated (the server render failed), and hydration needed `Text`/`Comment` globals (now node types are checked). A signal read in a component body was tracked by the surrounding block, so changing it rendered the block again (never with `mount`).
+
+## Related
+
+- hydration/llms.hydrate.txt — the entry point
+- hydration/llms.markers.txt — the markers the walker reads
+- renderer/llms.template.txt — compiled templates on the client
+- control-flow/llms.index.txt — hydration of each control-flow component
+- DIAGNOSTICS.md (package root) — SW210
