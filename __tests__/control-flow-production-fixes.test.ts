@@ -35,8 +35,10 @@ import { nextTick, signal } from "../src/reactivity/index.ts";
 import { mount } from "../src/renderer/mount.ts";
 import { renderToHydratableString } from "../src/server/hydration-markers.ts";
 import { renderToString } from "../src/server/renderer.ts";
+import { setGlobals } from "./support/globals.ts";
 
 let container: HTMLElement;
+let restoreGlobals: () => void = () => {};
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -53,7 +55,7 @@ function texts(selector: string): string[] {
 
 beforeEach(() => {
   const window = new Window({ url: "http://localhost" });
-  Object.assign(globalThis, {
+  restoreGlobals = setGlobals({
     window,
     document: window.document,
     Element: window.Element,
@@ -73,6 +75,7 @@ beforeEach(() => {
 afterEach(() => {
   container.remove();
   setDev(undefined);
+  restoreGlobals();
 });
 
 describe("1. Suspense caches async results per instance", () => {

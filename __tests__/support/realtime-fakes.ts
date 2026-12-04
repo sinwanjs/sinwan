@@ -9,8 +9,44 @@ import type { RTCSignal } from "../../src/hook/use-web-rtc.ts";
  * use-fetch.test.ts.
  */
 
-// Captured at load with EventTarget, so they match even if a test swaps globalThis.Event.
-const NativeEvent = globalThis.Event;
+/** A listener of the fakes: a function or an object with `handleEvent`, as the DOM allows. */
+export type FakeListener = ((event: { type: string }) => void) | { handleEvent(event: { type: string }): void };
+
+/**
+ * A minimal event target for the fakes (`addEventListener` with `once`, `removeEventListener`,
+ * `dispatchEvent`). It does not extend the global `EventTarget` nor build events from the global
+ * `Event`: other test files swap those for happy-dom's, and a native `EventTarget` then rejects a
+ * happy-dom `Event` depending on which file loaded first.
+ */
+export class FakeEventTarget {
+  readonly #listeners = new Map<string, { listener: FakeListener; once: boolean }[]>();
+
+  addEventListener(type: string, listener: FakeListener | null, options?: boolean | { once?: boolean }) {
+    if (!listener) return;
+    const entries = this.#listeners.get(type) ?? [];
+    if (entries.some((entry) => entry.listener === listener)) return;
+    entries.push({ listener, once: typeof options === "object" && options.once === true });
+    this.#listeners.set(type, entries);
+  }
+
+  removeEventListener(type: string, listener: FakeListener | null) {
+    const entries = this.#listeners.get(type);
+    if (!entries || !listener) return;
+    this.#listeners.set(
+      type,
+      entries.filter((entry) => entry.listener !== listener),
+    );
+  }
+
+  dispatchEvent(event: { type: string }): boolean {
+    for (const entry of [...(this.#listeners.get(event.type) ?? [])]) {
+      if (entry.once) this.removeEventListener(event.type, entry.listener);
+      if (typeof entry.listener === "function") entry.listener(event);
+      else entry.listener.handleEvent(event);
+    }
+    return true;
+  }
+}
 
 // ─── WebSocket ─────────────────────────────────────────────
 
@@ -74,7 +110,7 @@ export function asWebSocket(ctor: typeof FakeWebSocket): typeof WebSocket {
 
 let trackIds = 0;
 
-export class FakeTrack extends EventTarget {
+export class FakeTrack extends FakeEventTarget {
   readonly id = `track-${++trackIds}`;
   enabled = true;
   stopped = false;
@@ -86,7 +122,7 @@ export class FakeTrack extends EventTarget {
   }
   end() {
     this.stopped = true;
-    this.dispatchEvent(new NativeEvent("ended"));
+    this.dispatchEvent({ type: "ended" });
   }
 }
 
@@ -121,7 +157,7 @@ export function streamOf(...kinds: ("audio" | "video")[]): FakeStream {
   return new FakeStream(kinds.map((kind) => new FakeTrack(kind)));
 }
 
-export class FakeMediaDevices extends EventTarget {
+export class FakeMediaDevices extends FakeEventTarget {
   userMediaCalls: MediaStreamConstraints[] = [];
   displayCalls: unknown[] = [];
   /** Next getUserMedia rejects with this. */
@@ -158,10 +194,10 @@ export class FakeMediaDevices extends EventTarget {
   }
 
   emit(type: string) {
-    this.dispatchEvent(new NativeEvent(type));
+    this.dispatchEvent({ type });
   }
 
-  override removeEventListener(type: string, listener: EventListenerOrEventListenerObject | null) {
+  override removeEventListener(type: string, listener: FakeListener | null) {
     this.removed.push(type);
     super.removeEventListener(type, listener);
   }
@@ -225,7 +261,7 @@ export function asMediaRecorder(ctor: typeof FakeMediaRecorder): typeof MediaRec
 const registry = new Map<string, FakePeerConnection>();
 let peerIds = 0;
 
-export class FakeDataChannel extends EventTarget {
+export class FakeDataChannel extends FakeEventTarget {
   readyState: RTCDataChannelState = "connecting";
   binaryType: BinaryType = "blob";
   bufferedAmount = 0;
@@ -257,11 +293,11 @@ export class FakeDataChannel extends EventTarget {
     if (this.readyState === "closed") return;
     this.readyState = "closed";
     this.onclose?.();
-    this.dispatchEvent(new NativeEvent("close"));
+    this.dispatchEvent({ type: "close" });
   }
   drain() {
     this.bufferedAmount = 0;
-    this.dispatchEvent(new NativeEvent("bufferedamountlow"));
+    this.dispatchEvent({ type: "bufferedamountlow" });
   }
 }
 
