@@ -2,6 +2,14 @@
 
 All notable changes to **Sinwan** are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/) and Sinwan adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.7.2] — SVG Attributes Without DOM Properties
+
+Types only; no runtime change.
+
+### Fixed
+
+- **SVG attributes with no DOM property of the same name did not type-check**: `<marker orient="auto">`, `<svg xmlns="…">`, the animation attributes of `<animate>`, `<animateTransform>` and `<animateMotion>` (`attributeName`, `from`, `to`, `by`, `dur`, `begin`, `end`, `values`, `keyTimes`, `keySplines`, `keyPoints`, `calcMode`, `repeatCount`, `repeatDur`, `restart`, `attributeType`, `type`, `path`, `rotate`) and the filter inputs (`in`, `in2`, `stdDeviation`). The JSX types derive most props from the DOM element's properties, and these exist only as attributes (`SVGMarkerElement` has `orientType`/`orientAngle`, filters have `in1`/`stdDeviationX`). The renderer already wrote them with `setAttribute`; only TypeScript rejected them. They are now in `SVGAttributes`.
+
 ## [2.7.1] — Agent Docs for sinwan-compiler 2.0
 
 Docs only; no runtime change.

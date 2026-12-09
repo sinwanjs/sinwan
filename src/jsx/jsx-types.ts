@@ -913,6 +913,31 @@ interface SVGAttributes extends AriaAttributes {
   externalResourcesRequired?: Booleanish | undefined;
   focusable?: Booleanish | "auto" | undefined;
   preserveAlpha?: Booleanish | undefined;
+  xmlns?: string | undefined;
+  "xmlns:xlink"?: string | undefined;
+  orient?: SVGLength | undefined;
+  attributeName?: string | undefined;
+  attributeType?: "CSS" | "XML" | "auto" | undefined;
+  begin?: string | undefined;
+  end?: string | undefined;
+  dur?: string | undefined;
+  from?: SVGLength | undefined;
+  to?: SVGLength | undefined;
+  by?: SVGLength | undefined;
+  values?: string | undefined;
+  keyTimes?: string | undefined;
+  keySplines?: string | undefined;
+  keyPoints?: string | undefined;
+  calcMode?: "discrete" | "linear" | "paced" | "spline" | undefined;
+  repeatCount?: SVGLength | undefined;
+  repeatDur?: string | undefined;
+  restart?: "always" | "whenNotActive" | "never" | undefined;
+  type?: string | undefined;
+  path?: string | undefined;
+  rotate?: SVGLength | undefined;
+  in?: string | undefined;
+  in2?: string | undefined;
+  stdDeviation?: SVGLength | undefined;
   // Presentation attributes
   "alignment-baseline"?:
     | "auto"

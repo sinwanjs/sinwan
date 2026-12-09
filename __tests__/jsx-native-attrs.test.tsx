@@ -135,6 +135,28 @@ describe("SinwanIntrinsicElements native attribute typing", () => {
     );
   });
 
+  it("exposes SVG attributes that have no DOM property of the same name", () => {
+    assertAttr<SinwanSVGElements["marker"], "orient", "auto-start-reverse">("orient", "auto-start-reverse");
+    assertAttr<SinwanSVGElements["marker"], "orient", 45>("orient", 45);
+    assertAttr<SinwanSVGElements["svg"], "xmlns", "http://www.w3.org/2000/svg">("xmlns", "http://www.w3.org/2000/svg");
+    assertAttr<SinwanSVGElements["animate"], "attributeName", "opacity">("attributeName", "opacity");
+    assertAttr<SinwanSVGElements["animate"], "dur", "1s">("dur", "1s");
+    assertAttr<SinwanSVGElements["animate"], "repeatCount", "indefinite">("repeatCount", "indefinite");
+    assertAttr<SinwanSVGElements["animate"], "repeatCount", 3>("repeatCount", 3);
+    assertAttr<SinwanSVGElements["animate"], "values", "0;1;0">("values", "0;1;0");
+    assertAttr<SinwanSVGElements["animate"], "keyTimes", "0;0.5;1">("keyTimes", "0;0.5;1");
+    assertAttr<SinwanSVGElements["animate"], "calcMode", "spline">("calcMode", "spline");
+    assertAttr<SinwanSVGElements["animate"], "begin", "click">("begin", "click");
+    assertAttr<SinwanSVGElements["animate"], "from", "0">("from", "0");
+    assertAttr<SinwanSVGElements["animate"], "to", "1">("to", "1");
+    assertAttr<SinwanSVGElements["animateTransform"], "type", "rotate">("type", "rotate");
+    assertAttr<SinwanSVGElements["animateMotion"], "path", "M0 0 L10 10">("path", "M0 0 L10 10");
+    assertAttr<SinwanSVGElements["animateMotion"], "rotate", "auto">("rotate", "auto");
+    assertAttr<SinwanSVGElements["feGaussianBlur"], "in", "SourceGraphic">("in", "SourceGraphic");
+    assertAttr<SinwanSVGElements["feGaussianBlur"], "stdDeviation", 2>("stdDeviation", 2);
+    assertAttr<SinwanSVGElements["feComposite"], "in2", "blur">("in2", "blur");
+  });
+
   it("exposes SVG-specific attributes on <svg> children", () => {
     assertAttr<SinwanSVGElements["path"], "d", "M0 0 L10 10Z">(
       "d",

@@ -18,7 +18,7 @@ One entry per tag (`div`, `input`, `form`, … and `svg`, `path`, `circle`, …)
 - `children?: JSXChildren` (`SinwanNode | SinwanSlots`); `class` and its alias `className`: `Reactive<ClassValue>` (a string, or arrays/objects of names, clsx-style: `["btn", { active: on }]`); `style?: Reactive<object | string>` (`csstype` properties with numbers allowed, plus `--custom` properties); `dangerouslySetInnerHTML?: Reactive<{ __html: string }>` (and the DOM's `innerHTML`); `ref?: (el) => void | { current }`; `key?: string | number` (accepted, ignored); `` [`data-${string}`]?: Reactive<string | number | boolean> ``. `label` and `output` also accept `for` (the DOM's `htmlFor`).
 - Enhanced tags get the props their enhancer handles (llms.enhanced-elements.txt): `form.action` and `input`/`button.formAction` accept a function `(formData) => void | Promise<void>`; `input.defaultValue`/`defaultChecked`; `select.defaultValue: string | string[]`; `textarea.defaultValue`; `progress.value: Reactive<number | null>`; `link.precedence`, `style.precedence`/`href`; `title.children`: text parts (strings, numbers, reactive values; no elements); `option.selected?: never` (use the select's `value`).
 
-SVG tags use SVG attribute names, kebab-case where SVG has them: `viewBox`, `d`, `fill`, `stroke-width`.
+SVG tags use SVG attribute names, kebab-case where SVG has them: `viewBox`, `d`, `fill`, `stroke-width`. Attributes with no DOM property of the same name are listed by hand: presentation attributes, `xmlns`, `orient` on `<marker>`, the animation attributes (`attributeName`, `from`, `to`, `by`, `dur`, `begin`, `end`, `values`, `keyTimes`, `keySplines`, `keyPoints`, `calcMode`, `repeatCount`, `repeatDur`, `restart`, `type`, `path`, `rotate`) and the filter inputs (`in`, `in2`, `stdDeviation`).
 
 ### `type SinwanCustomElementProps` — public (type)
 
@@ -72,6 +72,7 @@ console.log(root.querySelector("p")!.textContent, root.querySelector("p")!.class
 
 ## Pitfalls
 
+- Before 2.7.2, `orient` on `<marker>`, `xmlns`, the animation attributes and `in`/`in2`/`stdDeviation` did not type-check (the renderer always wrote them); a `ref` that called `setAttribute` was the workaround.
 - **camelCase SVG attributes do not work** (`strokeWidth` is written as a `strokeWidth` attribute, which SVG ignores) and do not type-check: write `stroke-width`.
 - **`value` on inputs is a string**: `value={count}` with a number signal does not type-check; pass `() => String(count.value)`.
 - **`onDoubleClick` is rejected** (and would never fire): the DOM event is `dblclick`, so write `ondblclick`.
