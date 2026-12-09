@@ -50,18 +50,19 @@ const log: string[] = [];
 const count = signal(0);
 
 const Child = cc<{ value: number; label?: string }>(({ value, label = "n" }) => {
-  const snapshot = value; // a copy taken once, at setup
+  const double = value * 2;
+  /* sinwan-snapshot */ const first = value;
   effect(() => {
     log.push(`effect ${value}`); // tracks the parent's signal
   });
-  return <b>{label}={value} first={snapshot}</b>;
+  return <b>{label}={value} double={double} first={first}</b>;
 });
 
 const root = document.body.appendChild(document.createElement("div"));
 mount(cc(() => <Child value={count.value} />), root);
 count.value = 5;
 await nextTick();
-console.log(root.textContent, log); // "n=5 first=0" ["effect 0", "effect 5"]
+console.log(root.textContent, log); // "n=5 double=10 first=0" ["effect 0", "effect 5"]
 ```
 
 ```tsx
@@ -90,7 +91,7 @@ console.log(pressed, root.querySelector("button")!.hasAttribute("disabled")); //
 
 ## Pitfalls
 
-- **Copying a prop into a local is a snapshot** (`const v = props.value`, or `const snapshot = value` above). Read the prop where it is used, or derive with `computed(() => props.value * 2)`.
+- **A local derived from a prop is live only through the compiler.** With sinwan-compiler 2.x, `const v = props.value` or `const double = value * 2` becomes a getter. With `derivedLocals: false`, or when the value goes through your own function (`const v = format(props.value)`, SW110), it is read once: read the prop where it is used, derive with `computed(() => props.value * 2)`, or mark a pure helper `/** @sinwan-pure */`. Mark an intended one-time read with `/* sinwan-snapshot */` (`first` above).
 - **A zero-argument function prop is read as a getter.** `<Dialog close={() => setOpen(false)} />` delivers the call's result, not the function. Name callbacks `onX` (`onClose`), or give them a parameter. The compiler reports the inline form (SW101).
 - **Do not pass a Signal object to mean "reactive value".** Pass the read: `value={count.value}`. A Signal object prop is not unwrapped; the child gets the Signal and must read `.value` itself.
 - **`typeof props.x === "function"` cannot detect a getter** (it is already called). Use `getRawProps(props).x` when you really need the raw value.

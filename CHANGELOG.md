@@ -2,6 +2,15 @@
 
 All notable changes to **Sinwan** are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/) and Sinwan adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.7.1] — Agent Docs for sinwan-compiler 2.0
+
+Docs only; no runtime change.
+
+### Fixed
+
+- **`agents/llms.txt` "Start here" said a body-level `const` reading reactive state is a snapshot.** With sinwan-compiler 2.x (and bun-plugin-sinwan / vite-plugin-sinwan 2.x), derived locals are on by default: `const total = price.value * qty.value` and `const v = props.x` become getters and stay live. The rules now say which locals stay live, which are read once (a call to your own function, SW110; a setup `if`), and how to mark an intended one-time read (`/* sinwan-snapshot */`).
+- **`agents/component/llms.live-props.txt`**: the first example printed `first=0` for `const snapshot = value`, which compiler 2.x makes live (it printed `first=5`). It now shows a live `const double = value * 2` and a `/* sinwan-snapshot */` read, with the output it really prints (`n=5 double=10 first=0`). The pitfall on copying props is updated the same way.
+
 ## [2.7.0] — Computeds Owned by Their Component
 
 ### Changed
