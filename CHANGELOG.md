@@ -2,6 +2,13 @@
 
 All notable changes to **Sinwan** are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/) and Sinwan adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.7.0] — Computeds Owned by Their Component
+
+### Changed
+
+- **A `computed` created in a component setup is now disposed when the component unmounts**, like an `effect` created there. Before, a computed had no dispose and was never registered on the component's effect scope, so one reading a long-lived signal (a module-level store) stayed subscribed after unmount: a component mounted over and over (a route page, list rows) kept every copy alive and marked dirty on each change. Now its internal effect unsubscribes from its sources with the component, and the computed keeps returning its last value. Computeds created at module level, or outside a setup, are unchanged. If a computed created in a setup is kept elsewhere and must keep updating after the component unmounts, create it at module level instead. sinwan-compiler 2.0.0 emits such computeds for derived locals that use well-known reads (`const total = items.value.reduce(…)`).
+- **`DIAGNOSTICS.md`: SW110** now describes sinwan-compiler 2.0.0, where derived locals are on by default and SW110 also reports a `const` used in JSX whose initializer cannot be re-run.
+
 ## [2.6.2] — Reactive Children and Signals That Become Elements
 
 ### Fixed

@@ -34,7 +34,7 @@ Runs `fn` with no active effect, so reads inside it do not subscribe anything, a
 
 ### `setActiveEffectScope(scope: EffectScope | null): EffectScope | null` — public
 
-Makes `scope` the active scope and returns the previous one; restore it when done (`try/finally`). Effects created while a scope is active register their `dispose` on it. Used by the component instance, the renderer and the React `useEffect` bridge. The slot lives on `globalThis` (`Symbol.for("sinwan.effectScope")`), so duplicated bundles share it.
+Makes `scope` the active scope and returns the previous one; restore it when done (`try/finally`). Effects and computeds created while a scope is active register their `dispose` on it. Used by the component instance, the renderer and the React `useEffect` bridge. The slot lives on `globalThis` (`Symbol.for("sinwan.effectScope")`), so duplicated bundles share it.
 
 ### `getActiveEffectScope(): EffectScope | null` — public
 

@@ -28,7 +28,7 @@ True for objects created by `computed()` (`Symbol.for("Sinwan:computed")` brand)
 - When a dependency changes, the internal effect is **not scheduled**. Its `notify` is overridden: it marks the computed dirty (once) and calls `trigger` on the computed, so effects that read the computed are scheduled. Those effects then read `.value`, which recomputes.
 - Several dependency writes before a read cause one recomputation.
 - There is no equality check on the result: when a dependency changes, every subscriber of the computed re-runs, even if the getter returns the same value as before.
-- A computed has no `dispose`. Its internal effect stays subscribed to its dependencies for as long as those dependencies are alive.
+- A computed has no `dispose` method. Created while an effect scope is active (a component setup), its internal effect registers on that scope like an `effect`: when the component unmounts it unsubscribes from its dependencies, and the computed keeps returning its last value. Created elsewhere (module level, inside a later effect run), it stays subscribed for as long as its dependencies are alive.
 
 ## Examples
 
@@ -69,7 +69,8 @@ console.log(effectRuns); // 2: ...but the effect re-ran anyway (no result equali
 
 - **Not lazy at creation.** The getter runs inside `computed()`. Do not put expensive work or side effects in it expecting it to wait for the first read.
 - **No result deduplication.** A computed that returns an equal value still re-runs its subscribers. If an effect must run only when the derived value actually changes, compare inside the effect, or use `on()` (llms.on.txt), which skips equal inputs.
-- **No dispose: lifetime follows the source.** A computed of a long-lived signal (a global store) stays subscribed to it forever. Creating one per component mount, over and over, keeps every copy alive and recomputing on access. Create shared computeds once at module level, or derive inside JSX/effects that the component scope disposes.
+- **A computed created in a component stops with it.** After unmount it no longer follows its sources: a reference kept elsewhere (a module map, a parent, a store) keeps returning the last value. Create a computed that must outlive the component at module level, or outside setup.
+- Before 2.7.0, a computed created in a component setup was never disposed: one over a long-lived signal (a global store) stayed subscribed after unmount, so a component mounted over and over kept every copy alive.
 - **Read-only.** Assigning `total.value = …` is a type error and has no effect at runtime. Write the source signals.
 - **Side effects belong in `effect`**, not in the getter: the getter may run at creation, on any read after a change, or not at all if nobody reads it.
 - `peek()` still recomputes a dirty computed; it only skips tracking.

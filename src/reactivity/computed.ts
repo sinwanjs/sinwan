@@ -13,7 +13,7 @@
  * Inspired by Vue 3 computed(), Solid createMemo().
  */
 
-import { type Dep, track, trigger, ReactiveEffect } from "./effect.ts";
+import { type Dep, track, trigger, ReactiveEffect, getActiveEffectScope } from "./effect.ts";
 
 // ─── Computed interface ────────────────────────────────────
 
@@ -60,6 +60,9 @@ class ComputedImpl<T> implements Computed<T>, Dep {
     // Run once synchronously to establish deps and cache initial value
     this._effect.run();
     this._dirty = false;
+
+    const effect = this._effect;
+    getActiveEffectScope()?.effects.push(() => effect.dispose());
   }
 
   get value(): T {

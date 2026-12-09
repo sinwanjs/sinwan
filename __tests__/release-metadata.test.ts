@@ -15,7 +15,7 @@ describe("release metadata", () => {
   it("publishes package version matching package.json and changelog", async () => {
     const pkg = await Bun.file(join(root, "package.json")).json();
     expect(typeof pkg.version).toBe("string");
-    expect(pkg.version).toBe("2.6.2");
+    expect(pkg.version).toBe("2.7.0");
     expect(pkg.exports["./renderer"]).toBeDefined();
     expect(pkg.exports["./control-flow"]).toBeDefined();
 

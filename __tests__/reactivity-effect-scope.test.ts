@@ -162,18 +162,13 @@ describe("effect scope — auto-registration", () => {
     expect(bRuns).toBe(2); // still alive
   });
 
-  it("effects created via ReactiveEffect directly (computed) are not affected", () => {
-    // computed uses `new ReactiveEffect()` directly, not effect(), so it must
-    // not push onto the scope. Verified indirectly: scope stays empty when
-    // only a computed is read inside an active scope.
+  it("registers a computed created in the scope so it is disposed with it", () => {
     const scope: EffectScope = { effects: [] };
     setActiveEffectScope(scope);
 
-    // Importing computed here to keep the test self-contained.
-    // (computed is not auto-registered because it does not call effect().)
     const s = signal(2);
     const doubled = computed(() => s.value * 2);
     expect(doubled.value).toBe(4);
-    expect(scope.effects.length).toBe(0);
+    expect(scope.effects.length).toBe(1);
   });
 });

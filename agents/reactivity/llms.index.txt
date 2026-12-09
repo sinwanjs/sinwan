@@ -30,7 +30,7 @@ Not exported here (internal): `track`, `trigger`, `ReactiveEffect`, `Dep`, `getA
 1. A read of `signal.value` / `computed.value` inside a running effect subscribes that effect (`track`).
 2. A write that changes the value (`Object.is`) notifies the subscribers (`trigger`), which the scheduler queues.
 3. One microtask later the scheduler runs each queued effect once, in creation order. `batch` and `flushSync` run that flush synchronously; `nextTick` waits for it.
-4. Effects created while an effect scope is active (a component setup) are disposed with that scope.
+4. Effects and computeds created while an effect scope is active (a component setup) are disposed with that scope.
 
 ## Examples
 
@@ -57,7 +57,7 @@ The mistakes that matter most, each explained in its file:
 
 - Writing `.value` does not run effects synchronously (llms.scheduler.txt).
 - Signals are shallow: mutating an object or array in place notifies nobody (llms.signal.txt).
-- A computed runs its getter at creation, has no result equality and no dispose (llms.computed.txt).
+- A computed runs its getter at creation and has no result equality; one created in a component setup stops following its sources when the component unmounts (llms.computed.txt).
 - An effect that writes a signal it reads loops: 11 runs per flush, SW208 in development (llms.effect.txt).
 - `resolve` calls any zero-argument function (llms.normalization.txt).
 

@@ -57,7 +57,7 @@ The prop is present, so a controlled component (sinwan-ui `Select`, `Switch`, `D
 
 ### SW110 — a derived local snapshots a reactive read
 
-`const label = user.value.name` in a component body reads once. When used in JSX it never updates. Enable `derivedLocals`, use a getter or `computed`, or mark an intentional snapshot with `/* sinwan-snapshot */`.
+`const label = user.value.name` in a component body reads once. When used in JSX it never updates. With sinwan-compiler 2.0.0 derived locals are on by default and such a `const` becomes a getter, so SW110 is reported only with `derivedLocals: false`, or, with it on, when the initializer reads reactive state but is not a read the compiler can re-run (`const id = nextId(props.id)`). Use a getter or `computed`, inline the read in JSX, mark a pure helper `/** @sinwan-pure */`, or mark an intentional snapshot with `/* sinwan-snapshot */`.
 
 ### SW111 — a derived local in a setup `if`
 
