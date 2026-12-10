@@ -1088,6 +1088,28 @@ describe("Portal", () => {
     expect(target.textContent).toBe("");
   });
 
+  it("renders children in the target's namespace, not the placeholder's", () => {
+    const SVG = "http://www.w3.org/2000/svg";
+    const htmlTarget = doc.createElement("div");
+    const svgTarget = doc.createElementNS(SVG, "svg");
+    doc.body.appendChild(htmlTarget);
+    doc.body.appendChild(svgTarget);
+
+    const App = cc(() =>
+      el(
+        "div",
+        {},
+        el("svg", {}, el(Portal, { mount: htmlTarget, children: el("div", { id: "html-label" }, "label") })),
+        el(Portal, { mount: svgTarget, children: el("circle", { id: "svg-dot", r: 2 }) }),
+      ),
+    );
+
+    const app = mount(App, container);
+    expect(htmlTarget.querySelector("#html-label")?.namespaceURI).toBe("http://www.w3.org/1999/xhtml");
+    expect(svgTarget.querySelector("#svg-dot")?.namespaceURI).toBe(SVG);
+    app.unmount();
+  });
+
   it("does not remount children when a descendant signal changes", async () => {
     const target = doc.createElement("div");
     doc.body.appendChild(target);

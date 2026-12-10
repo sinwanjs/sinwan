@@ -8,6 +8,7 @@ import {
 } from "../../../reactivity/index.ts";
 import { getCurrentInstance } from "../../../component/instance.ts";
 import { domOps } from "../../../renderer/dom-ops.ts";
+import { getParentNamespace } from "../../../renderer/render-element.ts";
 import { devWarn } from "../../../dev/warn.ts";
 import { removeMountedNode } from "../../../renderer/unmount.ts";
 import { PORTAL_TYPE } from "../../const.ts";
@@ -68,6 +69,9 @@ function clearPortalChildren(portal: MountedPortal): void {
 
 /**
  * Client render path for `<Portal>` — placeholder in tree, children in target.
+ * Children take the target's namespace (`getParentNamespace`), not the
+ * placeholder's `namespace`: a portal inside `<svg>` into an HTML element
+ * creates HTML elements, and one into an `<svg>` target creates SVG elements.
  */
 export function renderPortal(
   element: SinwanElement,
@@ -116,7 +120,7 @@ export function renderPortal(
               (element.children as SinwanNode),
             target,
             targetAnchor,
-            namespace,
+            getParentNamespace(target),
             owner,
           ),
         );

@@ -506,11 +506,19 @@ function getChildNamespace(
 }
 
 /**
+ * Whether `node` is an element, by `nodeType`: works without a global
+ * `Element` (a DOM from another window, or a test DOM).
+ */
+function isElementNode(node: Node): node is Element {
+  return node.nodeType === 1;
+}
+
+/**
  * Namespace for nodes rendered into an existing DOM parent, such as a
  * template child slot inside hoisted `<svg>` or `<math>` markup.
  */
 export function getParentNamespace(parent: Node): string | null {
-  if (!(parent instanceof Element)) return null;
+  if (!isElementNode(parent)) return null;
   const namespace = parent.namespaceURI;
   if (namespace !== SVG_NS && namespace !== MATH_NS) return null;
   return getChildNamespace(parent.localName, namespace);

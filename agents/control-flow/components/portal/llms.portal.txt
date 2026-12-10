@@ -29,7 +29,7 @@ Mounts a comment placeholder in place and the children into the target (before a
 
 ## How it works
 
-**Client** (`client.ts`): one effect resolves the target. When the target changes, the children are unmounted from the old target and mounted into the new one (a remount). Children are rendered untracked, under the owner component. Unmounting the portal removes the children from the target.
+**Client** (`client.ts`): one effect resolves the target. When the target changes, the children are unmounted from the old target and mounted into the new one (a remount). Children are rendered untracked, under the owner component, in the **target's** namespace (an HTML target gets HTML elements even from a portal inside `<svg>`; an `<svg>` target gets SVG elements). Unmounting the portal removes the children from the target.
 
 **Server** (`ssr.ts`): **portals render nothing on the server.** **Hydration** (`hydrate.ts`): there is nothing to attach, so the children are mounted fresh into the target, as on the client.
 

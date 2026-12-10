@@ -2,6 +2,13 @@
 
 All notable changes to **Sinwan** are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/) and Sinwan adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.7.3] — Portals Into Another Namespace
+
+### Fixed
+
+- **A `<Portal>` inside `<svg>` created its children as SVG elements even when its target is HTML** (and the reverse: a portal in HTML into an `<svg>` target created HTML elements). The children took the namespace of the place the portal sits, not of the element they are rendered into, so an HTML label portaled out of an SVG edge or chart was an unknown SVG element and did not render. Portal children now take their target's namespace (`<svg>` and `<math>` targets, HTML otherwise; `<foreignObject>` children are HTML), on mount, on hydration and when `mount` changes.
+- **`getParentNamespace` no longer needs a global `Element`**: it tells elements apart by `nodeType`, so rendering into a DOM from another window (or a test DOM) does not throw.
+
 ## [2.7.2] — SVG Attributes Without DOM Properties
 
 Types only; no runtime change.
