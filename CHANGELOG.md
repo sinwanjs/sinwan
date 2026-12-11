@@ -2,6 +2,12 @@
 
 All notable changes to **Sinwan** are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/) and Sinwan adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.7.4] — Focusable SVG Elements
+
+### Fixed
+
+- **`tabIndex` on an SVG element did nothing.** The client renderer wrote the JSX name as the attribute: HTML lowercases attribute names, so `<div tabIndex={0}>` worked, but SVG names are case-sensitive and browsers ignore an SVG `tabIndex` attribute, so `<g tabIndex={0}>` (a focusable edge, a chart mark) never took keyboard focus. The renderer now writes `tabindex`, on both the element path and compiled template slots, and removes a camel-case `tabIndex` placeholder left on an SVG element by a parser that keeps case (happy-dom). The server renderer already produced working markup (the HTML parser lowercases it). Found in sinflow, whose edges are SVG groups.
+
 ## [2.7.3] — Portals Into Another Namespace
 
 ### Fixed

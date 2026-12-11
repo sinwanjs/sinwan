@@ -12,7 +12,7 @@ The single place that writes one JSX attribute to a DOM element, used by both re
 
 Rules, in order:
 
-- `htmlFor` is written as `for`; `className` is an alias of `class` (do not pass both: the last write wins).
+- `htmlFor` is written as `for`; `className` is an alias of `class` (do not pass both: the last write wins); `tabIndex` is written as `tabindex`, so SVG elements take focus too (SVG attribute names are case-sensitive).
 - `innerHTML` (a string) and `dangerouslySetInnerHTML` (`{ __html }`) set the element's **content** as HTML (`el.innerHTML`), reactively; they are never attributes.
 - `style` (llms below): a string replaces `style.cssText`; an object (or an array of objects and strings) sets each property; camelCase keys become kebab-case; `--custom` properties are kept; **a number gets `px`** (`fontSize: 12` → `12px`) except for unitless properties (`opacity`, `zIndex`, `flex`, `lineHeight`, `fontWeight`, …), `0` and custom properties (`src/common/style-value.ts`, React's rule); `null`/`false` for one property removes it; `null`, `false`, `true` or `""` for the whole value clears the style. With `state`, properties that disappear between updates are removed.
 - `class` as an object or array: `{ active: on, hidden: !on }`, `["btn", cond && "primary"]` (clsx-style; nested arrays and objects work).

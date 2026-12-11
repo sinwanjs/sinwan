@@ -12,6 +12,9 @@ import { booleanAttributeValue } from "../common/boolean-attributes.ts";
 import { htmlContentOf } from "../common/html-content.ts";
 import { styleValueToString } from "../common/style-value.ts";
 
+/** The HTML namespace: attribute names there are case-insensitive, unlike SVG and MathML. */
+const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
+
 /** Props that map to DOM properties rather than attributes. */
 export const DOM_PROPERTIES = new Set([
   "value",
@@ -65,6 +68,10 @@ export function setSingleAttribute(
   if (key === "htmlFor") key = "for";
   // `className` (the DOM property name) is an alias of `class`.
   if (key === "className") key = "class";
+  if (key === "tabIndex") {
+    if (el.namespaceURI !== HTML_NAMESPACE && el.hasAttribute("tabIndex")) domOps.removeAttribute(el, "tabIndex");
+    key = "tabindex";
+  }
 
   // `innerHTML` / `dangerouslySetInnerHTML` set the element's content as HTML.
   const html = htmlContentOf(key, value);
