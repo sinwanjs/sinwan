@@ -10,7 +10,7 @@ import { devWarn } from "../dev/warn.ts";
 
 export interface EffectNode {
   id: number;
-  run(): void;
+  update(): void;
   active: boolean;
 }
 
@@ -72,7 +72,7 @@ function flush(): void {
   for (const effect of effects) {
     if (effect.active) {
       try {
-        effect.run();
+        effect.update();
       } catch (err) {
         console.error("[Sinwan] Effect flush error:", err);
       }
@@ -88,7 +88,7 @@ function flush(): void {
     for (const effect of effects) {
       if (effect.active) {
         try {
-          effect.run();
+          effect.update();
         } catch (err) {
           console.error("[Sinwan] Effect flush error:", err);
         }

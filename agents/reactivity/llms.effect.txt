@@ -44,17 +44,34 @@ Returns the active scope, or `null`.
 
 The effect object behind `effect()` and `computed()`: `run()` executes and tracks, `notify()` schedules (computed overrides it), `dispose()` stops it, `deps` holds what it is subscribed to, `fixed` enables the stable-deps fast path. Not exported from `sinwan/reactivity`.
 
+- `depVersions` holds each dep's `version` as read in the last run (recorded when first read, so a dep the effect writes after reading still counts as changed).
+- `needsRun()` refreshes lazily derived deps (`dep.refresh?.()`, i.e. computeds) and reports whether any dep's `version` differs from the recorded one.
+- `update()` is what the scheduler calls: `run()` only when `needsRun()` is true. A computed that recomputed to the same value therefore does not re-run its readers.
+
 ### `interface Dep` — internal
 
-Anything effects can subscribe to: `{ subscribers: ReactiveEffect[]; onEmpty?: () => void }`. Signals, computeds and `createSelector` keys are `Dep`s. `onEmpty` is called when the last subscriber leaves.
+Anything effects can subscribe to: `{ subscribers: ReactiveEffect[]; version: number; stale?: number; refresh?(): void; onEmpty?: () => void }`. Signals, computeds and `createSelector` keys are `Dep`s.
+
+- `subscribers` is a dense array (not a `Set`; see `sinwan-agent/sinwan/dense-dep-subscribers.md`). It may still hold disposed effects; `stale` counts them until they are compacted.
+- `version` goes up each time the value actually changes (`trigger`, or a computed whose result differs).
+- `refresh` (computeds) brings a lazy value up to date before its `version` is compared.
+- `onEmpty` is called when the last subscriber leaves.
 
 ### `track(dep: Dep): void` — internal
 
-Subscribes the active effect to `dep` (once per run). No-op outside an effect. Called by signal/computed getters, and by the renderer, the component instance and control-flow components that expose their own reactive state.
+Subscribes the active effect to `dep` (once per run) and records `dep.version` for the run. No-op outside an effect. An effect is already subscribed when `dep` is in its previous `deps`, so the check scans the effect's few deps, never the dep's subscribers. Called by signal/computed getters, and by the renderer, the component instance and control-flow components that expose their own reactive state.
 
 ### `trigger(dep: Dep): void` — internal
 
-Notifies every active subscriber of `dep` (scheduling them). Safe if a subscriber disposes during notification (iterates a snapshot).
+Marks `dep` changed (`version++`) and calls `notifySubscribers(dep)`. Use it when the value really changed (signal writes, `createSelector` keys whose answer flipped).
+
+### `notifySubscribers(dep: Dep): void` — internal
+
+Notifies every active subscriber of `dep` (scheduling them) without bumping `version`. Called by `trigger`, and by computeds when a source changed but their own value may not have: readers then compare versions in `needsRun()` and skip if nothing changed. Safe if a subscriber disposes during notification (iterates a snapshot).
+
+### `releaseSubscriber(dep: Dep): void` — internal
+
+Called by `ReactiveEffect.dispose()` for each dep. Counts the disposed effect in `dep.stale` instead of searching for it; once stale entries make up half of `subscribers`, all disposed effects are dropped in one pass (order kept) and `onEmpty` fires if none are left. Disposing N effects of one dep costs O(N) in total. An active effect that stops reading a dep is still removed right away (swap-delete in `cleanupDeps`).
 
 ### `getActiveEffect(): ReactiveEffect | null` — internal
 
@@ -63,10 +80,10 @@ The effect currently running, or `null`. Used by `createSelector` to skip tracki
 ## How it works
 
 1. `effect(fn)` creates a `ReactiveEffect` and calls `run()`.
-2. `run()` calls the previous cleanup, pushes itself as the active effect, and calls `fn`. Each `.value` read calls `track(dep)`, which adds the dep to this run's list and the effect to the dep's subscribers.
+2. `run()` calls the previous cleanup, pushes itself as the active effect, and calls `fn`. Each `.value` read calls `track(dep)`, which adds the dep (and its current `version`) to this run's list and, if not already subscribed, the effect to the dep's subscribers.
 3. After `fn`, dependencies that were not read this time are unsubscribed. Dependencies are dynamic: `flag.value ? a.value : b.value` subscribes to `a` or `b` depending on `flag`.
-4. A write calls `trigger(dep)` → `notify()` → the scheduler queues the effect → it re-runs in the next microtask flush, in creation order.
-5. `dispose()` runs the cleanup, unsubscribes from every dep, and removes the effect from the queue.
+4. A write calls `trigger(dep)` → `version++` → `notify()` → the scheduler queues the effect → in the next microtask flush, in creation order, it calls `update()`: the effect re-runs only if a dep's `version` changed. A computed source is refreshed first, so one that recomputed to the same value (`Object.is`) does not re-run it.
+5. `dispose()` runs the cleanup, releases every dep (`releaseSubscriber`), and removes the effect from the queue.
 
 Re-entry guard: an effect that is already on the run stack is not run again recursively.
 

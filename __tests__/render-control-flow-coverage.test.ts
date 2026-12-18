@@ -2292,7 +2292,11 @@ describe("render-control-flow coverage > Portal function target (arity 1)", () =
 describe("render-control-flow coverage > Dynamic same-tag reactive skip", () => {
   it("skips re-render when reactive component resolves to same tag", async () => {
     const toggle = signal(false);
-    const Comp = cc(() => el("span", {}, "comp"));
+    let setups = 0;
+    const Comp = cc(() => {
+      setups++;
+      return el("span", {}, "comp");
+    });
     // computed that always returns Comp but depends on toggle
     const comp = computed(() => {
       void toggle.value;
@@ -2310,6 +2314,30 @@ describe("render-control-flow coverage > Dynamic same-tag reactive skip", () => 
     toggle.value = true;
     await nextTick();
     expect(container.textContent).toContain("comp");
+    expect(setups).toBe(1);
+  });
+
+  it("skips re-render when a getter component resolves to the same tag", async () => {
+    const toggle = signal(false);
+    let setups = 0;
+    const Comp = cc(() => {
+      setups++;
+      return el("span", {}, "comp");
+    });
+    const App = cc(() =>
+      el(Dynamic, {
+        component: () => {
+          void toggle.value;
+          return Comp;
+        },
+      }),
+    );
+    mount(App, container);
+    await nextTick();
+    toggle.value = true;
+    await nextTick();
+    expect(container.textContent).toContain("comp");
+    expect(setups).toBe(1);
   });
 });
 

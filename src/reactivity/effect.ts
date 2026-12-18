@@ -69,6 +69,12 @@ export function getActiveEffectScope(): EffectScope | null {
  */
 export interface Dep {
   subscribers: ReactiveEffect[];
+  /** Incremented each time the dep's value actually changes; effects compare it to skip runs. */
+  version: number;
+  /** Disposed effects still listed in `subscribers`, removed in bulk by {@link releaseSubscriber}. */
+  stale?: number;
+  /** Brings a lazily derived value up to date before its `version` is compared (computeds). */
+  refresh?(): void;
   /** Called when the last subscriber is removed (e.g. createSelector Map trim). */
   onEmpty?: () => void;
 }
@@ -96,6 +102,12 @@ export class ReactiveEffect implements EffectNode {
    * thousands of effects — Set overhead dominated the create path.
    */
   _newDeps: Dep[] = [];
+  /**
+   * `version` of each dep in `deps`, recorded when it was first read in the
+   * last run. Rewritten in step with `_newDeps` during a run: only
+   * {@link needsRun}, called between runs, reads it.
+   */
+  depVersions: number[] = [];
   /**
    * When true, a re-run whose dependency list is unchanged skips
    * unsubscribe/resubscribe. The run still tracks, so a getter that switches
@@ -129,6 +141,7 @@ export class ReactiveEffect implements EffectNode {
     const prevEffect = activeEffect;
     activeEffect = this;
     this._newDeps.length = 0;
+    this.depVersions.length = 0;
 
     try {
       const result = this.fn();
@@ -180,6 +193,27 @@ export class ReactiveEffect implements EffectNode {
   }
 
   /**
+   * Whether a dep read in the last run has changed since. Refreshes lazily
+   * derived deps first, so a computed that recomputed to the same value does
+   * not count as a change.
+   */
+  needsRun(): boolean {
+    const deps = this.deps;
+    const versions = this.depVersions;
+    for (let i = 0; i < deps.length; i++) {
+      const dep = deps[i]!;
+      dep.refresh?.();
+      if (dep.version !== versions[i]) return true;
+    }
+    return false;
+  }
+
+  /** Scheduler entry point: re-runs only when {@link needsRun} reports a change. */
+  update(): void {
+    if (this.needsRun()) this.run();
+  }
+
+  /**
    * Notify the scheduler that this effect should re-run.
    */
   notify(): void {
@@ -201,10 +235,11 @@ export class ReactiveEffect implements EffectNode {
 
     // Remove from all deps and clear
     for (const dep of this.deps) {
-      removeSubscriber(dep, this);
+      releaseSubscriber(dep);
     }
     this.deps.length = 0;
     this._newDeps.length = 0;
+    this.depVersions.length = 0;
 
     unscheduleEffect(this);
   }
@@ -280,7 +315,8 @@ export function track(dep: Dep): void {
     }
 
     tracked.push(dep);
-    addSubscriber(dep, effect);
+    effect.depVersions.push(dep.version);
+    if (!effect.deps.includes(dep)) dep.subscribers.push(effect);
   }
 }
 
@@ -289,6 +325,16 @@ export function track(dep: Dep): void {
  * Called by signal.value setters.
  */
 export function trigger(dep: Dep): void {
+  dep.version++;
+  notifySubscribers(dep);
+}
+
+/**
+ * Internal: schedule every live subscriber of `dep` without marking it
+ * changed. Computeds call it when a source changed and their own value may
+ * not have; subscribers then compare versions before re-running.
+ */
+export function notifySubscribers(dep: Dep): void {
   const subs = dep.subscribers;
   const n = subs.length;
   if (n === 0) return;
@@ -315,14 +361,6 @@ function sameDepList(prev: Dep[], next: Dep[]): boolean {
   return true;
 }
 
-function addSubscriber(dep: Dep, effect: ReactiveEffect): void {
-  const subs = dep.subscribers;
-  for (let i = 0; i < subs.length; i++) {
-    if (subs[i] === effect) return;
-  }
-  subs.push(effect);
-}
-
 function removeSubscriber(dep: Dep, effect: ReactiveEffect): void {
   const subs = dep.subscribers;
   for (let i = 0; i < subs.length; i++) {
@@ -330,12 +368,37 @@ function removeSubscriber(dep: Dep, effect: ReactiveEffect): void {
       const last = subs.length - 1;
       subs[i] = subs[last]!;
       subs.pop();
-      if (subs.length === 0) {
-        dep.onEmpty?.();
+      if (subs.length === (dep.stale ?? 0)) {
+        compactSubscribers(dep);
       }
       return;
     }
   }
+}
+
+/**
+ * Internal: records that a disposed effect left `dep`. Its entry stays in
+ * `subscribers` (skipped by notify) until disposed entries make up half the
+ * list, then all of them are dropped in one pass. Disposing many effects of
+ * one dep costs O(1) each instead of a scan per effect.
+ */
+export function releaseSubscriber(dep: Dep): void {
+  const stale = (dep.stale ?? 0) + 1;
+  dep.stale = stale;
+  if (stale * 2 >= dep.subscribers.length) compactSubscribers(dep);
+}
+
+/** Drops disposed effects from `dep.subscribers`, keeping order, and reports an emptied dep. */
+function compactSubscribers(dep: Dep): void {
+  const subs = dep.subscribers;
+  let kept = 0;
+  for (let i = 0; i < subs.length; i++) {
+    const effect = subs[i]!;
+    if (effect.active) subs[kept++] = effect;
+  }
+  subs.length = kept;
+  dep.stale = 0;
+  if (kept === 0) dep.onEmpty?.();
 }
 
 /**

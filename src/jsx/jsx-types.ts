@@ -1042,256 +1042,379 @@ export type SinwanCustomElementProps = MergeAttrs<NativeProps<HTMLElement>, HTML
 export interface SinwanIntrinsicElements {
   // Document structure
   /** HTML document root element */
-  html: MergeAttrs<NativeProps<HTMLHtmlElement>, HTMLAttributes>;
+  html: JSXHtmlProps;
   /** Document metadata container */
-  head: MergeAttrs<NativeProps<HTMLHeadElement>, HTMLAttributes>;
+  head: JSXHeadProps;
   /** Document body content container */
-  body: MergeAttrs<NativeProps<HTMLBodyElement>, HTMLAttributes>;
+  body: JSXBodyProps;
   /** Base URL for relative URLs in the document */
-  base: MergeAttrs<NativeProps<HTMLBaseElement>, HTMLAttributes>;
+  base: JSXBaseProps;
   /** External resource link (stylesheets, icons, etc.) */
-  link: MergeAttrs<LinkProps, LinkHTMLAttributes>;
+  link: JSXLinkProps;
   /** Document metadata (charset, viewport, description, etc.) */
-  meta: MergeAttrs<NativeProps<HTMLMetaElement>, HTMLAttributes>;
+  meta: JSXMetaProps;
   /** Inline CSS stylesheet */
-  style: MergeAttrs<StyleProps, StyleHTMLAttributes>;
+  style: JSXStyleProps;
   /** Document title shown in browser tab */
-  title: MergeAttrs<TitleProps, HTMLAttributes>;
+  title: JSXTitleProps;
 
   // Sectioning
   /** Contact information for the author/owner */
-  address: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  address: JSXAddressProps;
   /** Self-contained composition (blog post, news article, etc.) */
-  article: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  article: JSXArticleProps;
   /** Content tangentially related to surrounding content */
-  aside: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  aside: JSXAsideProps;
   /** Footer for a section or page */
-  footer: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  footer: JSXFooterProps;
   /** Header for a section or page */
-  header: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  header: JSXHeaderProps;
   /** Level 1 heading (most important) */
-  h1: MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes>;
+  h1: JSXH1Props;
   /** Level 2 heading */
-  h2: MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes>;
+  h2: JSXH2Props;
   /** Level 3 heading */
-  h3: MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes>;
+  h3: JSXH3Props;
   /** Level 4 heading */
-  h4: MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes>;
+  h4: JSXH4Props;
   /** Level 5 heading */
-  h5: MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes>;
+  h5: JSXH5Props;
   /** Level 6 heading (least important) */
-  h6: MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes>;
+  h6: JSXH6Props;
   /** Main content of the document */
-  main: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  main: JSXMainProps;
   /** Navigation links section */
-  nav: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  nav: JSXNavProps;
   /** Generic standalone section of a document */
-  section: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  section: JSXSectionProps;
   /** Search functionality container */
-  search: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  search: JSXSearchProps;
   /** Heading group with subheadings */
-  hgroup: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  hgroup: JSXHgroupProps;
 
   // Text content
   /** Extended quotation from another source */
-  blockquote: MergeAttrs<NativeProps<HTMLQuoteElement>, HTMLAttributes>;
+  blockquote: JSXBlockquoteProps;
   /** Description/value in a description list */
-  dd: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  dd: JSXDdProps;
   /** Generic container for flow content */
-  div: MergeAttrs<NativeProps<HTMLDivElement>, HTMLAttributes>;
+  div: JSXDivProps;
   /** Description list */
-  dl: MergeAttrs<NativeProps<HTMLDListElement>, HTMLAttributes>;
+  dl: JSXDlProps;
   /** Term/name in a description list */
-  dt: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  dt: JSXDtProps;
   /** Caption for a figure element */
-  figcaption: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  figcaption: JSXFigcaptionProps;
   /** Self-contained content with optional caption */
-  figure: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  figure: JSXFigureProps;
   /** Horizontal rule (thematic break) */
-  hr: MergeAttrs<NativeProps<HTMLHRElement>, HTMLAttributes>;
+  hr: JSXHrProps;
   /** List item */
-  li: MergeAttrs<NativeProps<HTMLLIElement>, HTMLAttributes>;
+  li: JSXLiProps;
   /** Ordered list */
-  ol: MergeAttrs<NativeProps<HTMLOListElement>, OlHTMLAttributes>;
+  ol: JSXOlProps;
   /** Paragraph */
-  p: MergeAttrs<NativeProps<HTMLParagraphElement>, HTMLAttributes>;
+  p: JSXPProps;
   /** Preformatted text (preserves whitespace) */
-  pre: MergeAttrs<NativeProps<HTMLPreElement>, HTMLAttributes>;
+  pre: JSXPreProps;
   /** Unordered list */
-  ul: MergeAttrs<NativeProps<HTMLUListElement>, HTMLAttributes>;
+  ul: JSXUlProps;
 
   // Inline text
   /** Hyperlink to another page or resource */
-  a: MergeAttrs<NativeProps<HTMLAnchorElement>, AnchorHTMLAttributes>;
+  a: JSXAProps;
   /** Abbreviation or acronym */
-  abbr: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  abbr: JSXAbbrProps;
   /** Bring attention to (bold) */
-  b: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  b: JSXBProps;
   /** Bidirectional isolate */
-  bdi: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  bdi: JSXBdiProps;
   /** Bidirectional override */
-  bdo: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  bdo: JSXBdoProps;
   /** Line break */
-  br: MergeAttrs<NativeProps<HTMLBRElement>, HTMLAttributes>;
+  br: JSXBrProps;
   /** Citation or reference to a work */
-  cite: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  cite: JSXCiteProps;
   /** Inline code fragment */
-  code: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  code: JSXCodeProps;
   /** Machine-readable equivalent of content */
-  data: MergeAttrs<NativeProps<HTMLDataElement>, HTMLAttributes>;
+  data: JSXDataProps;
   /** Definition of a term */
-  dfn: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  dfn: JSXDfnProps;
   /** Emphasized text */
-  em: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  em: JSXEmProps;
   /** Idiomatic text (italic) */
-  i: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  i: JSXIProps;
   /** Keyboard input */
-  kbd: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  kbd: JSXKbdProps;
   /** Highlighted/marked text */
-  mark: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  mark: JSXMarkProps;
   /** Inline quotation */
-  q: MergeAttrs<NativeProps<HTMLQuoteElement>, HTMLAttributes>;
+  q: JSXQProps;
   /** Ruby fallback parenthesis */
-  rp: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  rp: JSXRpProps;
   /** Ruby text component */
-  rt: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  rt: JSXRtProps;
   /** Ruby annotation (for East Asian typography) */
-  ruby: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  ruby: JSXRubyProps;
   /** Strikethrough text (no longer accurate) */
-  s: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  s: JSXSProps;
   /** Sample output from a program */
-  samp: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  samp: JSXSampProps;
   /** Side comment (small print) */
-  small: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  small: JSXSmallProps;
   /** Generic inline container */
-  span: MergeAttrs<NativeProps<HTMLSpanElement>, HTMLAttributes>;
+  span: JSXSpanProps;
   /** Strong importance (bold) */
-  strong: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  strong: JSXStrongProps;
   /** Subscript text */
-  sub: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  sub: JSXSubProps;
   /** Superscript text */
-  sup: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  sup: JSXSupProps;
   /** Machine-readable date/time */
-  time: MergeAttrs<NativeProps<HTMLTimeElement>, HTMLAttributes>;
+  time: JSXTimeProps;
   /** Unarticulated annotation (underline) */
-  u: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  u: JSXUProps;
   /** Variable in a mathematical expression or code */
-  var: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  var: JSXVarProps;
   /** Word break opportunity */
-  wbr: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  wbr: JSXWbrProps;
 
   // Edits
   /** Deleted text (strikethrough) */
-  del: MergeAttrs<NativeProps<HTMLModElement>, HTMLAttributes>;
+  del: JSXDelProps;
   /** Inserted text (underline) */
-  ins: MergeAttrs<NativeProps<HTMLModElement>, HTMLAttributes>;
+  ins: JSXInsProps;
 
   // Forms (enhanced)
   /** Form for user input submission */
-  form: MergeAttrs<FormProps, HTMLAttributes>;
+  form: JSXFormProps;
   /** Input control (text, checkbox, radio, etc.) */
-  input: MergeAttrs<InputProps, InputHTMLAttributes>;
+  input: JSXInputProps;
   /** Clickable button */
-  button: MergeAttrs<ButtonProps, HTMLAttributes>;
+  button: JSXButtonProps;
   /** Dropdown selection control */
-  select: MergeAttrs<SelectProps, HTMLAttributes>;
+  select: JSXSelectProps;
   /** Multi-line text input */
-  textarea: MergeAttrs<TextareaProps, HTMLAttributes>;
+  textarea: JSXTextareaProps;
   /** Option in a select or datalist */
-  option: MergeAttrs<OptionProps, HTMLAttributes>;
+  option: JSXOptionProps;
   /** Group of options in a select */
-  optgroup: MergeAttrs<NativeProps<HTMLOptGroupElement>, HTMLAttributes>;
+  optgroup: JSXOptgroupProps;
   /** Label for a form control */
-  label: MergeAttrs<NativeProps<HTMLLabelElement>, HTMLAttributes & ForAttribute>;
+  label: JSXLabelProps;
   /** Group of related form controls */
-  fieldset: MergeAttrs<NativeProps<HTMLFieldSetElement>, HTMLAttributes>;
+  fieldset: JSXFieldsetProps;
   /** Caption for a fieldset */
-  legend: MergeAttrs<NativeProps<HTMLLegendElement>, HTMLAttributes>;
+  legend: JSXLegendProps;
   /** Predefined options for input controls */
-  datalist: MergeAttrs<NativeProps<HTMLDataListElement>, HTMLAttributes>;
+  datalist: JSXDatalistProps;
   /** Result of a calculation */
-  output: MergeAttrs<NativeProps<HTMLOutputElement>, HTMLAttributes & ForAttribute>;
+  output: JSXOutputProps;
   /** Progress indicator */
-  progress: MergeAttrs<ProgressProps, HTMLAttributes>;
+  progress: JSXProgressProps;
   /** Scalar measurement within a known range */
-  meter: MergeAttrs<NativeProps<HTMLMeterElement>, HTMLAttributes>;
+  meter: JSXMeterProps;
 
   // Interactive
   /** Disclosure widget (expandable/collapsible) */
-  details: MergeAttrs<NativeProps<HTMLDetailsElement>, HTMLAttributes>;
+  details: JSXDetailsProps;
   /** Modal or non-modal dialog box */
-  dialog: MergeAttrs<NativeProps<HTMLDialogElement>, DialogHTMLAttributes>;
+  dialog: JSXDialogProps;
   /** Menu of commands */
-  menu: MergeAttrs<NativeProps<HTMLMenuElement>, HTMLAttributes>;
+  menu: JSXMenuProps;
   /** Summary/caption for a details element */
-  summary: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  summary: JSXSummaryProps;
 
   // Scripting
   /** 2D drawing surface for graphics */
-  canvas: MergeAttrs<NativeProps<HTMLCanvasElement>, HTMLAttributes>;
+  canvas: JSXCanvasProps;
   /** Nested browsing context (embedded page) */
-  iframe: MergeAttrs<NativeProps<HTMLIFrameElement>, IframeHTMLAttributes>;
+  iframe: JSXIframeProps;
   /** Fallback for browsers without frame support (deprecated) */
-  noframes: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  noframes: JSXNoframesProps;
   /** Fallback content when JavaScript is disabled */
-  noscript: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  noscript: JSXNoscriptProps;
   /** Executable script or data block */
-  script: MergeAttrs<NativeProps<HTMLScriptElement>, ScriptHTMLAttributes>;
+  script: JSXScriptProps;
   /** HTML template for cloning */
-  template: MergeAttrs<NativeProps<HTMLTemplateElement>, HTMLAttributes>;
+  template: JSXTemplateProps;
 
   // Tables
   /** Table caption */
-  caption: MergeAttrs<NativeProps<HTMLTableCaptionElement>, HTMLAttributes>;
+  caption: JSXCaptionProps;
   /** Table column properties */
-  col: MergeAttrs<NativeProps<HTMLTableColElement>, HTMLAttributes>;
+  col: JSXColProps;
   /** Group of table columns */
-  colgroup: MergeAttrs<NativeProps<HTMLTableColElement>, HTMLAttributes>;
+  colgroup: JSXColgroupProps;
   /** Data table */
-  table: MergeAttrs<NativeProps<HTMLTableElement>, TableHTMLAttributes>;
+  table: JSXTableProps;
   /** Table body section */
-  tbody: MergeAttrs<NativeProps<HTMLTableSectionElement>, HTMLAttributes>;
+  tbody: JSXTbodyProps;
   /** Table data cell */
-  td: MergeAttrs<NativeProps<HTMLTableCellElement>, TdHTMLAttributes>;
+  td: JSXTdProps;
   /** Table footer section */
-  tfoot: MergeAttrs<NativeProps<HTMLTableSectionElement>, HTMLAttributes>;
+  tfoot: JSXTfootProps;
   /** Table header cell */
-  th: MergeAttrs<NativeProps<HTMLTableCellElement>, ThHTMLAttributes>;
+  th: JSXThProps;
   /** Table header section */
-  thead: MergeAttrs<NativeProps<HTMLTableSectionElement>, HTMLAttributes>;
+  thead: JSXTheadProps;
   /** Table row */
-  tr: MergeAttrs<NativeProps<HTMLTableRowElement>, HTMLAttributes>;
+  tr: JSXTrProps;
 
   // Media
   /** Clickable area within an image map */
-  area: MergeAttrs<NativeProps<HTMLAreaElement>, AreaHTMLAttributes>;
+  area: JSXAreaProps;
   /** Audio content with playback controls */
-  audio: MergeAttrs<NativeProps<HTMLAudioElement>, AudioHTMLAttributes>;
+  audio: JSXAudioProps;
   /** Image element */
-  img: MergeAttrs<NativeProps<HTMLImageElement>, ImgHTMLAttributes>;
+  img: JSXImgProps;
   /** Image map with clickable areas */
-  map: MergeAttrs<NativeProps<HTMLMapElement>, HTMLAttributes>;
+  map: JSXMapProps;
   /** Text track for media elements (subtitles, captions) */
-  track: MergeAttrs<NativeProps<HTMLTrackElement>, HTMLAttributes>;
+  track: JSXTrackProps;
   /** Video content with playback controls */
-  video: MergeAttrs<NativeProps<HTMLVideoElement>, MediaHTMLAttributes>;
+  video: JSXVideoProps;
   /** Container for responsive image sources */
-  picture: MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes>;
+  picture: JSXPictureProps;
   /** Media source for picture, audio, or video */
-  source: MergeAttrs<NativeProps<HTMLSourceElement>, HTMLAttributes>;
+  source: JSXSourceProps;
 
   // Embedded
   /** External content plugin (deprecated) */
-  embed: MergeAttrs<NativeProps<HTMLEmbedElement>, HTMLAttributes>;
+  embed: JSXEmbedProps;
   /** External resource container (deprecated) */
-  object: MergeAttrs<NativeProps<HTMLObjectElement>, HTMLAttributes>;
+  object: JSXObjectProps;
   /** Parameter for object element (deprecated) */
-  param: MergeAttrs<NativeProps<HTMLParamElement>, HTMLAttributes>;
+  param: JSXParamProps;
 
   // Misc
   /** Placeholder for distributed content in shadow DOM */
-  slot: MergeAttrs<NativeProps<HTMLSlotElement>, HTMLAttributes>;
+  slot: JSXSlotProps;
 }
+
+/**
+ * Each tag's props are a named interface, not an inline `MergeAttrs<…>`:
+ * TypeScript resolves an interface's members lazily, so checking
+ * `JSX.IntrinsicElements` (whose custom-element index signature makes the
+ * checker read every member's type) does not expand every tag's mapped
+ * types in one statement. See agents/jsx/llms.jsx-types.txt.
+ */
+interface JSXHtmlProps extends MergeAttrs<NativeProps<HTMLHtmlElement>, HTMLAttributes> {}
+interface JSXHeadProps extends MergeAttrs<NativeProps<HTMLHeadElement>, HTMLAttributes> {}
+interface JSXBodyProps extends MergeAttrs<NativeProps<HTMLBodyElement>, HTMLAttributes> {}
+interface JSXBaseProps extends MergeAttrs<NativeProps<HTMLBaseElement>, HTMLAttributes> {}
+interface JSXLinkProps extends MergeAttrs<LinkProps, LinkHTMLAttributes> {}
+interface JSXMetaProps extends MergeAttrs<NativeProps<HTMLMetaElement>, HTMLAttributes> {}
+interface JSXStyleProps extends MergeAttrs<StyleProps, StyleHTMLAttributes> {}
+interface JSXTitleProps extends MergeAttrs<TitleProps, HTMLAttributes> {}
+interface JSXAddressProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXArticleProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXAsideProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXFooterProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXHeaderProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXH1Props extends MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes> {}
+interface JSXH2Props extends MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes> {}
+interface JSXH3Props extends MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes> {}
+interface JSXH4Props extends MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes> {}
+interface JSXH5Props extends MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes> {}
+interface JSXH6Props extends MergeAttrs<NativeProps<HTMLHeadingElement>, HTMLAttributes> {}
+interface JSXMainProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXNavProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXSectionProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXSearchProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXHgroupProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXBlockquoteProps extends MergeAttrs<NativeProps<HTMLQuoteElement>, HTMLAttributes> {}
+interface JSXDdProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXDivProps extends MergeAttrs<NativeProps<HTMLDivElement>, HTMLAttributes> {}
+interface JSXDlProps extends MergeAttrs<NativeProps<HTMLDListElement>, HTMLAttributes> {}
+interface JSXDtProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXFigcaptionProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXFigureProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXHrProps extends MergeAttrs<NativeProps<HTMLHRElement>, HTMLAttributes> {}
+interface JSXLiProps extends MergeAttrs<NativeProps<HTMLLIElement>, HTMLAttributes> {}
+interface JSXOlProps extends MergeAttrs<NativeProps<HTMLOListElement>, OlHTMLAttributes> {}
+interface JSXPProps extends MergeAttrs<NativeProps<HTMLParagraphElement>, HTMLAttributes> {}
+interface JSXPreProps extends MergeAttrs<NativeProps<HTMLPreElement>, HTMLAttributes> {}
+interface JSXUlProps extends MergeAttrs<NativeProps<HTMLUListElement>, HTMLAttributes> {}
+interface JSXAProps extends MergeAttrs<NativeProps<HTMLAnchorElement>, AnchorHTMLAttributes> {}
+interface JSXAbbrProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXBProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXBdiProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXBdoProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXBrProps extends MergeAttrs<NativeProps<HTMLBRElement>, HTMLAttributes> {}
+interface JSXCiteProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXCodeProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXDataProps extends MergeAttrs<NativeProps<HTMLDataElement>, HTMLAttributes> {}
+interface JSXDfnProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXEmProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXIProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXKbdProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXMarkProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXQProps extends MergeAttrs<NativeProps<HTMLQuoteElement>, HTMLAttributes> {}
+interface JSXRpProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXRtProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXRubyProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXSProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXSampProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXSmallProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXSpanProps extends MergeAttrs<NativeProps<HTMLSpanElement>, HTMLAttributes> {}
+interface JSXStrongProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXSubProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXSupProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXTimeProps extends MergeAttrs<NativeProps<HTMLTimeElement>, HTMLAttributes> {}
+interface JSXUProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXVarProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXWbrProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXDelProps extends MergeAttrs<NativeProps<HTMLModElement>, HTMLAttributes> {}
+interface JSXInsProps extends MergeAttrs<NativeProps<HTMLModElement>, HTMLAttributes> {}
+interface JSXFormProps extends MergeAttrs<FormProps, HTMLAttributes> {}
+interface JSXInputProps extends MergeAttrs<InputProps, InputHTMLAttributes> {}
+interface JSXButtonProps extends MergeAttrs<ButtonProps, HTMLAttributes> {}
+interface JSXSelectProps extends MergeAttrs<SelectProps, HTMLAttributes> {}
+interface JSXTextareaProps extends MergeAttrs<TextareaProps, HTMLAttributes> {}
+interface JSXOptionProps extends MergeAttrs<OptionProps, HTMLAttributes> {}
+interface JSXOptgroupProps extends MergeAttrs<NativeProps<HTMLOptGroupElement>, HTMLAttributes> {}
+interface JSXLabelProps extends MergeAttrs<NativeProps<HTMLLabelElement>, HTMLAttributes & ForAttribute> {}
+interface JSXFieldsetProps extends MergeAttrs<NativeProps<HTMLFieldSetElement>, HTMLAttributes> {}
+interface JSXLegendProps extends MergeAttrs<NativeProps<HTMLLegendElement>, HTMLAttributes> {}
+interface JSXDatalistProps extends MergeAttrs<NativeProps<HTMLDataListElement>, HTMLAttributes> {}
+interface JSXOutputProps extends MergeAttrs<NativeProps<HTMLOutputElement>, HTMLAttributes & ForAttribute> {}
+interface JSXProgressProps extends MergeAttrs<ProgressProps, HTMLAttributes> {}
+interface JSXMeterProps extends MergeAttrs<NativeProps<HTMLMeterElement>, HTMLAttributes> {}
+interface JSXDetailsProps extends MergeAttrs<NativeProps<HTMLDetailsElement>, HTMLAttributes> {}
+interface JSXDialogProps extends MergeAttrs<NativeProps<HTMLDialogElement>, DialogHTMLAttributes> {}
+interface JSXMenuProps extends MergeAttrs<NativeProps<HTMLMenuElement>, HTMLAttributes> {}
+interface JSXSummaryProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXCanvasProps extends MergeAttrs<NativeProps<HTMLCanvasElement>, HTMLAttributes> {}
+interface JSXIframeProps extends MergeAttrs<NativeProps<HTMLIFrameElement>, IframeHTMLAttributes> {}
+interface JSXNoframesProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXNoscriptProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXScriptProps extends MergeAttrs<NativeProps<HTMLScriptElement>, ScriptHTMLAttributes> {}
+interface JSXTemplateProps extends MergeAttrs<NativeProps<HTMLTemplateElement>, HTMLAttributes> {}
+interface JSXCaptionProps extends MergeAttrs<NativeProps<HTMLTableCaptionElement>, HTMLAttributes> {}
+interface JSXColProps extends MergeAttrs<NativeProps<HTMLTableColElement>, HTMLAttributes> {}
+interface JSXColgroupProps extends MergeAttrs<NativeProps<HTMLTableColElement>, HTMLAttributes> {}
+interface JSXTableProps extends MergeAttrs<NativeProps<HTMLTableElement>, TableHTMLAttributes> {}
+interface JSXTbodyProps extends MergeAttrs<NativeProps<HTMLTableSectionElement>, HTMLAttributes> {}
+interface JSXTdProps extends MergeAttrs<NativeProps<HTMLTableCellElement>, TdHTMLAttributes> {}
+interface JSXTfootProps extends MergeAttrs<NativeProps<HTMLTableSectionElement>, HTMLAttributes> {}
+interface JSXThProps extends MergeAttrs<NativeProps<HTMLTableCellElement>, ThHTMLAttributes> {}
+interface JSXTheadProps extends MergeAttrs<NativeProps<HTMLTableSectionElement>, HTMLAttributes> {}
+interface JSXTrProps extends MergeAttrs<NativeProps<HTMLTableRowElement>, HTMLAttributes> {}
+interface JSXAreaProps extends MergeAttrs<NativeProps<HTMLAreaElement>, AreaHTMLAttributes> {}
+interface JSXAudioProps extends MergeAttrs<NativeProps<HTMLAudioElement>, AudioHTMLAttributes> {}
+interface JSXImgProps extends MergeAttrs<NativeProps<HTMLImageElement>, ImgHTMLAttributes> {}
+interface JSXMapProps extends MergeAttrs<NativeProps<HTMLMapElement>, HTMLAttributes> {}
+interface JSXTrackProps extends MergeAttrs<NativeProps<HTMLTrackElement>, HTMLAttributes> {}
+interface JSXVideoProps extends MergeAttrs<NativeProps<HTMLVideoElement>, MediaHTMLAttributes> {}
+interface JSXPictureProps extends MergeAttrs<NativeProps<HTMLElement>, HTMLAttributes> {}
+interface JSXSourceProps extends MergeAttrs<NativeProps<HTMLSourceElement>, HTMLAttributes> {}
+interface JSXEmbedProps extends MergeAttrs<NativeProps<HTMLEmbedElement>, HTMLAttributes> {}
+interface JSXObjectProps extends MergeAttrs<NativeProps<HTMLObjectElement>, HTMLAttributes> {}
+interface JSXParamProps extends MergeAttrs<NativeProps<HTMLParamElement>, HTMLAttributes> {}
+interface JSXSlotProps extends MergeAttrs<NativeProps<HTMLSlotElement>, HTMLAttributes> {}
+
 
 // ─── SVG Intrinsic Elements ─────────────────────────────────
 
@@ -1301,169 +1424,194 @@ export interface SinwanIntrinsicElements {
  */
 export interface SinwanSVGElements {
   /** Root SVG container element */
-  svg: MergeAttrs<NativeProps<SVGSVGElement>, SVGAttributes>;
+  svg: JSXSvgProps;
   /** Animate element values over time */
-  animate: MergeAttrs<NativeProps<SVGAnimateElement>, SVGAttributes>;
+  animate: JSXAnimateProps;
   /** Animate element along a motion path */
-  animateMotion: MergeAttrs<
-    NativeProps<SVGAnimateMotionElement>,
-    SVGAttributes
-  >;
+  animateMotion: JSXAnimateMotionProps;
   /** Animate transformation attributes */
-  animateTransform: MergeAttrs<
-    NativeProps<SVGAnimateTransformElement>,
-    SVGAttributes
-  >;
+  animateTransform: JSXAnimateTransformProps;
   /** Circle shape */
-  circle: MergeAttrs<NativeProps<SVGCircleElement>, SVGAttributes>;
+  circle: JSXCircleProps;
   /** Clipping path for masking content */
-  clipPath: MergeAttrs<NativeProps<SVGClipPathElement>, SVGAttributes>;
+  clipPath: JSXClipPathProps;
   /** Container for reusable elements */
-  defs: MergeAttrs<NativeProps<SVGDefsElement>, SVGAttributes>;
+  defs: JSXDefsProps;
   /** Accessible description for SVG content */
-  desc: MergeAttrs<NativeProps<SVGDescElement>, SVGAttributes>;
+  desc: JSXDescProps;
   /** Ellipse shape */
-  ellipse: MergeAttrs<NativeProps<SVGEllipseElement>, SVGAttributes>;
+  ellipse: JSXEllipseProps;
   /** Filter primitive for blending images */
-  feBlend: MergeAttrs<NativeProps<SVGFEBlendElement>, SVGAttributes>;
+  feBlend: JSXFeBlendProps;
   /** Filter primitive for color matrix transformations */
-  feColorMatrix: MergeAttrs<
-    NativeProps<SVGFEColorMatrixElement>,
-    SVGAttributes
-  >;
+  feColorMatrix: JSXFeColorMatrixProps;
   /** Filter primitive for component-wise remapping */
-  feComponentTransfer: MergeAttrs<
-    NativeProps<SVGFEComponentTransferElement>,
-    SVGAttributes
-  >;
+  feComponentTransfer: JSXFeComponentTransferProps;
   /** Filter primitive for combining images */
-  feComposite: MergeAttrs<NativeProps<SVGFECompositeElement>, SVGAttributes>;
+  feComposite: JSXFeCompositeProps;
   /** Filter primitive for matrix convolution */
-  feConvolveMatrix: MergeAttrs<
-    NativeProps<SVGFEConvolveMatrixElement>,
-    SVGAttributes
-  >;
+  feConvolveMatrix: JSXFeConvolveMatrixProps;
   /** Filter primitive for diffuse lighting effect */
-  feDiffuseLighting: MergeAttrs<
-    NativeProps<SVGFEDiffuseLightingElement>,
-    SVGAttributes
-  >;
+  feDiffuseLighting: JSXFeDiffuseLightingProps;
   /** Filter primitive for displacement mapping */
-  feDisplacementMap: MergeAttrs<
-    NativeProps<SVGFEDisplacementMapElement>,
-    SVGAttributes
-  >;
+  feDisplacementMap: JSXFeDisplacementMapProps;
   /** Filter light source from distant direction */
-  feDistantLight: MergeAttrs<
-    NativeProps<SVGFEDistantLightElement>,
-    SVGAttributes
-  >;
+  feDistantLight: JSXFeDistantLightProps;
   /** Filter primitive for drop shadow effect */
-  feDropShadow: MergeAttrs<NativeProps<SVGFEDropShadowElement>, SVGAttributes>;
+  feDropShadow: JSXFeDropShadowProps;
   /** Filter primitive for flood fill */
-  feFlood: MergeAttrs<NativeProps<SVGFEFloodElement>, SVGAttributes>;
+  feFlood: JSXFeFloodProps;
   /** Transfer function for alpha channel */
-  feFuncA: MergeAttrs<NativeProps<SVGFEFuncAElement>, SVGAttributes>;
+  feFuncA: JSXFeFuncAProps;
   /** Transfer function for blue channel */
-  feFuncB: MergeAttrs<NativeProps<SVGFEFuncBElement>, SVGAttributes>;
+  feFuncB: JSXFeFuncBProps;
   /** Transfer function for green channel */
-  feFuncG: MergeAttrs<NativeProps<SVGFEFuncGElement>, SVGAttributes>;
+  feFuncG: JSXFeFuncGProps;
   /** Transfer function for red channel */
-  feFuncR: MergeAttrs<NativeProps<SVGFEFuncRElement>, SVGAttributes>;
+  feFuncR: JSXFeFuncRProps;
   /** Filter primitive for Gaussian blur */
-  feGaussianBlur: MergeAttrs<
-    NativeProps<SVGFEGaussianBlurElement>,
-    SVGAttributes
-  >;
+  feGaussianBlur: JSXFeGaussianBlurProps;
   /** Filter primitive for fetching external image */
-  feImage: MergeAttrs<NativeProps<SVGFEImageElement>, SVGAttributes>;
+  feImage: JSXFeImageProps;
   /** Filter primitive for compositing layers */
-  feMerge: MergeAttrs<NativeProps<SVGFEMergeElement>, SVGAttributes>;
+  feMerge: JSXFeMergeProps;
   /** Layer within feMerge composition */
-  feMergeNode: MergeAttrs<NativeProps<SVGFEMergeNodeElement>, SVGAttributes>;
+  feMergeNode: JSXFeMergeNodeProps;
   /** Filter primitive for morphological operations */
-  feMorphology: MergeAttrs<NativeProps<SVGFEMorphologyElement>, SVGAttributes>;
+  feMorphology: JSXFeMorphologyProps;
   /** Filter primitive for offset positioning */
-  feOffset: MergeAttrs<NativeProps<SVGFEOffsetElement>, SVGAttributes>;
+  feOffset: JSXFeOffsetProps;
   /** Filter light source from a point */
-  fePointLight: MergeAttrs<NativeProps<SVGFEPointLightElement>, SVGAttributes>;
+  fePointLight: JSXFePointLightProps;
   /** Filter primitive for specular lighting effect */
-  feSpecularLighting: MergeAttrs<
-    NativeProps<SVGFESpecularLightingElement>,
-    SVGAttributes
-  >;
+  feSpecularLighting: JSXFeSpecularLightingProps;
   /** Filter light source as a spotlight */
-  feSpotLight: MergeAttrs<NativeProps<SVGFESpotLightElement>, SVGAttributes>;
+  feSpotLight: JSXFeSpotLightProps;
   /** Filter primitive for tiling patterns */
-  feTile: MergeAttrs<NativeProps<SVGFETileElement>, SVGAttributes>;
+  feTile: JSXFeTileProps;
   /** Filter primitive for turbulence/noise generation */
-  feTurbulence: MergeAttrs<NativeProps<SVGFETurbulenceElement>, SVGAttributes>;
+  feTurbulence: JSXFeTurbulenceProps;
   /** Container for filter primitives */
-  filter: MergeAttrs<NativeProps<SVGFilterElement>, SVGAttributes>;
+  filter: JSXFilterProps;
   /** Container for non-SVG content (HTML) */
-  foreignObject: MergeAttrs<
-    NativeProps<SVGForeignObjectElement>,
-    SVGAttributes
-  >;
+  foreignObject: JSXForeignObjectProps;
   /** Group container for other SVG elements */
-  g: MergeAttrs<NativeProps<SVGGElement>, SVGAttributes>;
+  g: JSXGProps;
   /** Embedded raster image */
-  image: MergeAttrs<NativeProps<SVGImageElement>, SVGAttributes>;
+  image: JSXImageProps;
   /** Line shape between two points */
-  line: MergeAttrs<NativeProps<SVGLineElement>, SVGAttributes>;
+  line: JSXLineProps;
   /** Linear gradient fill definition */
-  linearGradient: MergeAttrs<
-    NativeProps<SVGLinearGradientElement>,
-    SVGAttributes
-  >;
+  linearGradient: JSXLinearGradientProps;
   /** Marker symbol for line endpoints or vertices */
-  marker: MergeAttrs<NativeProps<SVGMarkerElement>, SVGAttributes>;
+  marker: JSXMarkerProps;
   /** Alpha mask for compositing */
-  mask: MergeAttrs<NativeProps<SVGMaskElement>, SVGAttributes>;
+  mask: JSXMaskProps;
   /** Metadata container for SVG content */
-  metadata: MergeAttrs<NativeProps<SVGMetadataElement>, SVGAttributes>;
+  metadata: JSXMetadataProps;
   /** Motion path reference for animateMotion */
-  mpath: MergeAttrs<NativeProps<SVGMPathElement>, SVGAttributes>;
+  mpath: JSXMpathProps;
   /** Arbitrary path shape */
-  path: MergeAttrs<NativeProps<SVGPathElement>, SVGAttributes>;
+  path: JSXPathProps;
   /** Repeating pattern fill definition */
-  pattern: MergeAttrs<NativeProps<SVGPatternElement>, SVGAttributes>;
+  pattern: JSXPatternProps;
   /** Closed polygon shape */
-  polygon: MergeAttrs<NativeProps<SVGPolygonElement>, SVGAttributes>;
+  polygon: JSXPolygonProps;
   /** Open polyline shape */
-  polyline: MergeAttrs<NativeProps<SVGPolylineElement>, SVGAttributes>;
+  polyline: JSXPolylineProps;
   /** Radial gradient fill definition */
-  radialGradient: MergeAttrs<
-    NativeProps<SVGRadialGradientElement>,
-    SVGAttributes
-  >;
+  radialGradient: JSXRadialGradientProps;
   /** Rectangle shape */
-  rect: MergeAttrs<NativeProps<SVGRectElement>, SVGAttributes>;
+  rect: JSXRectProps;
   /** Script element within SVG namespace */
-  svgScript: MergeAttrs<NativeProps<SVGScriptElement>, SVGAttributes>;
+  svgScript: JSXSvgScriptProps;
   /** Set attribute value at specific time */
-  set: MergeAttrs<NativeProps<SVGSetElement>, SVGAttributes>;
+  set: JSXSetProps;
   /** Gradient color stop */
-  stop: MergeAttrs<NativeProps<SVGStopElement>, SVGAttributes>;
+  stop: JSXStopProps;
   /** Style element within SVG namespace */
-  svgStyle: MergeAttrs<NativeProps<SVGStyleElement>, SVGAttributes>;
+  svgStyle: JSXSvgStyleProps;
   /** Conditional processing container */
-  switch: MergeAttrs<NativeProps<SVGSwitchElement>, SVGAttributes>;
+  switch: JSXSwitchProps;
   /** Reusable graphic symbol definition */
-  symbol: MergeAttrs<NativeProps<SVGSymbolElement>, SVGAttributes>;
+  symbol: JSXSymbolProps;
   /** Text content element */
-  text: MergeAttrs<NativeProps<SVGTextElement>, SVGAttributes>;
+  text: JSXTextProps;
   /** Text along a path */
-  textPath: MergeAttrs<NativeProps<SVGTextPathElement>, SVGAttributes>;
+  textPath: JSXTextPathProps;
   /** Text span for styling substrings */
-  tspan: MergeAttrs<NativeProps<SVGTSpanElement>, SVGAttributes>;
+  tspan: JSXTspanProps;
   /** Accessible title for SVG content */
-  svgTitle: MergeAttrs<NativeProps<SVGTitleElement>, SVGAttributes>;
+  svgTitle: JSXSvgTitleProps;
   /** Reference to a reusable element */
-  use: MergeAttrs<NativeProps<SVGUseElement>, SVGAttributes>;
+  use: JSXUseProps;
   /** Named view of the SVG document */
-  view: MergeAttrs<NativeProps<SVGViewElement>, SVGAttributes>;
+  view: JSXViewProps;
 }
+
+interface JSXSvgProps extends MergeAttrs<NativeProps<SVGSVGElement>, SVGAttributes> {}
+interface JSXAnimateProps extends MergeAttrs<NativeProps<SVGAnimateElement>, SVGAttributes> {}
+interface JSXAnimateMotionProps extends MergeAttrs< NativeProps<SVGAnimateMotionElement>, SVGAttributes > {}
+interface JSXAnimateTransformProps extends MergeAttrs< NativeProps<SVGAnimateTransformElement>, SVGAttributes > {}
+interface JSXCircleProps extends MergeAttrs<NativeProps<SVGCircleElement>, SVGAttributes> {}
+interface JSXClipPathProps extends MergeAttrs<NativeProps<SVGClipPathElement>, SVGAttributes> {}
+interface JSXDefsProps extends MergeAttrs<NativeProps<SVGDefsElement>, SVGAttributes> {}
+interface JSXDescProps extends MergeAttrs<NativeProps<SVGDescElement>, SVGAttributes> {}
+interface JSXEllipseProps extends MergeAttrs<NativeProps<SVGEllipseElement>, SVGAttributes> {}
+interface JSXFeBlendProps extends MergeAttrs<NativeProps<SVGFEBlendElement>, SVGAttributes> {}
+interface JSXFeColorMatrixProps extends MergeAttrs< NativeProps<SVGFEColorMatrixElement>, SVGAttributes > {}
+interface JSXFeComponentTransferProps extends MergeAttrs< NativeProps<SVGFEComponentTransferElement>, SVGAttributes > {}
+interface JSXFeCompositeProps extends MergeAttrs<NativeProps<SVGFECompositeElement>, SVGAttributes> {}
+interface JSXFeConvolveMatrixProps extends MergeAttrs< NativeProps<SVGFEConvolveMatrixElement>, SVGAttributes > {}
+interface JSXFeDiffuseLightingProps extends MergeAttrs< NativeProps<SVGFEDiffuseLightingElement>, SVGAttributes > {}
+interface JSXFeDisplacementMapProps extends MergeAttrs< NativeProps<SVGFEDisplacementMapElement>, SVGAttributes > {}
+interface JSXFeDistantLightProps extends MergeAttrs< NativeProps<SVGFEDistantLightElement>, SVGAttributes > {}
+interface JSXFeDropShadowProps extends MergeAttrs<NativeProps<SVGFEDropShadowElement>, SVGAttributes> {}
+interface JSXFeFloodProps extends MergeAttrs<NativeProps<SVGFEFloodElement>, SVGAttributes> {}
+interface JSXFeFuncAProps extends MergeAttrs<NativeProps<SVGFEFuncAElement>, SVGAttributes> {}
+interface JSXFeFuncBProps extends MergeAttrs<NativeProps<SVGFEFuncBElement>, SVGAttributes> {}
+interface JSXFeFuncGProps extends MergeAttrs<NativeProps<SVGFEFuncGElement>, SVGAttributes> {}
+interface JSXFeFuncRProps extends MergeAttrs<NativeProps<SVGFEFuncRElement>, SVGAttributes> {}
+interface JSXFeGaussianBlurProps extends MergeAttrs< NativeProps<SVGFEGaussianBlurElement>, SVGAttributes > {}
+interface JSXFeImageProps extends MergeAttrs<NativeProps<SVGFEImageElement>, SVGAttributes> {}
+interface JSXFeMergeProps extends MergeAttrs<NativeProps<SVGFEMergeElement>, SVGAttributes> {}
+interface JSXFeMergeNodeProps extends MergeAttrs<NativeProps<SVGFEMergeNodeElement>, SVGAttributes> {}
+interface JSXFeMorphologyProps extends MergeAttrs<NativeProps<SVGFEMorphologyElement>, SVGAttributes> {}
+interface JSXFeOffsetProps extends MergeAttrs<NativeProps<SVGFEOffsetElement>, SVGAttributes> {}
+interface JSXFePointLightProps extends MergeAttrs<NativeProps<SVGFEPointLightElement>, SVGAttributes> {}
+interface JSXFeSpecularLightingProps extends MergeAttrs< NativeProps<SVGFESpecularLightingElement>, SVGAttributes > {}
+interface JSXFeSpotLightProps extends MergeAttrs<NativeProps<SVGFESpotLightElement>, SVGAttributes> {}
+interface JSXFeTileProps extends MergeAttrs<NativeProps<SVGFETileElement>, SVGAttributes> {}
+interface JSXFeTurbulenceProps extends MergeAttrs<NativeProps<SVGFETurbulenceElement>, SVGAttributes> {}
+interface JSXFilterProps extends MergeAttrs<NativeProps<SVGFilterElement>, SVGAttributes> {}
+interface JSXForeignObjectProps extends MergeAttrs< NativeProps<SVGForeignObjectElement>, SVGAttributes > {}
+interface JSXGProps extends MergeAttrs<NativeProps<SVGGElement>, SVGAttributes> {}
+interface JSXImageProps extends MergeAttrs<NativeProps<SVGImageElement>, SVGAttributes> {}
+interface JSXLineProps extends MergeAttrs<NativeProps<SVGLineElement>, SVGAttributes> {}
+interface JSXLinearGradientProps extends MergeAttrs< NativeProps<SVGLinearGradientElement>, SVGAttributes > {}
+interface JSXMarkerProps extends MergeAttrs<NativeProps<SVGMarkerElement>, SVGAttributes> {}
+interface JSXMaskProps extends MergeAttrs<NativeProps<SVGMaskElement>, SVGAttributes> {}
+interface JSXMetadataProps extends MergeAttrs<NativeProps<SVGMetadataElement>, SVGAttributes> {}
+interface JSXMpathProps extends MergeAttrs<NativeProps<SVGMPathElement>, SVGAttributes> {}
+interface JSXPathProps extends MergeAttrs<NativeProps<SVGPathElement>, SVGAttributes> {}
+interface JSXPatternProps extends MergeAttrs<NativeProps<SVGPatternElement>, SVGAttributes> {}
+interface JSXPolygonProps extends MergeAttrs<NativeProps<SVGPolygonElement>, SVGAttributes> {}
+interface JSXPolylineProps extends MergeAttrs<NativeProps<SVGPolylineElement>, SVGAttributes> {}
+interface JSXRadialGradientProps extends MergeAttrs< NativeProps<SVGRadialGradientElement>, SVGAttributes > {}
+interface JSXRectProps extends MergeAttrs<NativeProps<SVGRectElement>, SVGAttributes> {}
+interface JSXSvgScriptProps extends MergeAttrs<NativeProps<SVGScriptElement>, SVGAttributes> {}
+interface JSXSetProps extends MergeAttrs<NativeProps<SVGSetElement>, SVGAttributes> {}
+interface JSXStopProps extends MergeAttrs<NativeProps<SVGStopElement>, SVGAttributes> {}
+interface JSXSvgStyleProps extends MergeAttrs<NativeProps<SVGStyleElement>, SVGAttributes> {}
+interface JSXSwitchProps extends MergeAttrs<NativeProps<SVGSwitchElement>, SVGAttributes> {}
+interface JSXSymbolProps extends MergeAttrs<NativeProps<SVGSymbolElement>, SVGAttributes> {}
+interface JSXTextProps extends MergeAttrs<NativeProps<SVGTextElement>, SVGAttributes> {}
+interface JSXTextPathProps extends MergeAttrs<NativeProps<SVGTextPathElement>, SVGAttributes> {}
+interface JSXTspanProps extends MergeAttrs<NativeProps<SVGTSpanElement>, SVGAttributes> {}
+interface JSXSvgTitleProps extends MergeAttrs<NativeProps<SVGTitleElement>, SVGAttributes> {}
+interface JSXUseProps extends MergeAttrs<NativeProps<SVGUseElement>, SVGAttributes> {}
+interface JSXViewProps extends MergeAttrs<NativeProps<SVGViewElement>, SVGAttributes> {}
+
 
 // ─── JSX Namespace ──────────────────────────────────────────
 

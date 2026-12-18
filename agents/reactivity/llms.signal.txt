@@ -31,7 +31,7 @@ Runs `fn` with HMR slot registration turned off for signals it creates (re-entra
 
 ## How it works
 
-- A signal is a `Dep`: it keeps a dense array of subscribing `ReactiveEffect`s. The getter calls `track(this)`, the setter calls `trigger(this)` (see llms.effect.txt).
+- A signal is a `Dep`: it keeps a dense array of subscribing `ReactiveEffect`s and a `version`. The getter calls `track(this)`, the setter calls `trigger(this)`, which bumps `version` (see llms.effect.txt).
 - `trigger` does not run effects; it schedules them for the next microtask flush (see llms.scheduler.txt). So right after `count.value = 1`, effects have not run yet. Use `batch` or `flushSync` to run them synchronously.
 - Equality is `Object.is`: writing the same primitive is a no-op, `NaN` equals `NaN`, `+0` and `-0` differ.
 - Signals are shallow. Mutating an object or array inside a signal (`list.value.push(x)`, `user.value.name = "a"`) does not notify anyone. Replace the value instead.

@@ -13,7 +13,7 @@
  * Inspired by Vue 3 computed(), Solid createMemo().
  */
 
-import { type Dep, track, trigger, ReactiveEffect, getActiveEffectScope } from "./effect.ts";
+import { type Dep, track, notifySubscribers, ReactiveEffect, getActiveEffectScope } from "./effect.ts";
 
 // ─── Computed interface ────────────────────────────────────
 
@@ -34,10 +34,15 @@ class ComputedImpl<T> implements Computed<T>, Dep {
   [COMPUTED_BRAND] = true;
 
   subscribers: ReactiveEffect[] = [];
+  version = 0;
 
   _value!: T;
   _dirty = true;
   _effect: ReactiveEffect;
+  /** Set while the last evaluation threw, so the next read evaluates again. */
+  _failed = false;
+  /** A failure from a {@link refresh} that no read has received yet. */
+  _pendingError: { error: unknown } | null = null;
 
   constructor(getter: () => T) {
     const self = this;
@@ -51,9 +56,10 @@ class ComputedImpl<T> implements Computed<T>, Dep {
     // Override notify: don't schedule this effect via the scheduler.
     // Instead mark dirty and propagate to our own subscribers.
     this._effect.notify = function () {
-      if (!self._dirty) {
+      self._pendingError = null;
+      if (!self._dirty || self._failed) {
         self._dirty = true;
-        trigger(self);
+        notifySubscribers(self);
       }
     };
 
@@ -66,22 +72,62 @@ class ComputedImpl<T> implements Computed<T>, Dep {
   }
 
   get value(): T {
-    track(this);
-
-    if (this._dirty) {
-      this._effect.run();
-      this._dirty = false;
+    try {
+      return this.current();
+    } finally {
+      track(this);
     }
-
-    return this._value;
   }
 
   peek(): T {
-    if (this._dirty) {
-      this._effect.run();
-      this._dirty = false;
+    return this.current();
+  }
+
+  /**
+   * `Dep.refresh`, called by readers comparing versions before a re-run.
+   * Never throws: a failure is kept for the next read, which throws it
+   * instead of evaluating again.
+   */
+  refresh(): void {
+    try {
+      this.recompute();
+    } catch (error: unknown) {
+      this._pendingError = { error };
     }
+  }
+
+  /** The up-to-date value, or the failure a {@link refresh} kept for this read. */
+  private current(): T {
+    const pending = this._pendingError;
+    if (pending) {
+      this._pendingError = null;
+      throw pending.error;
+    }
+    this.recompute();
     return this._value;
+  }
+
+  /**
+   * Recomputes a dirty value only when a source it read actually changed (or
+   * the last evaluation threw), and bumps `version` only when the result
+   * differs (`Object.is`), the evaluation throws, or it recovers from a throw.
+   */
+  private recompute(): void {
+    if (!this._dirty) return;
+    if (this._failed || this._effect.needsRun()) {
+      const previous = this._value;
+      const recovering = this._failed;
+      try {
+        this._effect.run();
+      } catch (error: unknown) {
+        this._failed = true;
+        this.version++;
+        throw error;
+      }
+      this._failed = false;
+      if (recovering || !Object.is(previous, this._value)) this.version++;
+    }
+    this._dirty = false;
   }
 
   /**

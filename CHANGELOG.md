@@ -2,6 +2,19 @@
 
 All notable changes to **Sinwan** are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/) and Sinwan adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.8.0] — Computeds That Stop Unchanged Updates
+
+### Changed
+
+- **Readers of a `computed` no longer re-run when its result did not change.** Before, any change to a computed's sources re-ran every effect (and every computed) that read it, even when the getter returned the same value: `const isOdd = computed(() => n.value % 2 === 1)` re-ran its readers when `n` went from 1 to 3. Now each signal and computed carries a version that only goes up when its value actually changes (`Object.is` for computeds), and a scheduled effect compares the versions it read before running. A chain stops at the first computed whose result is unchanged. Effects that read signals directly behave as before. A getter that returns a new array or object on every run (`items.value.filter(…)`) still counts as changed.
+
+### Fixed
+
+- **Disposing many effects that read the same signal was quadratic.** Each dispose searched the signal's whole subscriber list: disposing 20,000 effects of one signal took ~92 ms (5,000: ~6 ms), which hit unmounting large lists whose rows read a shared signal (selection, theme). A disposed effect is now only counted, and dead entries are dropped in one pass once they are half the list: 20,000 now take ~1.3 ms. Subscribers stay a dense array (2.x Create 10k optimisation kept).
+- **Re-running an effect scanned every other subscriber of each signal it read.** Updating one signal read by 10,000 effects took ~45 ms; it now takes ~0.8 ms. An effect now checks its own few dependencies to know whether it is already subscribed.
+- **TypeScript 7.1 could fail on Sinwan's JSX types with TS2589 ("Type instantiation is excessively deep").** `JSX.IntrinsicElements` has a custom-element index signature, so TypeScript reads the type of every tag when it checks it, including in a project's own augmentation of `JSX.IntrinsicElements` (the documented way to type a custom element). Each tag's props were an inline `MergeAttrs<…>` type, so that read expanded all 176 tags at once; with TypeScript 7 checking files in parallel, it crossed the instantiation limit depending on how files were split between checkers (an augmentation against 2.7.4 failed on every run with TypeScript 7.1.2). Each tag's props are now a named interface, which TypeScript resolves lazily. The props themselves are unchanged.
+- **An effect that caught a throwing computed was never told when the computed recovered.** After the getter threw, later source changes were not passed on, so the effect kept its error state until something else it read changed. A failed computed now notifies its readers on every source change and counts recovering as a change.
+
 ## [2.7.4] — Focusable SVG Elements
 
 ### Fixed

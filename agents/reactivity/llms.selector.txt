@@ -16,7 +16,7 @@
 
 ## How it works
 
-`createSelector` creates one internal effect over `source`. It keeps a `Map` from key to a private `Dep`. When `source` changes, it triggers only the keys whose `equals` result flipped. A key's `Dep` is removed from the map when its last subscriber goes away (`onEmpty`).
+`createSelector` creates one internal effect over `source`. It keeps a `Map` from key to a private `Dep`. When `source` changes, it triggers only the keys whose `equals` result flipped (`trigger` bumps that key's `version`, so its readers re-run). A key's `Dep` is removed from the map when its last subscriber goes away (`onEmpty`).
 
 ## Examples
 

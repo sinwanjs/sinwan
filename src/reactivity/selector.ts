@@ -45,6 +45,7 @@ export function createSelector<T>(
     if (!dep) {
       dep = {
         subscribers: [],
+        version: 0,
         onEmpty: () => {
           deps.delete(key);
         },

@@ -18,7 +18,7 @@ Runs the pending flush synchronously, now. Does nothing if no flush is pending. 
 
 ### `interface EffectNode` — internal
 
-What the scheduler queues: `{ id: number; active: boolean; run(): void }`. `ReactiveEffect` implements it.
+What the scheduler queues: `{ id: number; active: boolean; update(): void }`. `ReactiveEffect` implements it; its `update()` re-runs the effect only when a dependency's `version` changed (llms.effect.txt).
 
 ### `scheduleEffect(effect: EffectNode): void` — internal
 
@@ -35,7 +35,7 @@ True while a flush is running. Not exported from `sinwan/reactivity`.
 ## How it works
 
 1. `scheduleEffect` adds to `pendingEffects` and, if no flush is scheduled, calls `queueMicrotask(flush)`.
-2. `flush` takes the queued effects, sorts them by `id` (creation order, so parents created before children run first), clears the queue and runs each active one. An error in an effect is caught and logged as `[Sinwan] Effect flush error:`; the others still run.
+2. `flush` takes the queued effects, sorts them by `id` (creation order, so parents created before children run first), clears the queue and calls `update()` on each active one, which runs it only if something it read actually changed (a computed that recomputed to an equal value does not count). An error in an effect is caught and logged as `[Sinwan] Effect flush error:`; the others still run.
 3. While a flush runs, it counts as scheduled, so a write made during it never queues another microtask: the effects it queues join the running flush. That holds for the microtask flush and for one started by `flushSync`.
 4. Effects queued during the flush are run in further passes, at most 10 extra passes. Anything still queued after that stays queued (no new microtask), runs again on the next update, and warns once in development (SW208).
 5. After the effects, the queued `nextTick` callbacks run.

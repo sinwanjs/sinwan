@@ -92,6 +92,7 @@ class SignalImpl<T> implements Signal<T>, Dep {
   [SIGNAL_BRAND] = true;
 
   subscribers: import("./effect.ts").ReactiveEffect[] = [];
+  version = 0;
   private _value: T;
   private _manualSubs = new Set<(value: T) => void>();
 

@@ -34,6 +34,8 @@ The helper types (`NativeProps`, `MergeAttrs`, `SinwanEventHandler`, `ReactiveDo
 
 `NativeProps<T>` maps each key of the DOM element type `T`: `on*` keys become typed handlers, the others `Reactive` values; `children`, `style`, `class`, `ref`, `key` and `data-*` are added. `MergeAttrs` then lays the curated attribute interfaces over it. Types only: nothing here runs.
 
+Each tag's props are a named, non-exported interface (`interface JSXAProps extends MergeAttrs<NativeProps<HTMLAnchorElement>, AnchorHTMLAttributes> {}`, `JSXDivProps`, `JSXSvgProps`, …), and the element maps point at those names. `JSX.IntrinsicElements` has a custom-element index signature, so when TypeScript checks it (and every user augmentation of it) it reads the type of every member. An interface is resolved lazily, so that read stays cheap; an inline `MergeAttrs<…>` would expand all 176 tags' mapped types in one statement and, with TypeScript 7 checking files in parallel, could exceed its instantiation limit (TS2589).
+
 ## Examples
 
 ```tsx
@@ -72,6 +74,7 @@ console.log(root.querySelector("p")!.textContent, root.querySelector("p")!.class
 
 ## Pitfalls
 
+- **Adding a tag: give it its own `JSX<Tag>Props` interface** and point the map at it. An inline `name: MergeAttrs<…>` member brings back TS2589 under TypeScript 7.1+ (`__tests__/jsx-intrinsic-elements-tsc.test.ts` emits the declarations with 8 checkers). Before 2.8.0 the members were inline: the package's declaration build, and a user's augmentation of `JSX.IntrinsicElements`, failed with TS2589 on TypeScript 7.1.2 depending on how files were split between checkers.
 - Before 2.7.2, `orient` on `<marker>`, `xmlns`, the animation attributes and `in`/`in2`/`stdDeviation` did not type-check (the renderer always wrote them); a `ref` that called `setAttribute` was the workaround.
 - **camelCase SVG attributes do not work** (`strokeWidth` is written as a `strokeWidth` attribute, which SVG ignores) and do not type-check: write `stroke-width`.
 - **`value` on inputs is a string**: `value={count}` with a number signal does not type-check; pass `() => String(count.value)`.
