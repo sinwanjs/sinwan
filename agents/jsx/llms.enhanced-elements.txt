@@ -12,8 +12,9 @@ The enhanced tags (enhancers run in `jsx()`, llms.jsx-runtime.txt; compiled JSX 
 
 | Tag | Enhanced props | Behaviour |
 | --- | --- | --- |
-| `form` | `action={fn}` (a function) | Adds `method="post"` and a submit handler: `preventDefault()`, then an `onSubmit` prop (camelCase) if given, then `fn(new FormData(form))` run as an action (batched, a transition, tracked until it settles; `useOptimistic` waits for it); `useFormStatus()` (sinwan/react) in components inside **this** form is pending meanwhile; the form is `reset()` when `fn` resolves. A string `action` is a normal attribute. |
-| `input`, `button` | `formAction={fn}` | The function replaces the form's `action` when the form is submitted with this button (the submitter). The element's own `ref` still runs. |
+| `form` | `action={fn}` (a function) | Adds `method="post"` and a submit handler: `preventDefault()`, then an `onSubmit` (or `onsubmit`) prop if given, then `fn(new FormData(form))` run as an action (batched, a transition, tracked until it settles; `useOptimistic` waits for it); `useFormStatus()` (sinwan/react) in components inside **this** form is pending meanwhile; the form is `reset()` when `fn` resolves. A string `action` is a normal attribute. |
+| `form` | `action={url.value}`, a signal or a computed (live) | While the value is a URL: the `action` attribute, kept up to date, also in server HTML; the browser sends the form. While it is a function: as above. |
+| `input`, `button` | `formAction={fn}` | The function replaces the form's `action` when the form is submitted with this button (the submitter). The element's own `ref` still runs. A live value works as on `form`: a URL is the `formaction` attribute. |
 | `input` | `value`/`defaultValue`, `checked`/`defaultChecked` | Passed through as `value`/`checked`; throws if both forms are given ("must be either controlled or uncontrolled"). |
 | `select` | `value` (reactive), `defaultValue` (`string \| string[]` for `multiple`) | Selects the matching options when the element is created, and again on each change of a reactive `value`. On the server, the matching `<option>`s (by `value` attribute, else by text) get `selected`. Throws if both are given. |
 | `textarea` | `value` (reactive), `defaultValue` | Sets the textarea's value (and keeps it in sync with a reactive `value`); on the server the value is the textarea's text. A dynamic `defaultValue` is read once (it is the initial value). Children throw ("does not accept children"); both props throw. |
@@ -40,6 +41,8 @@ The function `formAction` registered for a submit button; resets of the process-
 ## How it works
 
 `registerEnhancedElements` maps each tag to its enhancer. When `jsx()` builds one of these tags, the enhancer returns new props (usually with a `ref` callback that does the DOM work when the element is created, composed with the element's own `ref`, and an effect for reactive values), possibly new content, or a replacement element (an empty fragment for a duplicate stylesheet or script). Head elements are moved by their `ref` on the client. On the server the refs do nothing: the enhancers give the value as content (`textarea`), as an attribute (`progress`), or as markers the server renderers read and never write (`__sinwanHead` for head elements, `__sinwanSelectValue` for a select's value; src/common/element-markers.ts). The "already inserted" sets live for the page in the browser, and per request (in the server render's context) on the server.
+
+A live `action` / `formAction` is a signal, a computed, a `sinwan/react` hook getter, or a `_$bindAttr` descriptor, which sinwan-compiler 2.2.1 emits for `action={url.value}`. It is read when the element renders and on submit. A plain function is never called before the submit: `() => url.value` and `() => save()` look the same.
 
 ## Examples
 
@@ -122,6 +125,8 @@ console.log(html.slice(html.indexOf("<title"), html.indexOf("</head>")));
 - **`<title>` children are text only**: an element inside (`<title><b>x</b></title>`) throws and the component renders nothing.
 - **Head elements go to `<head>` only with `renderShell` (or `hoistHead`)**; `renderToString`, the streams and `streamShell` write them where they appear (inside the body). For SEO with streams, pass `title`/`head` to `streamShell`.
 - **`<form action={fn}>` resets the form after `fn` resolves**, like React; keep the values in signals if you need them after submit. A rejected `fn` is not caught.
+- **`action={() => url.value}` is not a URL**: a plain function runs on submit, and the string it returns is ignored (SW213). Write `action={url.value}` or `action={url}`. Before 2.8.1 (and sinwan-compiler 2.2.1) every live URL was lost this way.
+- **A component that forwards `action`** (`<form action={props.action}>`) reads the prop when it renders, and a zero-argument function on a component prop is a getter: `<Send action={() => save()} />` would call `save` then (SW101). Give the function a parameter, or name the prop `on…`.
 - **An element with `onLoad`/`onError` (camelCase) is not moved** into the head; lowercase `onload` does not count as one.
 - Duplicate stylesheets are skipped by `href` for the whole page lifetime: rendering the same `href` with another `precedence` later keeps the first.
 - Before 2.6.1: on a server only the first request rendered stylesheets/async scripts; `<textarea value>` was empty and `<select value>`/`<progress value>` had no effect in server HTML; head elements stayed in the body; `<title>{a} · b</title>` threw; a function `formAction` replaced the element's `ref`, and a `ref` object on an enhanced tag threw.

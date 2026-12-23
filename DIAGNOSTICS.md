@@ -120,3 +120,7 @@ The container already holds a Sinwan app (hydrated or mounted), and its server m
 ### SW212 — async component without server markers
 
 The hydratable renderers wrap what an async component rendered in `<!--sinwan-a-->…<!--/sinwan-a-->`, so hydration can adopt those nodes when its promise resolves. This server HTML has no such markers (it comes from an older renderer, or was post-processed): the component's server nodes stay static. Render the page with the same Sinwan version's hydratable renderers, and keep HTML comments (minifiers often strip them).
+
+### SW213 — a form action returned a URL
+
+`action` on `<form>` and `formAction` on `<input>` and `<button>` take a URL or a function to run on submit. A plain function is always the second: it is never called while rendering, so `action={() => url.value}` has no URL. Pass the string, signal or computed itself (`action={url}`), or a live read in compiled JSX (`action={url.value}`, sinwan-compiler 2.2.1 or later). The same happens to a live read passed to a component that spreads its props on the form or button; read the prop there instead (`action={props.action}`).

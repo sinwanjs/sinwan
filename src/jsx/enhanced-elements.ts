@@ -21,7 +21,10 @@
 import type { SinwanElement } from "../types.ts";
 import { normalizeChildren, registerEnhancedElements } from "./jsx-runtime.ts";
 import { effect } from "../reactivity/index.ts";
-import { isReactive, resolve } from "../reactivity/index.ts";
+import { isComputed, isReactive, isSignal, resolve } from "../reactivity/index.ts";
+import { devWarn } from "../dev/warn.ts";
+import { isBindingDescriptor } from "../renderer/template-identity.ts";
+import { STATE_GETTER_MARKER } from "../react/_types/hooks.ts";
 import { isServer } from "../react/_internal/is-server.ts";
 import { _setFormStatus } from "../react/use-form-status.ts";
 import { runAction } from "../react/_internal/scheduler.ts";
@@ -65,28 +68,79 @@ function insertedSet(pageSet: Set<string>, key: string): Set<string> | null {
   return created;
 }
 
+type FormAction = (formData: FormData) => void | Promise<void>;
+
+function isFormAction(value: unknown): value is FormAction {
+  return typeof value === "function";
+}
+
+function isStateGetter(value: unknown): value is () => unknown {
+  return typeof value === "function" && STATE_GETTER_MARKER in value;
+}
+
+/**
+ * True for a value that is read and followed: a compiled read (`_$bindAttr`),
+ * a signal, a computed or a hook getter. A plain function is not: it is the
+ * function to run on submit, and nothing tells it apart from a getter.
+ */
+function isLiveValue(value: unknown): boolean {
+  return (
+    isBindingDescriptor(value) || isSignal(value) || isComputed(value) || isStateGetter(value)
+  );
+}
+
+/** The current value behind a live value. A plain function is returned, never called. */
+function readLiveValue(value: unknown): unknown {
+  if (isBindingDescriptor(value)) return readLiveValue(value.getter());
+  if (isSignal(value) || isComputed(value)) return readLiveValue(value.value);
+  if (isStateGetter(value)) return readLiveValue(value());
+  return value;
+}
+
+/** The URL a live action holds now; `undefined` while it holds a function. */
+function readActionUrl(action: unknown): unknown {
+  const current = readLiveValue(action);
+  return isFormAction(current) ? undefined : current;
+}
+
 // ─── formAction registry (used by <input> and <button>) ───
 
-const FORM_ACTION_REGISTRY = new WeakMap<
-  Element,
-  (formData: FormData) => void | Promise<void>
->();
+/** Submitters to their `formAction`: a function, or a live value that may hold one. */
+const FORM_ACTION_REGISTRY = new WeakMap<Element, unknown>();
 const FORM_ACTION_MARKER = "data-sinwan-formaction";
 
 /** @internal — used by `<Form>` to look up a submitter's function formAction. */
 export function _resolveFormAction(
   submitter: Element | null,
-): ((formData: FormData) => void | Promise<void>) | undefined {
+): FormAction | undefined {
   if (!submitter || !(FORM_ACTION_MARKER in submitter)) return undefined;
-  return FORM_ACTION_REGISTRY.get(submitter);
+  const action = readLiveValue(FORM_ACTION_REGISTRY.get(submitter));
+  return isFormAction(action) ? action : undefined;
 }
 
-function registerFormAction(
-  element: Element,
-  action: (formData: FormData) => void | Promise<void>,
-): void {
+function registerFormAction(element: Element, action: unknown): void {
   FORM_ACTION_REGISTRY.set(element, action);
-  (element as any)[FORM_ACTION_MARKER] = true;
+  Reflect.set(element, FORM_ACTION_MARKER, true);
+}
+
+/** Props of a submitter (`<input>`, `<button>`) with its `formAction` applied; its own `ref` still runs. */
+function withFormAction(
+  props: Record<string, unknown>,
+  formAction: unknown,
+): Record<string, unknown> {
+  const live = isLiveValue(formAction);
+  if (!live && !isFormAction(formAction)) return { ...props, formAction };
+
+  const ref = composeRef(props.ref, [(el) => {
+    if (el) registerFormAction(el, formAction);
+  }]);
+  if (!live) return { ...props, [FORM_ACTION_MARKER]: "", ref };
+  return {
+    ...props,
+    formAction: () => readActionUrl(formAction),
+    [FORM_ACTION_MARKER]: () => (isFormAction(readLiveValue(formAction)) ? "" : undefined),
+    ref,
+  };
 }
 
 // ─── Textarea ──────────────────────────────────────────────
@@ -693,19 +747,7 @@ function enhanceInput(props: Record<string, unknown>): Record<string, unknown> {
   if (onChange != null) inputProps.onChange = onChange;
   if (readOnly != null) inputProps.readOnly = readOnly;
 
-  if (typeof formAction === "function") {
-    const action = formAction as (formData: FormData) => void | Promise<void>;
-    return {
-      ...inputProps,
-      [FORM_ACTION_MARKER]: "",
-      // Keep the element's own ref as well.
-      ref: composeRef(inputProps.ref, [(el) => {
-        if (el) registerFormAction(el, action);
-      }]),
-    };
-  }
-
-  return { ...inputProps, formAction };
+  return withFormAction(inputProps, formAction);
 }
 
 // ─── Button ────────────────────────────────────────────────
@@ -714,20 +756,7 @@ function enhanceButton(
   props: Record<string, unknown>,
 ): Record<string, unknown> {
   const { formAction, ...rest } = props;
-
-  if (typeof formAction === "function") {
-    const action = formAction as (formData: FormData) => void | Promise<void>;
-    return {
-      ...rest,
-      [FORM_ACTION_MARKER]: "",
-      // Keep the element's own ref as well.
-      ref: composeRef(rest.ref, [(el) => {
-        if (el) registerFormAction(el, action);
-      }]),
-    };
-  }
-
-  return { ...rest, formAction };
+  return withFormAction(rest, formAction);
 }
 
 // ─── Form ──────────────────────────────────────────────────
@@ -735,21 +764,23 @@ function enhanceButton(
 function enhanceForm(props: Record<string, unknown>): Record<string, unknown> {
   const { action, onSubmit, ...rest } = props;
 
-  if (typeof action === "string" || action === undefined) {
+  const live = isLiveValue(action);
+  if (!live && !isFormAction(action)) {
     return { ...rest, action, onSubmit };
   }
+  const userSubmit = onSubmit ?? rest.onsubmit;
 
   const handleSubmit = (event: SubmitEvent) => {
-    event.preventDefault();
-    if (onSubmit) (onSubmit as any)(event);
+    const currentAction = readLiveValue(action);
+    if (isFormAction(currentAction)) event.preventDefault();
+    if (typeof userSubmit === "function") userSubmit(event);
+    if (!isFormAction(currentAction)) return;
     if (isServer()) return;
 
     const formEl = event.target as HTMLFormElement;
     const formData = new FormData(formEl);
 
-    const submitter = (event as any).submitter as Element | null;
-    const submitterAction = _resolveFormAction(submitter);
-    const activeAction = submitterAction ?? (action as any);
+    const activeAction = _resolveFormAction(event.submitter) ?? currentAction;
 
     _setFormStatus(formEl, {
       pending: true,
@@ -773,12 +804,25 @@ function enhanceForm(props: Record<string, unknown>): Record<string, unknown> {
       finish();
       throw error;
     }
+    if (typeof __DEV__ !== "undefined" && __DEV__ && typeof result === "string") {
+      devWarn(
+        "SW213",
+        `a form action returned "${result}": a plain function given as action or formAction runs on submit, so a URL it returns is not used. Pass the signal, computed or string itself; compiled JSX (sinwan-compiler 2.2.1 or later) also accepts a live read (action={url.value}).`,
+      );
+    }
     Promise.resolve(result)
       .then(() => formEl.reset())
       .finally(finish);
   };
 
-  return { ...rest, method: "post", onSubmit: handleSubmit };
+  if (!live) return { ...rest, method: "post", onSubmit: handleSubmit };
+  return {
+    ...rest,
+    method: () =>
+      isFormAction(readLiveValue(action)) ? "post" : resolve(readLiveValue(rest.method)),
+    action: () => readActionUrl(action),
+    onSubmit: handleSubmit,
+  };
 }
 
 // ─── Registration ──────────────────────────────────────────

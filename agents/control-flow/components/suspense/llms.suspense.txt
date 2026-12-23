@@ -59,6 +59,7 @@ console.log(root.textContent); // "Ada"
 - **Register lifecycle hooks before the first `await`** in an async component (llms.lifecycle.txt).
 - Import `Suspense` from `sinwan/react`; `sinwan/control-flow` does not export it.
 - On the server the fallback is never rendered: the response waits for the content.
+- Before 2.8.1, a `Suspense` directly in a `For` or `Index` row kept its fallback when a promise it waited on resolved.
 
 ## Related
 

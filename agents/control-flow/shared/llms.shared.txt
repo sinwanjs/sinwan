@@ -14,7 +14,7 @@ All internal.
 - `insertNode(parent, child, anchor)` — insert before `anchor`, or append.
 - `clearChildren(block)` — unmount a reactive block's children and reset `block.children`.
 - `clearMountedBetweenAnchors(block, children)` — unmount children between a block's anchors: one by one for up to 4, with a DOM `Range` for more.
-- `renderBlockContent(content, parent, anchor, namespace, owner): MountedNode[]` — mount a node or an array of nodes under the owner component.
+- `renderBlockContent(content, parent, anchor, namespace, owner): MountedNode[]` — mount a node or an array of nodes under the owner component, in `hostOf(parent, anchor)`.
 - `withOptionalInstance(owner, fn)` — run `fn` with `owner` as the current instance when there is one.
 - `fireMountedAndQueueUpdated(owner)` — `onMounted` for new content, then queue the owner's `onUpdated`.
 - `fireMountedForSubtree(node)` — `onMounted` for every component in a mounted subtree.

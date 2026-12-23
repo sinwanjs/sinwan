@@ -17,6 +17,7 @@ import { SUSPENSE_TYPE } from "../../const.ts";
 import { Suspense as SuspenseFactory } from "../../identity.ts";
 import { registerControlFlowBlock } from "../../registry.ts";
 import { fireMountedAndQueueUpdated } from "../../shared/fireMountedAndQueueUpdated.ts";
+import { hostOf } from "../../shared/hostOf.ts";
 import { resolveFallbackDelay } from "../../shared/resolveFallbackDelay.ts";
 import { withOptionalInstance } from "../../shared/withOptionalInstance.ts";
 
@@ -52,7 +53,12 @@ export function renderSuspenseBlock(
 
   const renderFallback = () => {
     fallbackNode = withOptionalInstance(owner, () =>
-      renderNodeToDOM(props.fallback, parent, block.endAnchor, namespace),
+      renderNodeToDOM(
+        props.fallback,
+        hostOf(parent, block.endAnchor),
+        block.endAnchor,
+        namespace,
+      ),
     );
   };
   const cancelFallbackTimer = () => {
@@ -96,6 +102,7 @@ export function renderSuspenseBlock(
       children != null ? (Array.isArray(children) ? children : [children]) : [];
 
     const nodes: MountedNode[] = [];
+    const host = hostOf(parent, block.endAnchor);
 
     try {
       for (const child of childArray) {
@@ -104,7 +111,7 @@ export function renderSuspenseBlock(
             withOptionalInstance(owner, () =>
               renderNodeToDOM(
                 child as SinwanNode,
-                parent,
+                host,
                 block.endAnchor,
                 namespace,
               ),

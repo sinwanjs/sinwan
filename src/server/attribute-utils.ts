@@ -81,7 +81,7 @@ export function renderServerAttribute(key: string, value: unknown): string {
 
   // Block dangerous URLs in sensitive attributes (XSS prevention)
   if (
-    URL_ATTRIBUTES.has(key) &&
+    URL_ATTRIBUTES.has(key.toLowerCase()) &&
     typeof attrValue === "string" &&
     hasDangerousProtocol(attrValue)
   ) {

@@ -12,7 +12,7 @@ afterAll(() => {
 });
 
 /** Type-checks `source` as a consumer file of this package's JSX types, with TypeScript checking files in parallel. */
-function typecheck(source: string): { exitCode: number; output: string } {
+function typecheck(source: string): { exitCode: number | null; output: string } {
   writeFileSync(
     join(dir, "tsconfig.json"),
     JSON.stringify({

@@ -69,6 +69,7 @@ console.log(root.querySelector(".title")!.tagName, root.textContent, cardSetups)
 
 - **`component` must be a component or a tag name, not JSX.** `component={() => <Row />}` is a zero-argument function, so it is read as a getter: `Dynamic` receives an element and renders nothing (SW106 at compile time, SW207 at runtime). Pass `component={Row}`.
 - **A component written as a plain zero-parameter function has the same problem** (`function Row() {…}` passed as `component`): it is called as a getter. Wrap it in `cc` (a `cc` component takes `props`).
+- Before 2.8.1, a `Dynamic` directly in a `For` or `Index` row disappeared when its component changed.
 - Changing `component` remounts (state lost); changing other props does not.
 
 ## Related

@@ -2,6 +2,20 @@
 
 All notable changes to **Sinwan** are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/) and Sinwan adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.8.1] — Blocks in List Rows, Live Form Actions
+
+### Fixed
+
+- **`<Dynamic>`, `<Key>` and `<Suspense>` directly in a `<For>` or `<Index>` row broke on their first change.** `Dynamic` disappeared when its component changed, `Key` when its key changed, and a `Suspense` waiting on a promise kept its fallback forever (`insertBefore` … "is not a child of this node" in the console). Rows are first rendered in a fragment that is then moved into the page, and these blocks kept inserting into the emptied fragment. They now insert where the row is, as `Show`, `Switch` and `For` already did.
+- **A form's URL was lost when it was read live.** `<form action={url.value}>`, `action={signal}` and `action={computed}` were taken for a function to run on submit: no `action` attribute, on the client or in server HTML, and submitting did nothing. The URL is now written and followed, and the browser sends the form. A live value may also hold a function, which runs on submit, or switch between the two. The same goes for `formAction` on `<input>` and `<button>`. **`action={url.value}` in compiled JSX also needs sinwan-compiler 2.2.1**, which marks it as a read; a signal or computed passed as is works with any version.
+- **`<form action={null}>`** threw on submit; it is now a form without an action.
+- **A lowercase `onsubmit` was dropped on a form whose `action` is a function.** It now runs before the action, like `onSubmit`.
+- **Server HTML did not block a `javascript:` URL in `formAction`**, as it does for `action` and `href`: the check missed the camel-case name.
+
+### Added
+
+- **SW213** (development): a function given as `action` or `formAction` returned a string on submit. It is probably a getter for a URL, which is not used.
+
 ## [2.8.0] — Computeds That Stop Unchanged Updates
 
 ### Changed
