@@ -5,7 +5,7 @@
  *
  *   dist/reactivity/signal.d.ts → agents/reactivity/llms.signal.txt
  *   dist/reactivity.d.ts (shim) → agents/reactivity/llms.index.txt
- *   dist/jsx-runtime.d.ts (shim of one file: `export * from './jsx/jsx-runtime'`) → agents/jsx/llms.jsx-runtime.txt
+ *   dist/jsx-runtime.d.ts (shim of one file: `export * from './jsx/jsx-runtime.ts'`) → agents/jsx/llms.jsx-runtime.txt
  *
  * Idempotent: an existing pointer line is replaced, never duplicated.
  */
@@ -48,8 +48,8 @@ for (const entry of coveredEntries()) {
 }
 
 // A root entry shim that re-exports one documented file (no folder index):
-// `export * from './jsx/jsx-runtime';` names that file's doc.
-const SINGLE_FILE_SHIM = /^export \* from '\.\/([\w/-]+)';\s*$/;
+// `export * from './jsx/jsx-runtime.ts';` names that file's doc.
+const SINGLE_FILE_SHIM = /^export \* from '\.\/([\w/-]+)\.ts';\s*$/;
 for (const name of readdirSync(DIST)) {
   if (!name.endsWith(".d.ts")) continue;
   const file = join(DIST, name);

@@ -6,7 +6,7 @@
  */
 
 import type { SinwanComponent, SinwanElement, SinwanNode } from "../types.ts";
-import type { SinwanCustomElementProps, SinwanIntrinsicElements, SinwanSVGElements } from "./jsx-types";
+import type { SinwanCustomElementProps, SinwanIntrinsicElements, SinwanSVGElements } from "./jsx-types.ts";
 
 // ─── Internal JSX types ─────────────────────────────────────
 

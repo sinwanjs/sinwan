@@ -5,7 +5,7 @@
  * Mirrors React's FC model but compiles to optimized string builders.
  */
 
-import type { HtmlEscapedString } from "./jsx/jsx-runtime";
+import type { HtmlEscapedString } from "./jsx/jsx-runtime.ts";
 import type { Signal, Computed } from "./reactivity/index.ts";
 
 /**

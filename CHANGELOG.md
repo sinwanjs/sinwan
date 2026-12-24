@@ -2,6 +2,12 @@
 
 All notable changes to **Sinwan** are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/) and Sinwan adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.8.2] — Types With NodeNext
+
+### Fixed
+
+- **TypeScript found no types in projects with `module` or `moduleResolution` set to `Node16` or `NodeNext`.** `import { signal } from "sinwan/reactivity"` failed with TS2305 ("has no exported member"), and every JSX element was `any`. The declarations of 13 of the 14 entries, and three files behind them, imported each other without a file ending, which Node's rules do not resolve. They now name the file. Projects with `moduleResolution: "bundler"` were not affected, and nothing changes when an app runs.
+
 ## [2.8.1] — Blocks in List Rows, Live Form Actions
 
 ### Fixed

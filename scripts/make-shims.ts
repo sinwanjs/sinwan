@@ -15,7 +15,8 @@ import { existsSync } from "node:fs";
 import { dirname, relative } from "node:path";
 
 const ROOT = `${import.meta.dir}/..`;
-const DIST = `${ROOT}/dist`;
+/** Output folder: `dist/`, or the one given as `bun run scripts/make-shims.ts <folder>`. */
+const DIST = process.argv[2] ?? `${ROOT}/dist`;
 
 interface PublicEntry {
   /** Public name used in `dist/<name>.*` */
@@ -80,9 +81,10 @@ const shim = (name: string, internal: string, suffix: string): string => {
   return `export * from '${rel}';\n`;
 };
 
+/** The path ends with `.ts`, as in the emitted declarations: `NodeNext` resolves no import without an ending. */
 const dtsShim = (typesPath: string, name: string) => {
   if (typesPath === name) return null;
-  return `export * from './${typesPath}';\n`;
+  return `export * from './${typesPath}.ts';\n`;
 };
 
 await mkdir(DIST, { recursive: true });
