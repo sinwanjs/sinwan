@@ -26,6 +26,8 @@ export interface SSRContext {
   fetchCache: Map<string, FetchCacheEntry>;
   /** Pending fetch promises for two-pass SSR rendering */
   pendingFetches: Set<Promise<unknown>>;
+  /** Requests that run right now, by cache key, when parts of the page are rendered at the same time: a second reader waits for the first one's answer. */
+  runningFetches?: Map<string, Promise<unknown>>;
   /** Base URL for resolving relative fetch URLs during SSR */
   baseUrl?: string;
   /** The render's abort signal (`cacheSignal()` in `sinwan/react`), if one was given. */

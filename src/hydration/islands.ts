@@ -19,6 +19,8 @@
 import type { SinwanComponent } from "../types.ts";
 import type { AppInstance } from "../renderer/types.ts";
 import { hydrateApp } from "./hydrate.ts";
+import { lateStore } from "./late.ts";
+import { LATE_MISSING_PREFIX, LATE_WAITING_PREFIX, parseLateMarker } from "./markers.ts";
 import {
   ISLAND_ATTR,
   ISLAND_PATH_ATTR,
@@ -43,6 +45,11 @@ export interface HydrateIslandsOptions {
    * `console.error`. The island is skipped on parse failure.
    */
   onError?: (name: string, error: unknown, element: Element) => void;
+  /**
+   * Optional callback invoked for each island once it is live, also for those
+   * in a late part of the page, which arrive after `hydrateIslands` returned.
+   */
+  onHydrated?: (island: HydratedIsland) => void;
 }
 
 export interface HydratedIsland {
@@ -57,7 +64,8 @@ export interface HydratedIsland {
 /**
  * Hydrate every island under `root` using `registry` to resolve component
  * names. Returns an array of `{ name, element, instance }` tuples so callers
- * can later unmount specific islands.
+ * can later unmount specific islands. Islands in a part of the page that has
+ * not arrived yet are hydrated when it does (`onHydrated` tells about them).
  */
 export function hydrateIslands(
   registry: IslandRegistry,
@@ -85,10 +93,13 @@ export function hydrateIslands(
       console.error(`[sinwan] island "${name}" failed to hydrate:`, err);
     });
 
-  const elements = collectIslandElements(root);
   const hydrated: HydratedIsland[] = [];
+  const hydrateUnder = (place: ParentNode) => {
+    collectIslandElements(place).forEach(hydrateIsland);
+    for (const open of waitingParts(place)) followPart(open, hydrateUnder);
+  };
 
-  elements.forEach((el: Element) => {
+  const hydrateIsland = (el: Element) => {
     const name = el.getAttribute(ISLAND_ATTR);
     if (!name) return;
     // Already live (hydrated by an earlier call, by `hydrate`, or mounted).
@@ -119,10 +130,42 @@ export function hydrateIslands(
       el.getAttribute(ISLAND_PATH_ATTR) ?? undefined,
     );
     markIslandHydrated(el);
-    hydrated.push({ name, element: el, instance });
-  });
+    const island: HydratedIsland = { name, element: el, instance };
+    hydrated.push(island);
+    options.onHydrated?.(island);
+  };
 
-  return hydrated;
+  hydrateUnder(root);
+  return [...hydrated];
+}
+
+/** The places under `root` whose content is still to come and which no component waits for. */
+function waitingParts(root: ParentNode): Comment[] {
+  const store = lateStore();
+  const out: Comment[] = [];
+  if (!store || store.over) return out;
+  const walker = document.createTreeWalker(root, 128 /* SHOW_COMMENT */);
+  while (walker.nextNode()) {
+    const open = walker.currentNode as Comment;
+    const marker = parseLateMarker(open.data);
+    if (marker?.place === "waiting" && !store.wait.has(marker.id)) out.push(open);
+  }
+  return out;
+}
+
+/** Puts the content of a late part in its place when it arrives, then calls `hydrateUnder` for its elements. */
+function followPart(open: Comment, hydrateUnder: (place: ParentNode) => void): void {
+  const store = lateStore();
+  const id = open.data.slice(LATE_WAITING_PREFIX.length);
+  store?.wait.set(id, (content) => {
+    if (!content) {
+      open.data = LATE_MISSING_PREFIX + id;
+      return;
+    }
+    store.put(open, content);
+    const parent = open.parentNode;
+    if (parent) hydrateUnder(parent);
+  });
 }
 
 /**

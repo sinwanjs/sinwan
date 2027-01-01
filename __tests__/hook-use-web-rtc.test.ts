@@ -559,6 +559,140 @@ describe("useWebRTC media controls", () => {
   });
 });
 
+describe("useWebRTC opening and closing devices", () => {
+  const live = (rtc: ReturnType<typeof useWebRTC>, kind: "audio" | "video") =>
+    fakePeer(rtc).senders.filter((sender) => sender.track?.kind === kind);
+
+  it("adds a camera to a sound call, stops it, and opens it again in the same place", async () => {
+    const call = await connected({ audio: true });
+    expect(call.a.videoEnabled.value).toBe(false);
+    expect(await call.a.openDevice("video")).toBe(true);
+    await settle();
+    expect(call.devicesA.userMediaCalls.at(-1)).toEqual({ video: true });
+    expect(call.a.videoEnabled.value).toBe(true);
+    const first = live(call.a, "video")[0];
+    const camera = first?.track;
+    expect(call.b.remoteTracks.value.map((track) => track.kind)).toEqual(["audio", "video"]);
+
+    call.a.closeDevice("video");
+    await settle();
+    expect(camera?.stopped).toBe(true);
+    expect(call.a.videoEnabled.value).toBe(false);
+    expect(live(call.a, "video")).toHaveLength(0);
+    expect(call.a.localStream.value?.getVideoTracks()).toHaveLength(0);
+    expect(call.b.remoteTracks.value.map((track) => track.kind)).toEqual(["audio"]);
+
+    expect(await call.a.openDevice("video", { facingMode: "user" })).toBe(true);
+    await settle();
+    expect(call.devicesA.userMediaCalls.at(-1)).toEqual({ video: { facingMode: "user" } });
+    expect(live(call.a, "video")[0]).toBe(first);
+    expect(fakePeer(call.a).senders).toHaveLength(2);
+    expect(call.b.remoteTracks.value.map((track) => track.kind)).toEqual(["audio", "video"]);
+    const again = live(call.a, "video")[0]?.track;
+    call.a.hangUp();
+    expect(again?.stopped).toBe(true);
+  });
+
+  it("closes the microphone, also one of a stream you own, and opens it again", async () => {
+    const call = pair();
+    const mine = streamOf("audio", "video");
+    call.b.onIncoming(() => void call.b.answer());
+    await call.a.start(asStream(mine));
+    await settle();
+    const [microphone, camera] = mine.tracks;
+    call.a.closeDevice("audio");
+    expect(microphone?.stopped).toBe(true);
+    expect(call.a.audioEnabled.value).toBe(false);
+    expect(await call.a.openDevice("audio")).toBe(true);
+    const fresh = mine.getAudioTracks()[0];
+    expect(live(call.a, "audio")[0]?.track).toBe(fresh);
+    call.a.hangUp();
+    expect(fresh?.stopped).toBe(true);
+    expect(camera?.stopped).toBe(false);
+  });
+
+  it("opens a device in a call that has no media yet, once for two presses", async () => {
+    const call = await connected(null);
+    call.a.closeDevice("audio");
+    expect(await Promise.all([call.a.openDevice("audio"), call.a.openDevice("audio")])).toEqual([true, true]);
+    await settle();
+    expect(call.a.localStream.value?.getAudioTracks()).toHaveLength(1);
+    expect(live(call.a, "audio")).toHaveLength(1);
+    expect(call.b.remoteTracks.value).toHaveLength(1);
+    call.a.setAudioEnabled(false);
+    expect(await call.a.openDevice("audio")).toBe(true);
+    expect(call.a.audioEnabled.value).toBe(true);
+    expect(call.devicesA.userMediaCalls).toHaveLength(2);
+  });
+
+  it("fits with a shared screen", async () => {
+    const call = await connected({ audio: true, video: true });
+    await call.a.shareScreen();
+    const screen = live(call.a, "video")[0]?.track;
+    call.a.closeDevice("video");
+    expect(live(call.a, "video")[0]?.track).toBe(screen);
+    await call.a.stopScreenShare();
+    expect(live(call.a, "video")).toHaveLength(0);
+
+    await call.a.shareScreen();
+    expect(live(call.a, "video")).toHaveLength(1);
+    expect(await call.a.openDevice("video")).toBe(true);
+    const camera = call.a.localStream.value?.getVideoTracks()[0];
+    expect(live(call.a, "video")[0]?.track as unknown).not.toBe(camera);
+    await call.a.stopScreenShare();
+    expect(live(call.a, "video")[0]?.track as unknown).toBe(camera);
+    expect(fakePeer(call.a).senders).toHaveLength(2);
+  });
+
+  it("keeps the other side's stream when the screen joins a sound call", async () => {
+    const call = await connected({ audio: true });
+    const stream = call.b.remoteStream.value;
+    await call.a.shareScreen();
+    await settle();
+    expect(call.b.remoteTracks.value).toHaveLength(2);
+    expect(call.b.remoteStream.value).toBe(stream);
+
+    const silent = await connected(null);
+    await silent.a.shareScreen();
+    await settle();
+    expect(silent.b.remoteTracks.value).toHaveLength(1);
+    expect(silent.b.remoteStream.value).not.toBeNull();
+  });
+
+  it("is refused without a call, without permission and without such a device", async () => {
+    expect(await pair().a.openDevice("audio")).toBe(false);
+    const call = await connected({ audio: true });
+    call.devicesA.failUserMedia = new DOMException("denied", "NotAllowedError");
+    expect(await call.a.openDevice("video")).toBe(false);
+    expect((call.a.error.value as DOMException).name).toBe("NotAllowedError");
+    call.devicesA.emptyUserMedia = true;
+    expect(await call.a.openDevice("video")).toBe(false);
+  });
+
+  it("leaves nothing open when the call ends while the browser still asks", async () => {
+    const call = await connected({ audio: true });
+    const opened: FakeStream[] = [];
+    const devices = call.devicesA;
+    const ask = devices.getUserMedia.bind(devices);
+    const askScreen = devices.getDisplayMedia.bind(devices);
+    devices.getUserMedia = async (constraints) => {
+      const stream = await ask(constraints);
+      opened.push(stream);
+      return stream;
+    };
+    devices.getDisplayMedia = async (options) => {
+      const stream = await askScreen(options);
+      opened.push(stream);
+      return stream;
+    };
+    const waiting = [call.a.openDevice("video"), call.a.shareScreen(), call.a.switchDevice("audio", "mic-2")];
+    call.a.hangUp();
+    expect(await Promise.all(waiting)).toEqual([false, false, false]);
+    expect(opened.flatMap((stream) => stream.tracks.map((track) => track.stopped))).toEqual([true, true, true]);
+    expect(call.a.isScreenSharing.value).toBe(false);
+  });
+});
+
 describe("useWebRTC options and lifecycle", () => {
   it("can run without data channels or without files", async () => {
     const plain = pair({ dataChannels: false });

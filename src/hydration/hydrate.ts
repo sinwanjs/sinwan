@@ -34,7 +34,7 @@ import { setHydrationMode } from "../renderer/template.ts";
 import { devWarn } from "../dev/warn.ts";
 import type { EffectScope } from "../reactivity/effect.ts";
 import { setupAndHydrate, type HydrationCursor } from "./walk.ts";
-import { DEFAULT_HYDRATION_ADAPTER } from "./markers.ts";
+import { DEFAULT_HYDRATION_ADAPTER, latePartId, latePartPath } from "./markers.ts";
 import type { HydrationAdapter } from "./adapter.ts";
 
 /** Options of `hydrate`. */
@@ -111,6 +111,8 @@ export function hydrateApp(
   if (options?.identifierPrefix) {
     instance.identifierPrefix = options.identifierPrefix;
   }
+  const part = idPath && latePartPath(idPath);
+  if (part) instance._latePart = latePartId(instance.identifierPrefix, part);
   if (options?.errors) instance._rootErrors = options.errors;
 
   let root: MountedNode;

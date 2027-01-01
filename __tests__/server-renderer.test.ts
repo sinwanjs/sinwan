@@ -32,6 +32,7 @@ import {
   renderToHydratableString,
 } from "../src/server/hydration-markers.ts";
 import { renderServerAttribute } from "../src/server/attribute-utils.ts";
+import { streamHydratableNode } from "../src/server/stream.ts";
 import { ErrorBoundary, Virtual } from "../src/component/control-flow.ts";
 import { Suspense } from "../src/react/suspense.ts";
 import { Activity } from "../src/react/activity.ts";
@@ -443,7 +444,8 @@ describe("server rendering contracts", () => {
             return el("output", {}, error.message);
           },
         });
-        expect(await render(node)).toBe("<output>render failed</output>");
+        const output = "<output>render failed</output>";
+        expect(await render(node)).toBe(name === "plain" ? output : `<!--sinwan-ef-->${output}<!--/sinwan-e-->`);
       });
 
       it("renders static error fallbacks and successful boundary children", async () => {
@@ -454,12 +456,12 @@ describe("server rendering contracts", () => {
           await render(
             ErrorBoundary({ children: el(broken), fallback: "safe" }),
           ),
-        ).toBe("safe");
+        ).toBe(name === "plain" ? "safe" : "<!--sinwan-ef-->safe<!--/sinwan-e-->");
         expect(
           await render(
             ErrorBoundary({ children: "healthy", fallback: "wrong" }),
           ),
-        ).toBe("healthy");
+        ).toBe(name === "plain" ? "healthy" : "<!--sinwan-e-->healthy<!--/sinwan-e-->");
       });
 
       it("awaits suspense children instead of emitting the fallback", async () => {
@@ -629,6 +631,9 @@ describe("server rendering contracts", () => {
     expect(
       await renderNodeToHydratableString(Promise.resolve(el("b", {}, "ready"))),
     ).toBe("<!--sinwan-a--><b>ready</b><!--/sinwan-a-->");
+    expect(await new Response(streamHydratableNode(Promise.resolve(el("b", {}, "ready")))).text()).toBe(
+      "<!--sinwan-a--><b>ready</b><!--/sinwan-a-->",
+    );
   });
 
   it("marks the first intrinsic root after fragment text", async () => {

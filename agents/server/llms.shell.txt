@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Renders a complete HTML document around a hydratable component: doctype, `<html>`/`<head>`/`<body>`, meta tags, title, stylesheets, scripts, a mount container holding the component's HTML, the `useFetch` data and the props as JSON for the client, and an inline script that hydrates the container. `renderShell` returns a string; `streamShell` streams the same document and sends the head before the component is rendered. This is the simplest complete server-rendering setup.
+Renders a complete HTML document around a hydratable component: doctype, `<html>`/`<head>`/`<body>`, meta tags, title, stylesheets, scripts, a mount container holding the component's HTML, the `useFetch` data and the props as JSON for the client, and an inline script that hydrates the container. `renderShell` returns a string; `streamShell` streams the same document and sends the head before the component is rendered. `prepareShell` (2.9.0) gives the stream only when everything outside the late parts is rendered, so the server can still answer with another status. This is the simplest complete server-rendering setup.
 
 ## API
 
@@ -15,6 +15,10 @@ Renders `component` with `renderToHydratableString(component, props, { baseUrl, 
 ### `streamShell<P>(options: ShellOptions<P>): ReadableStream<Uint8Array>` — public
 
 Three steps: `<!doctype html><html><head>…</head><body><div id="app" data-sinwan-root="">` at once; then the component, streamed (llms.stream.txt); then the closing part (container close, data script, props JSON, body scripts, boot script), written when the body is done, so the data script holds everything the body fetched. An error inside the component errors the stream.
+
+### `prepareShell<P>(options: ShellOptions<P>): Promise<ReadableStream<Uint8Array>>` — public
+
+For a server that has to know first whether the page can be shown. Fulfils when everything outside the late parts is rendered, and rejects with its error, so a real 404, 500 or redirect is still possible. The components' head elements stand in the `<head>`, as with `renderShell`. Meant for `late`; without it, it waits for the whole page and then sends it. A late part that already failed with a redirect rejects too, with the part's error.
 
 ### `interface ShellOptions<P>` — public
 
@@ -28,6 +32,7 @@ Three steps: `<!doctype html><html><head>…</head><body><div id="app" data-sinw
 - `embedProps?: boolean` (default `true`) — write `<script type="application/json" data-sinwan-props>` with the props JSON after the container. `<`, `>`, `&`, U+2028 and U+2029 are written as `\uXXXX` escapes, so a value containing `</script>` is safe.
 - `embedData?: boolean` (default `true`) — when something was fetched, write `<script id="__SINWAN_DATA__" type="application/json">{"fetchData":…}</script>` (escaped the same way) right after the container, so the client's `useFetch` uses it instead of fetching.
 - `baseUrl?: string` — origin for relative `useFetch` URLs on the server. `identifierPrefix?: string` — for `useId` (pass the same to `hydrate`). `out?: { fetchData? }` — also receives the `useFetch` results (llms.component.txt).
+- `late?: boolean | LateOptions` (2.9.0) — `streamShell` and `prepareShell`: send slow `<Suspense>` content after the page (llms.late.txt). Off by default; `renderShell` ignores it. It changes how scripts are written: a module script is always `async` and stands behind the page (one with `placement: "head"` gets a `modulepreload` in the head), unless it says `async: false`; the generated boot script is a classic script.
 - `serializeProps?: (props: P) => string` — default `JSON.stringify(props ?? {})`. Needed for dates, maps or class instances.
 - `bootScript?` — the inline hydration script:
   - `{ module, componentExport?, hydrateModule?, hydrateExport? }` — emits `<script type="module">` that imports `module`, reads `componentExport` (default `"default"`) and `hydrateExport` (default `"hydrate"`, from `hydrateModule`, default the same module), parses the embedded props and calls `hydrate(Component, container, props)`.
@@ -128,11 +133,14 @@ export default App;
 - **One title**: a `title` option and a `<title>` in the component give two `<title>` elements; use one or the other.
 - **Props must survive JSON.** Functions are dropped and dates become strings unless `serializeProps` (and your client code) handle them.
 - **`head` and a string `bootScript` are inserted as is**: never put user input there. Do not add your own `__SINWAN_DATA__` script in `head` while `embedData` is on: there would be two with the same id.
+- **With `late`, module scripts do not run in order**: a script that needs another one must `import` it. `async: false` keeps the order, but then the page works only after its last part.
+- **`streamShell` with `late`** cannot change the status any more when a component fails; `prepareShell` can.
 - The props script is read by the boot script with `document.querySelector("script[data-sinwan-props]")`: one shell per document.
 - Before 2.6.1: `bootScript: true` (the default) emitted nothing, the shell did not wait for `useFetch`, had no `baseUrl`, did not embed the fetched data, and left the component's head elements in the body.
 
 ## Related
 
+- server/llms.late.txt — late parts
 - server/llms.index.txt — which renderer to use
 - server/llms.component.txt — the shared options
 - server/llms.hydration-markers.txt — the body renderer, `useFetch` data

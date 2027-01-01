@@ -26,6 +26,7 @@ One-to-one calls (audio, video, screen share) and peer-to-peer messages and file
 - `start(media?)` — opens local media (constraints, or a `MediaStream` you own; `null`/omitted: data channels only), then offers. `false` when the media could not be opened or a call is already running.
 - `answer(media?)` — answers a ringing call. `reject(reason?)` — declines it. `hangUp(reason?)` — ends the call on both sides and stops the local tracks it opened.
 - Media: `setAudioEnabled`, `setVideoEnabled`, `toggleAudio`, `toggleVideo`, `shareScreen(options?)`, `stopScreenShare()`, `switchDevice(kind, deviceId)`.
+- `openDevice(kind, constraints?)` — opens the microphone or camera during a call and sends it, also in a call that started without one. `false` when refused (see `error`) or without a call. `closeDevice(kind)` — stops the track (its light goes off) and no longer sends it, also one of a stream you passed in. `setVideoEnabled(false)` keeps the camera running.
 - Data: `send(message): boolean` (`false` when the channel is not open), `sendJson(value)`, `sendFile(blob, meta?)`, `cancelTransfer(id)`, `clearTransfers()`.
 - Events: `onIncoming` (an offer arrived while idle: the call is ringing), `onMessage`, `onFile`, `onRemoteHangUp(reason)`.
 
@@ -49,7 +50,7 @@ Uses a `useWebSocket` connection: sends `encode(signal)` as JSON (default `{ typ
 
 ## How it works
 
-Signals are handled one at a time, in arrival order. An offer while idle (or ended) is kept and the call rings; `answer()` creates the peer connection, applies the offer and answers. ICE candidates that arrive before the remote description are queued. Data channels are negotiated (same ids on both sides), so either side can send once `channelOpen` is true. `hangUp` sends `bye`, closes the connection and the channels, and stops the media it opened (not a stream you passed in).
+Signals are handled one at a time, in arrival order. An offer while idle (or ended) is kept and the call rings; `answer()` creates the peer connection, applies the offer and answers. ICE candidates that arrive before the remote description are queued. Data channels are negotiated (same ids on both sides), so either side can send once `channelOpen` is true. `hangUp` sends `bye`, closes the connection and the channels, and stops the media it opened (not a stream you passed in). A call has one place for video and one for sound: a screen takes the camera's place, `closeDevice` empties it, and `openDevice` or `shareScreen` fills it again with a new offer. While the screen is shared, an opened camera waits until the sharing stops. Devices that open after the call has ended are stopped at once.
 
 ## Examples
 

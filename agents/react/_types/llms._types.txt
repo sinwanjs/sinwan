@@ -37,7 +37,7 @@ Sinwan's own declarations of React's public type names, so code typed against Re
 
 ### server.ts — server renderer options (public)
 
-- `RenderToReadableStreamOptions`: `identifierPrefix`, `namespaceURI`, `nonce`, `bootstrapScriptContent`, `bootstrapScripts`, `bootstrapModules`, `progressiveChunkSize`, `signal`, `onError`, `onPostpone`, `formState` (which ones are used: react/llms.render-to-readable-stream.txt).
+- `RenderToReadableStreamOptions`: `identifierPrefix`, `namespaceURI`, `nonce`, `bootstrapScriptContent`, `bootstrapScripts`, `bootstrapModules`, `progressiveChunkSize`, `signal`, `onError`, `onPostpone`, `formState`, `late` (which ones are used: react/llms.render-to-readable-stream.txt).
 - `BootstrapScript` (`src`, `integrity?`, `crossOrigin?`).
 - `RenderToPipeableStreamOptions` (the above without `signal`, plus `onShellReady`, `onShellError`, `onAllReady`).
 - `PipeableStream` (`pipe(destination)`, `abort(reason?)`), `NodeJS_WritableStream` (`write`, `end`, `on`; a local stand-in for Node's type).

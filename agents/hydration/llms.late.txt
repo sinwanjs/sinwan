@@ -1,0 +1,45 @@
+# sinwan/hydration — late
+
+> Source: src/hydration/late.ts · Import: internal · Types: dist/hydration/late.d.ts
+
+## Purpose
+
+The link between the late script of the server (llms.late-script.txt) and hydration: where a component leaves the function that takes over its late part when it arrives after the page was hydrated.
+
+## API
+
+### `interface LateStore` — internal (type)
+
+- `wait: Map<string, (content?: DocumentFragment) => void>` — by part ID: called once with the content, or with nothing when the part does not come.
+- `data: Record<string, Record<string, FetchCacheEntry>>` — the `useFetch` answers of each part that has arrived (llms.fetch-data.txt).
+- `over: boolean` — no part comes any more: the document ended, or nothing came for too long.
+- `put(open: Comment, content: DocumentFragment): void` — replace what stands after the marker `open` with `content`; its head elements go to the `<head>`, and the focus is kept when a field in the fallback had it.
+
+### `lateStore(): LateStore | undefined` — internal
+
+The store of the page (`window[Symbol.for("sinwan.late")]`), `undefined` when the server had nothing to send later, and on the server.
+
+## How it works
+
+A `<Suspense>` that finds `<!--sinwan-l:ID-->` hydrates its fallback and sets `wait.get(ID)`. When the part arrives, the script calls that function instead of placing the content itself; the component removes the fallback, places the content with `put` and hydrates it in place, so the server's nodes stay. A part that was placed before hydration is `<!--sinwan-lr:ID-->` and is hydrated like the rest of the page. When the part does not come, the component renders its children in the browser.
+
+Islands in a late part are found by `hydrateIslands` when it arrives (llms.islands.txt).
+
+## Examples
+
+```ts
+// Leave the page alone until every late part is there (a test, a print view):
+const over = () => Reflect.get(window, Symbol.for("sinwan.late"))?.over ?? true;
+console.log(over()); // true: this page had no late parts
+```
+
+## Pitfalls
+
+- The store is internal: use `<Suspense>` or `hydrateIslands`, whose `onHydrated` tells about later islands.
+- `wait` holds one function per part: setting a second one takes the part away from its component.
+
+## Related
+
+- hydration/llms.late-script.txt — the script that fills the store
+- control-flow/components/suspense/llms.suspense.txt — who waits for parts
+- server/llms.late.txt — the `late` option

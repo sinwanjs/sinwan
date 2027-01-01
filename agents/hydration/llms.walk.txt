@@ -24,15 +24,16 @@ Hydrates any node at the cursor:
 - `null` / booleans: an empty text node inserted at the cursor (the server wrote nothing for them, so no server node is claimed).
 - `safeHtml()` string: claims the nodes between `<!--sinwan-h-->` and `<!--/sinwan-h-->` (one node with HTML from an older server).
 - signal / computed / state getter: a text value is `<!--sinwan-t:N-->text<!--/sinwan-t-->` → the markers are removed and an effect updates that text node in place (a missing text node is created); the first value that is a node replaces it with a reactive block. A value that is a node from the start (written as the node itself) hydrates as a reactive block, like a getter.
-- zero-argument getter: a reactive block (text, or any content between `sinwan-r` markers) that re-renders when its dependencies change.
-- array: each item in turn.
+- zero-argument getter: a reactive block that re-renders when its dependencies change. What it draws later belongs to the same component (`withOptionalInstance`), so `inject` works there and it ends with the page. The server puts `sinwan-r` markers around a text or an empty value; around a node it writes none, so markers at the cursor then belong to something inside the node.
+- a value behind several of these (`{() => props.label}` where `label` is a getter or a signal): read all the way with `resolve`, as `mount` and the server do.
+- array: each item in turn. The `sinwan-f` comment of the fragment stands before its content, as the client renderer puts it: lists place rows by the first node of `getMountedDomNodes`.
 - compiled template (server template result, what compiled JSX returns while hydrating, or a deferred template never built, what an async component returns after `hydrate()`): **matched in place** (How it works).
 - element: `hydrateElement`.
-- promise (an async component's result, an awaited child): **async content** (How it works).
+- promise (an awaited child): **async content** (How it works), counted for `useId` from its own position (`nextScopePath`, component/llms.instance.txt).
 
 ### `hydrateElement(element: SinwanElement, cursor): MountedNode` — internal
 
-Fragments hydrate their children; control-flow elements go to their component's hydrate function (control-flow docs); `ErrorBoundary` is called directly, as on the server; components run their setup once, untracked, under a new instance that owns the effects it creates (as with `mount`; `setupAndHydrate`) (errors: nearest `ErrorBoundary`, else `onError`, else logged and the node left static), and hydrate their result; islands hydrate their wrapper and component (`islandWrapperElement`, component/llms.island.txt); head elements (`<title>`, `<meta>`, stylesheets… marked by their enhancer) that are not at the cursor are taken from `document.head` (the copy the server moved there, marked `data-sinwan-head`), or rendered by the client when there is none; intrinsic elements claim the next element node, remove `data-sinwan-id` / `data-sinwan-ev`, bind reactive attributes (static ones are trusted as is), events and `ref`, then hydrate their children.
+Fragments hydrate their children; control-flow elements go to their component's hydrate function (control-flow docs); `ErrorBoundary` is called directly, as on the server; components run their setup once, untracked, under a new instance that owns the effects it creates (as with `mount`; `setupAndHydrate`) (errors: nearest `ErrorBoundary`, else `onError`, else logged and the node left static), and hydrate their result; islands hydrate their wrapper and component (`islandWrapperElement`, component/llms.island.txt); head elements (`<title>`, `<meta>`, stylesheets… marked by their enhancer) that are not at the cursor are taken from `document.head` (the copy the server moved there, marked `data-sinwan-head`, for a late part with its ID), or rendered by the client when there is none; intrinsic elements claim the next element node, remove `data-sinwan-id` / `data-sinwan-ev`, bind reactive attributes (static ones are trusted as is), events and `ref`, then hydrate their children.
 
 ### `setupAndHydrate(instance, component, props, cursor): { child, prevScope }` — internal
 
@@ -42,9 +43,17 @@ Runs a component's setup (with `instance` current) and hydrates its result at th
 
 `hydrateNode` for control-flow content: `null`/booleans become an empty fragment, arrays a fragment.
 
+### `untouched(node): MountedNode` — internal
+
+The record of a server node that is kept as it is: removed with what it stands in, never bound. Async content that is still pending and late parts track their server nodes with it.
+
+### `inHydrationMode(run, on = true)`, `isCommentNode(node)`, `closeMarkerOf(open, parent, markers): Comment` — internal
+
+Shared with `hydrateErrorBoundary`. `inHydrationMode` runs `run` in hydration mode, or out of it with `false` (content drawn beside server nodes), and restores the mode. `closeMarkerOf` finds the comment that closes `open`, past nested ranges, and adds it at the end of `parent` when the HTML was cut off.
+
 ### `makeReactiveBlock(initialMounted, getContent, getCompareValue?): MountedNode` — internal
 
-Wraps hydrated content in anchor comments (`Sinwan-hyd-b`) and an effect: the first run keeps the hydrated nodes; later runs (when `getCompareValue()`, or what `getContent` reads, changes) render `getContent()` with the client renderer between the anchors. Used by `Show`, `Match`, `Dynamic` and others.
+Wraps hydrated content in anchor comments (`Sinwan-hyd-b`) and an effect: the first run keeps the hydrated nodes; later runs (when `getCompareValue()`, or what `getContent` reads, changes) render `getContent()` with the client renderer between the anchors, in the namespace of their parent (SVG in an `<svg>`, since 2.9.0). Used by `Show`, `Match`, `Dynamic` and others.
 
 ### `createHydrationReactiveBlock(startAnchor, endAnchor, children): { block, attachDispose }` — internal
 
@@ -96,6 +105,7 @@ again.unmount();
 - **Attributes are not compared.** In compiled templates, dynamic attributes are written again with the client's value while hydrating; static ones (written in the template) keep the server value. On the jsx path only reactive attributes are written.
 - **Keep the async markers** (and all comments) in the HTML: without `<!--sinwan-a-->`, an async component's server nodes stay static.
 - Before 2.6.1 only templates whose slots were all reactive text were kept; any other compiled template was rendered again and swapped in. `null`/`false` children claimed the next server node (shifting the rest), and a missing element warned in production. Async components and islands stayed static (or, in `Suspense`, were rendered again with a false SW210), and effects created in component bodies kept running after `unmount()`. A component that suspended (`lazy`, `use(promise)`) could not be hydrated (the server render failed), and hydration needed `Text`/`Comment` globals (now node types are checked). A signal read in a component body was tracked by the surrounding block, so changing it rendered the block again (never with `mount`).
+- Before 2.9.0, async content that was removed before its promise settled left its server nodes on the page.
 
 ## Related
 

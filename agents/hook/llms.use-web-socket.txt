@@ -22,13 +22,9 @@ A reactive WebSocket client: the connection status and the last message are sign
 - `bufferLimit` (default 100) — messages queued while not open; 0 disables queueing.
 - `protocols`, `binaryType` (default `"arraybuffer"`), `files: FileTransferOptions | false` (llms.transfer.txt), `WebSocket` (a different constructor), and the callbacks `onConnected`, `onDisconnected`, `onError`, `onMessage` (raw events).
 
-### `interface WebSocketReconnectOptions` — public
+### `type WebSocketReconnectOptions = ReconnectOptions` — public
 
-`retries` (a number or `(attempt) => boolean`, default unlimited), `delay` (ms or `(attempt) => ms`, default `defaultReconnectDelay`), `onFailed()`.
-
-### `defaultReconnectDelay(attempt): number` — public
-
-1 s, 2 s, 4 s, … up to 30 s.
+`retries` (a number or `(attempt) => boolean`, default unlimited), `delay` (ms or `(attempt) => ms`, default `defaultReconnectDelay`: 1 s, 2 s, 4 s, … up to 30 s), `onFailed()`. See llms.shared.txt.
 
 ### `interface WebSocketHeartbeatOptions` — public
 
@@ -89,4 +85,5 @@ console.log(chat.status.value); // "CLOSED"
 
 - hook/llms.transfer.txt — files over the socket
 - hook/llms.use-web-rtc.txt — `webSocketSignaling` for calls
+- hook/llms.use-event-source.txt — one way, over plain HTTP
 - hook/llms.use-fetch.txt — `MaybeReactive`

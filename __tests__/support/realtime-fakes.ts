@@ -48,6 +48,62 @@ export class FakeEventTarget {
   }
 }
 
+// ─── EventSource ───────────────────────────────────────────
+
+export class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+  static last(): FakeEventSource {
+    const source = FakeEventSource.instances.at(-1);
+    if (!source) throw new Error("no event source");
+    return source;
+  }
+
+  readyState = 0;
+  onopen: ((event: Event) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  readonly #target = new FakeEventTarget();
+
+  constructor(
+    readonly url: string | URL,
+    readonly options?: EventSourceInit,
+  ) {
+    FakeEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: FakeListener) {
+    this.#target.addEventListener(type, listener);
+  }
+
+  close() {
+    this.readyState = 2;
+  }
+
+  open() {
+    this.readyState = 1;
+    this.onopen?.(new Event("open"));
+  }
+
+  receive(data: string, type = "message", lastEventId = "") {
+    this.#target.dispatchEvent(new MessageEvent(type, { data, lastEventId }));
+  }
+
+  /** The browser connects again by itself. */
+  lose() {
+    this.readyState = 0;
+    this.onerror?.(new Event("error"));
+  }
+
+  /** The server answered with an error: the browser gives up. */
+  refuse() {
+    this.readyState = 2;
+    this.onerror?.(new Event("error"));
+  }
+}
+
+export function asEventSource(source: typeof FakeEventSource): typeof EventSource {
+  return source as unknown as typeof EventSource;
+}
+
 // ─── WebSocket ─────────────────────────────────────────────
 
 export class FakeWebSocket {
@@ -126,8 +182,10 @@ export class FakeTrack extends FakeEventTarget {
   }
 }
 
-export class FakeStream {
-  constructor(public tracks: FakeTrack[] = []) {}
+export class FakeStream extends FakeEventTarget {
+  constructor(public tracks: FakeTrack[] = []) {
+    super();
+  }
   getTracks() {
     return [...this.tracks];
   }
@@ -308,6 +366,11 @@ export class FakeSender {
   }
 }
 
+export class FakeTransceiver {
+  direction: RTCRtpTransceiverDirection = "sendrecv";
+  constructor(readonly sender: FakeSender) {}
+}
+
 interface FakeDescription {
   type: RTCSdpType;
   sdp: string;
@@ -348,6 +411,8 @@ export class FakePeerConnection {
   private negotiationNeeded = false;
   private streamsBySender = new Map<FakeSender, FakeStream>();
   private delivered = new Set<FakeTrack>();
+  private transceivers: FakeTransceiver[] = [];
+  private withdrawn: { track: FakeTrack; stream: FakeStream }[] = [];
 
   constructor(readonly configuration?: RTCConfiguration) {
     FakePeerConnection.instances.push(this);
@@ -382,14 +447,33 @@ export class FakePeerConnection {
   addTrack(track: FakeTrack, stream: FakeStream) {
     const sender = new FakeSender(track);
     this.senders.push(sender);
+    this.transceivers.push(new FakeTransceiver(sender));
     this.streamsBySender.set(sender, stream);
     this.needNegotiation();
     return sender;
   }
 
   removeTrack(sender: FakeSender) {
-    this.senders = this.senders.filter((current) => current !== sender);
+    const stream = this.streamsBySender.get(sender);
+    if (sender.track && stream) this.withdrawn.push({ track: sender.track, stream });
+    sender.track = null;
+    for (const transceiver of this.transceivers) {
+      if (transceiver.sender === sender) transceiver.direction = "recvonly";
+    }
     this.needNegotiation();
+  }
+
+  /** A direction set by hand asks for a new exchange, as in browsers. */
+  getTransceivers() {
+    return this.transceivers.map(
+      (transceiver) =>
+        new Proxy(transceiver, {
+          set: (target, key, value) => {
+            this.needNegotiation();
+            return Reflect.set(target, key, value);
+          },
+        }),
+    );
   }
 
   getSenders() {
@@ -470,6 +554,9 @@ export class FakePeerConnection {
         side.delivered.add(sender.track);
         side.ontrack?.({ track: sender.track, streams: [stream] });
       }
+      for (const { track, stream } of other.withdrawn.splice(0)) {
+        stream.dispatchEvent(Object.assign({ type: "removetrack" }, { track }));
+      }
       side.setConnectionState("connected");
     }
   }
@@ -527,6 +614,7 @@ export async function settle(rounds = 20) {
 
 export function resetFakes() {
   FakeWebSocket.instances = [];
+  FakeEventSource.instances = [];
   FakePeerConnection.instances = [];
   FakePeerConnection.failCandidates = null;
   FakePeerConnection.failRemoteDescription = null;

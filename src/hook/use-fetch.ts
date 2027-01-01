@@ -7,8 +7,9 @@ import {
   type Computed,
   type Signal,
 } from "../reactivity/index.ts";
-import { getSSRContext } from "../event/ssr-context.ts";
-import { getSinwanData } from "../hydration/index.ts";
+import { getSSRContext, type SSRContext } from "../event/ssr-context.ts";
+import { getCurrentInstance, latePartOf } from "../component/instance.ts";
+import { takeServerAnswer } from "../hydration/fetch-data.ts";
 
 import { createEventHook, tryOnUnmounted, type EventHookOn, type Fn } from "./shared.ts";
 
@@ -332,25 +333,8 @@ export function useFetch<T>(
   if (args.length > 1 && isFetchOptions(args[1]))
     options = { ...options, ...args[1] };
 
-  /**
-   * Takes the server-fetched value for `key` from the hydration payload
-   * (`#__SINWAN_DATA__`) and removes it there, so a later fetch goes to the
-   * network. The payload is parsed once (`getSinwanData` already returns `{}`
-   * for a missing or invalid script).
-   */
-  function consumeClientCachedData(key: string): any {
-    if (typeof window === "undefined") return undefined;
-    const sinwanData = getSinwanData();
-    const fetchData = sinwanData?.fetchData;
-    if (!fetchData || !Object.hasOwn(fetchData, key)) return undefined;
-    const value = fetchData[key];
-    if (value !== undefined) {
-      delete fetchData[key];
-      const script = document.getElementById("__SINWAN_DATA__");
-      if (script) script.textContent = JSON.stringify(sinwanData);
-    }
-    return value;
-  }
+  /** The late part this call stands in, whose answers the server sent with it. */
+  const part = latePartOf(getCurrentInstance());
 
   const fetchFn = options.fetch ?? globalThis.fetch?.bind(globalThis);
   const responseEvent = createEventHook<Response>();
@@ -383,13 +367,17 @@ export function useFetch<T>(
 
   if (options.timeout) timer = useTimeoutFn(abort, options.timeout);
 
-  // Unmounting the calling component cancels a request still running: it is
-  // aborted and no longer the latest, so it writes nothing afterwards.
-  tryOnUnmounted(() => {
-    if (!isLoading.peek()) return;
+  /** Aborts the request that runs. It is no longer the latest, so it writes nothing afterwards. */
+  const cancelRequest = () => {
     executeCounter += 1;
     timer?.stop();
     abort();
+  };
+
+  // Unmounting the calling component cancels a request still running: it is
+  // aborted and no longer the latest, so it writes nothing afterwards.
+  tryOnUnmounted(() => {
+    if (isLoading.peek()) cancelRequest();
   });
 
   let executeCounter = 0;
@@ -426,7 +414,7 @@ export function useFetch<T>(
     if (!hasConsumedCache) {
       // Client hydration cache
       if (typeof window !== "undefined") {
-        const cached = consumeClientCachedData(cacheKey);
+        const cached = takeServerAnswer(cacheKey, part);
         if (cached) return applyCached(cached);
       }
       // SSR cache
@@ -434,8 +422,39 @@ export function useFetch<T>(
         servedFromServerCache = true;
         return applyCached(ssrCtx.fetchCache.get(cacheKey));
       }
+      if (ssrCtx && !config.payload) {
+        let running: Promise<unknown> | undefined;
+        while ((running = ssrCtx.runningFetches?.get(cacheKey))) {
+          isLoading.value = true;
+          await running;
+          if (ssrCtx.fetchCache.has(cacheKey)) {
+            return applyCached(ssrCtx.fetchCache.get(cacheKey));
+          }
+          if (ssrCtx.signal?.aborted) {
+            isLoading.value = false;
+            return null;
+          }
+        }
+      }
     }
 
+    const request = send(resolvedUrl, cacheKey, ssrCtx, throwOnFailed);
+    if (ssrCtx) {
+      shareWithRender(ssrCtx, config.payload ? null : cacheKey, request, () => {
+        cancelRequest();
+        isLoading.value = false;
+      });
+    }
+    return request;
+  };
+
+  /** Sends the request and writes its answer, unless a later one replaced it. */
+  const send = async (
+    resolvedUrl: string,
+    cacheKey: string,
+    ssrCtx: SSRContext | null,
+    throwOnFailed: boolean,
+  ) => {
     abort();
     isLoading.value = true;
     error.value = null;
@@ -708,7 +727,7 @@ export function useFetch<T>(
       // await useFetch resolve with data already populated.
       const resolvedUrl = resolve(url);
       const cacheKey = getCacheKey(resolvedUrl);
-      const cached = consumeClientCachedData(cacheKey);
+      const cached = takeServerAnswer(cacheKey, part);
       if (cached) {
         applyCached(cached);
       } else {
@@ -718,6 +737,25 @@ export function useFetch<T>(
   }
 
   return promiseShell(shell);
+}
+
+/**
+ * Stops `request` when the render it belongs to is aborted, and lets the other
+ * readers of `key` in that render wait for its answer.
+ */
+function shareWithRender(
+  render: SSRContext,
+  key: string | null,
+  request: Promise<unknown>,
+  cancel: Fn,
+): void {
+  const done = () => {
+    render.signal?.removeEventListener("abort", cancel);
+    if (key !== null) render.runningFetches?.delete(key);
+  };
+  const running = request.then(done, done);
+  render.signal?.addEventListener("abort", cancel, { once: true });
+  if (key !== null) render.runningFetches?.set(key, running);
 }
 
 function joinPaths(start: string, end: string): string {

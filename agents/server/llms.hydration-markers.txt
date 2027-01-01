@@ -22,11 +22,19 @@ The same for a JSX tree (`<Layout><Page /></Layout>`), under a hidden root insta
 
 ### Marker output
 
-Reactive text: `<!--sinwan-t:N-->text<!--/sinwan-t-->` (a signal, computed or getter child whose value is text; a signal or computed holding a node renders the node itself); a non-text getter child: `<!--sinwan-r-->…<!--/sinwan-r-->`; events: `data-sinwan-ev="click:0,input:1"` on the element; component roots on the jsx path: `data-sinwan-id="c0"`; `safeHtml()` children: `<!--sinwan-h-->html<!--/sinwan-h-->`; async components and awaited promise children: `<!--sinwan-a-->…<!--/sinwan-a-->`; islands: their wrapper with markers counted from 0 inside. Formats: hydration/llms.markers.txt.
+Reactive text: `<!--sinwan-t:N-->text<!--/sinwan-t-->` (a signal or computed child, or a getter in a compiled template, whose value is text); a getter child elsewhere whose value is text or empty: `<!--sinwan-r-->…<!--/sinwan-r-->`; a value that is a node is rendered without these markers; events: `data-sinwan-ev="click:0,input:1"` on the element; component roots on the jsx path: `data-sinwan-id="c0"`; `safeHtml()` children: `<!--sinwan-h-->html<!--/sinwan-h-->`; async components and awaited promise children: `<!--sinwan-a-->…<!--/sinwan-a-->`; islands: their wrapper with markers counted from 0 inside. Formats: hydration/llms.markers.txt.
 
 ### `renderNodeH(node, ctx)`, `renderElementH(element, ctx, isComponentRoot)`, `renderServerTemplateH(def, dynamics, ctx)`, `renderServerTemplateChild(value, ctx)`, `renderHydratableAttributes(props, markers, isComponentRoot)` — internal
 
 The halves of the renderer, shared with the hydratable stream. `HydrationContext` is `{ markers, owner, render }`: the marker counters (`HydrationMarkerCounters`, `{ componentIndex, textIndex, eventIndex }`, made by `createMarkerCounters()`), the component instance that owns the nodes, and the render.
+
+### `reactiveContentH(node, markers)`, `templateContentH(value, markers)`, `ReactiveContent` — internal
+
+What a signal, computed, getter or binding stands for now, read through as many of them as there are (`resolve`, as `mount` does): `ReactiveContent` is `{ html }` (text with its markers) or `{ node }` (a node still to be rendered, which the streams write piece by piece). `reactiveContentH` gives `null` for a node that is not reactive; `templateContentH` reads a child slot of a compiled template, and gives a value that is not reactive as the node itself.
+
+### `startIsland(element, owner, render): Promise<StartedIsland>` — internal
+
+Sets an island up without rendering its content: `StartedIsland` is `{ open, close, instance, result, suspended }`, the tags of its wrapper and what its component returned. The streams write the content in between.
 
 ### `renderIslandHtml(element, owner, render): Promise<string>` — internal
 

@@ -73,7 +73,7 @@ export interface MountedAsync {
   startAnchor: Comment;
   endAnchor: Comment;
   placeholder: Text;
-  /** Resolved content (empty until promise resolves). */
+  /** Resolved content. Until the promise resolves: empty, or the server's nodes in hydration. */
   children: MountedNode[];
   /** True if unmounted before resolution — prevents post-unmount insertion. */
   disposed: boolean;

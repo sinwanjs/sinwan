@@ -27,6 +27,7 @@ import { isComputed } from "../reactivity/computed.ts";
 import {
   DEFAULT_HYDRATION_ADAPTER as adapter,
   asyncWithMarkers,
+  errorBoundaryMarkers,
   suspendedWithMarkers,
   trustedHtmlWithMarkers,
 } from "../hydration/markers.ts";
@@ -36,8 +37,8 @@ import {
   isServerTemplateResult,
   isBindingDescriptor,
 } from "../renderer/template.ts";
-import { isReactive, resolve } from "../reactivity/index.ts";
-import type { ComponentInstance } from "../component/instance.ts";
+import { resolve } from "../reactivity/index.ts";
+import { createPartScope, nextScopePath, type ComponentInstance } from "../component/instance.ts";
 import {
   createServerHost,
   createServerRender,
@@ -172,7 +173,9 @@ export async function renderNodeToHydratableString(
       owner: createServerHost(render),
       render,
     };
-    return await renderNodeH(node, ctx);
+    return node instanceof Promise
+      ? asyncWithMarkers(await renderNodeH(await node, ctx))
+      : await renderNodeH(node, ctx);
   } finally {
     finishServerRender(render);
   }
@@ -197,6 +200,53 @@ const VOID_ELEMENTS = new Set([
   "wbr",
 ]);
 
+/** What a reactive child stands for right now: finished HTML, or a node still to be rendered. */
+export type ReactiveContent = { readonly html: string } | { readonly node: SinwanNode };
+
+function markedText(value: string, markers: HydrationMarkerCounters): ReactiveContent {
+  const open = adapter.emitTextOpenMarker(markers.textIndex++);
+  return { html: `${open}${escapeHtml(value)}${adapter.emitTextCloseMarker()}` };
+}
+
+function markedFunction(value: string): ReactiveContent {
+  return {
+    html: `${adapter.emitFunctionOpenMarker()}${escapeHtml(value)}${adapter.emitFunctionCloseMarker()}`,
+  };
+}
+
+/**
+ * Read a signal, computed, state getter, binding descriptor or 0-arity getter
+ * among the children of an element; `null` for every other node. A value behind
+ * several of them (a getter prop handed on as `{() => props.label}`) is read all
+ * the way, as `mount` does. Scalars are wrapped in markers, so they are not
+ * collapsed into adjacent text nodes.
+ */
+export function reactiveContentH(
+  node: SinwanNode,
+  markers: HydrationMarkerCounters,
+): ReactiveContent | null {
+  if (isSignal(node) || isComputed(node)) {
+    const value: unknown = resolve(node);
+    if (value != null && typeof value === "object") return { node: value as SinwanNode };
+    return markedText(value == null || typeof value === "boolean" ? "" : String(value), markers);
+  }
+  if (isBindingDescriptor(node)) {
+    return reactiveContentH((node as any).getter as SinwanNode, markers);
+  }
+  if (typeof node !== "function") return null;
+  if ((node as any)[STATE_GETTER_MARKER]) {
+    const value = resolve(node) as SinwanNode;
+    return typeof value === "string" || typeof value === "number"
+      ? markedText(String(value), markers)
+      : { node: value };
+  }
+  if ((node as any).length !== 0) return null;
+  const value = resolve(node) as SinwanNode;
+  if (value == null || typeof value === "boolean") return markedFunction("");
+  if (typeof value === "string" || typeof value === "number") return markedFunction(String(value));
+  return { node: value };
+}
+
 /**
  * Render a node with hydration markers.
  */
@@ -211,25 +261,9 @@ export async function renderNodeH(
 
   if (node instanceof HtmlEscapedString) return trustedHtmlWithMarkers(node.value);
 
-  // Signal or Computed → wrap with text markers
-  if (isSignal(node) || isComputed(node)) {
-    const value: unknown = node.value;
-    if (value != null && typeof value === "object") {
-      return await renderNodeH(value as SinwanNode, ctx);
-    }
-    const idx = ctx.markers.textIndex++;
-    const text = value == null || typeof value === "boolean" ? "" : String(value);
-    return `${adapter.emitTextOpenMarker(idx)}${escapeHtml(text)}${adapter.emitTextCloseMarker()}`;
-  }
-
-  // React-compatible state getters (useState / useReducer)
-  if (typeof node === "function" && (node as any)[STATE_GETTER_MARKER]) {
-    const value = (node as any)();
-    if (typeof value === "string" || typeof value === "number") {
-      const idx = ctx.markers.textIndex++;
-      return `${adapter.emitTextOpenMarker(idx)}${escapeHtml(String(value))}${adapter.emitTextCloseMarker()}`;
-    }
-    return await renderNodeH(value, ctx);
+  const reactive = reactiveContentH(node, ctx.markers);
+  if (reactive) {
+    return "html" in reactive ? reactive.html : await renderNodeH(reactive.node, ctx);
   }
 
   if (Array.isArray(node)) {
@@ -247,7 +281,8 @@ export async function renderNodeH(
   }
 
   if (node instanceof Promise) {
-    return asyncWithMarkers(await renderNodeH(await node, ctx));
+    const owner = createPartScope(ctx.owner, nextScopePath(ctx.owner, "P"));
+    return asyncWithMarkers(await renderNodeH(await node, { ...ctx, owner }));
   }
 
   // Compiler-generated server template result (no DOM available). Serialize
@@ -259,26 +294,6 @@ export async function renderNodeH(
 
   if (typeof node === "object" && "tag" in node) {
     return renderElementH(node, ctx, false);
-  }
-
-  // Binding descriptor (from explicitBindings mode in non-hoisted JSX).
-  // Unwrap to the getter function — the function-getter path below handles it.
-  if (isBindingDescriptor(node)) {
-    return renderNodeH((node as any).getter as SinwanNode, ctx);
-  }
-
-  // Plain function getter (0-arity) — resolve and render. Wrap scalar values
-  // with function block markers so they are not collapsed into adjacent text
-  // nodes and the client can hydrate them as reactive blocks.
-  if (typeof node === "function" && (node as any).length === 0) {
-    const value = (node as any)();
-    if (value == null || typeof value === "boolean") {
-      return `${adapter.emitFunctionOpenMarker()}${adapter.emitFunctionCloseMarker()}`;
-    }
-    if (typeof value === "string" || typeof value === "number") {
-      return `${adapter.emitFunctionOpenMarker()}${escapeHtml(String(value))}${adapter.emitFunctionCloseMarker()}`;
-    }
-    return await renderNodeH(value, ctx);
   }
 
   return escapeHtml(String(node));
@@ -337,10 +352,9 @@ export async function fillServerTemplate(
   slots: ServerTemplateSlots,
 ): Promise<string> {
   const pieces = splitServerTemplate(def, dynamics, slots.event);
+  const children = await Promise.all(pieces.values.map(slots.child));
   let html = pieces.html[0]!;
-  for (let i = 0; i < pieces.values.length; i++) {
-    html += (await slots.child(pieces.values[i])) + pieces.html[i + 1]!;
-  }
+  for (let i = 0; i < children.length; i++) html += children[i]! + pieces.html[i + 1]!;
   return html;
 }
 
@@ -704,49 +718,38 @@ function findSsrMatchingClose(html: string, from: number, tag: string): number {
  * Binding descriptors and reactive wrappers are unwrapped.
  */
 function resolveSlotValue(value: unknown): unknown {
+  return resolve(isBindingDescriptor(value) ? value.getter : value);
+}
+
+/** `reactiveContentH` for a child slot of a compiled template; a value that is not reactive is the node itself. */
+export function templateContentH(
+  value: unknown,
+  markers: HydrationMarkerCounters,
+): ReactiveContent {
+  // Binding descriptor (explicit bindings mode): unwrap the getter, then
+  // treat the resolved value as a reactive text slot.
   if (isBindingDescriptor(value)) {
-    return (value as any).getter();
+    return templateContentH((value as any).getter, markers);
   }
-  if (isReactive(value)) {
-    return resolve(value);
+
+  // Zero-arity getter (reactive-wrap mode): resolve and wrap scalars.
+  if (typeof value === "function" && !isSignal(value) && !isComputed(value) && value.length === 0) {
+    const v = resolve(value) as SinwanNode;
+    if (v == null || typeof v === "boolean") return { html: "" };
+    if (typeof v === "string" || typeof v === "number") return markedText(String(v), markers);
+    return { node: v };
   }
-  return value;
+
+  // Elements, components, arrays, strings, numbers → recursive render.
+  return { node: value as SinwanNode };
 }
 
 export async function renderServerTemplateChild(
   value: unknown,
   ctx: HydrationContext,
 ): Promise<string> {
-  // Binding descriptor (explicit bindings mode): unwrap the getter, then
-  // treat the resolved value as a reactive text slot.
-  if (isBindingDescriptor(value)) {
-    const getter = (value as any).getter as () => unknown;
-    return renderServerTemplateChild(getter, ctx);
-  }
-
-  // Signal / Computed → wrap scalar value in sinwan-t text markers.
-  if (isSignal(value) || isComputed(value)) {
-    const v: unknown = value.value;
-    if (v != null && typeof v === "object") return await renderNodeH(v as SinwanNode, ctx);
-    const idx = ctx.markers.textIndex++;
-    // Same text as the client's reactive slot: nothing for null/booleans.
-    const text = v == null || typeof v === "boolean" ? "" : String(v);
-    return `${adapter.emitTextOpenMarker(idx)}${escapeHtml(text)}${adapter.emitTextCloseMarker()}`;
-  }
-
-  // Zero-arity getter (reactive-wrap mode): resolve and wrap scalars.
-  if (typeof value === "function" && (value as any).length === 0) {
-    const v = (value as any)();
-    if (v == null || typeof v === "boolean") return "";
-    if (typeof v === "string" || typeof v === "number") {
-      const idx = ctx.markers.textIndex++;
-      return `${adapter.emitTextOpenMarker(idx)}${escapeHtml(String(v))}${adapter.emitTextCloseMarker()}`;
-    }
-    return await renderNodeH(v as SinwanNode, ctx);
-  }
-
-  // Elements, components, arrays, strings, numbers → recursive render.
-  return await renderNodeH(value as SinwanNode, ctx);
+  const content = templateContentH(value, ctx.markers);
+  return "html" in content ? content.html : await renderNodeH(content.node, ctx);
 }
 
 /**
@@ -766,7 +769,7 @@ export async function renderElementH(
   // Fragment
   if (tag === "") {
     let rootMarked = false;
-    let output = "";
+    const rendered: Promise<string>[] = [];
     for (let i = 0; i < children.length; i++) {
       const child = children[i];
       const isRoot =
@@ -778,12 +781,12 @@ export async function renderElementH(
         typeof (child as SinwanElement).tag === "string";
       if (isRoot) rootMarked = true;
       if (child != null && typeof child === "object" && "tag" in child) {
-        output += await renderElementH(child as SinwanElement, ctx, isRoot);
+        rendered.push(renderElementH(child as SinwanElement, ctx, isRoot));
       } else {
-        output += await renderNodeH(child, ctx);
+        rendered.push(renderNodeH(child, ctx));
       }
     }
-    return output;
+    return (await Promise.all(rendered)).join("");
   }
 
   if (
@@ -818,12 +821,7 @@ export async function renderElementH(
   }
 
   if (isForElement(element)) {
-    // sequential render to avoid race on mutable context indices
-    let output = "";
-    for (const node of resolveForRenderNodes(element)) {
-      output += await renderNodeH(node, ctx);
-    }
-    return output;
+    return await renderNodeH(resolveForRenderNodes(element), ctx);
   }
 
   if (isSwitchElement(element)) {
@@ -843,12 +841,7 @@ export async function renderElementH(
   }
 
   if (isIndexElement(element)) {
-    // sequential render to avoid race on mutable context indices
-    let output = "";
-    for (const node of resolveIndexRenderNodes(element)) {
-      output += await renderNodeH(node, ctx);
-    }
-    return output;
+    return await renderNodeH(resolveIndexRenderNodes(element), ctx);
   }
 
   if (isKeyElement(element)) {
@@ -869,17 +862,15 @@ export async function renderElementH(
   }
 
   if (isErrorBoundaryElement(element)) {
-    return await renderErrorBoundaryNode(element, ssrReset, (node) =>
-      renderNodeH(node, ctx),
+    const { output, failed } = await renderErrorBoundaryNode(element, ctx.owner, ssrReset, (node, owner) =>
+      renderNodeH(node, { ...ctx, owner }),
     );
+    const { open, close } = errorBoundaryMarkers(failed);
+    return open + output + close;
   }
 
   if (isVirtualElement(element)) {
-    return await renderVirtualHtml(
-      element,
-      (node) => renderNodeH(node, ctx),
-      { sequential: true },
-    );
+    return await renderVirtualHtml(element, (node) => renderNodeH(node, ctx));
   }
 
   if (isSuspenseElement(element)) {
@@ -1030,21 +1021,8 @@ export function renderHydratableAttributes(
       continue;
     }
 
-    if (value == null) continue;
-
-    // Resolve signal/computed values, state getters, and plain 0-arity
-    // function getters to current values for SSR.
-    let resolvedValue = value;
-    if (isSignal(value) || isComputed(value)) {
-      resolvedValue = (value as any).value;
-    } else if (
-      typeof value === "function" &&
-      (value as any)[STATE_GETTER_MARKER]
-    ) {
-      resolvedValue = (value as any)();
-    } else if (typeof value === "function" && (value as any).length === 0) {
-      resolvedValue = (value as any)();
-    }
+    const resolvedValue = resolve(value);
+    if (resolvedValue == null) continue;
 
     attrs += renderServerAttribute(key, resolvedValue);
   }
@@ -1074,32 +1052,53 @@ async function renderNodeMaybeRoot(
   return await renderNodeH(node, ctx);
 }
 
+/** An island that is set up: its wrapper tags, and what its component returned. */
+export interface StartedIsland {
+  open: string;
+  close: string;
+  instance: ComponentInstance;
+  result: unknown;
+  suspended: boolean;
+}
+
 /**
- * Render an island: its wrapper (name, props JSON, tree position) around the
- * component's hydratable HTML. The island has its own marker counters (so
- * `hydrateIslands` can hydrate it alone, in any order) and sees no
- * `provide()` from the page. Used by every server renderer.
+ * Set up an island and write its wrapper (name, props JSON, tree position).
+ * The island sees no `provide()` from the page.
+ */
+export async function startIsland(
+  element: IslandElement,
+  owner: ComponentInstance,
+  render: ServerRender,
+): Promise<StartedIsland> {
+  const { __island, __props } = element.props;
+  const json = islandPropsJson(__island, __props);
+  const started = await runServerComponent(__island.component, __props, owner, render, {
+    isolated: true,
+  });
+  const { idPath } = started.instance;
+  const path = idPath === undefined ? "" : ` ${ISLAND_PATH_ATTR}="${idPath}"`;
+  return {
+    ...started,
+    open: `<${__island.tag} ${ISLAND_ATTR}="${escapeHtml(__island.name)}" ${ISLAND_PROPS_ATTR}="${escapeIslandPropsJson(json)}"${path}>`,
+    close: `</${__island.tag}>`,
+  };
+}
+
+/**
+ * Render an island around the component's hydratable HTML. The island has its
+ * own marker counters, so `hydrateIslands` can hydrate it alone, in any order.
+ * Used by the string renderers.
  */
 export async function renderIslandHtml(
   element: IslandElement,
   owner: ComponentInstance,
   render: ServerRender,
 ): Promise<string> {
-  const { __island, __props } = element.props;
-  const json = islandPropsJson(__island, __props);
-  const { instance, result, suspended } = await runServerComponent(
-    __island.component,
-    __props,
-    owner,
-    render,
-    { isolated: true },
-  );
+  const { open, close, instance, result, suspended } = await startIsland(element, owner, render);
   const rendered = await renderComponentResultH(result, {
     markers: createMarkerCounters(),
     owner: instance,
     render,
   });
-  const inner = suspended ? suspendedWithMarkers(rendered, instance.idPath) : rendered;
-  const path = instance.idPath === undefined ? "" : ` ${ISLAND_PATH_ATTR}="${instance.idPath}"`;
-  return `<${__island.tag} ${ISLAND_ATTR}="${escapeHtml(__island.name)}" ${ISLAND_PROPS_ATTR}="${escapeIslandPropsJson(json)}"${path}>${inner}</${__island.tag}>`;
+  return `${open}${suspended ? suspendedWithMarkers(rendered, instance.idPath) : rendered}${close}`;
 }

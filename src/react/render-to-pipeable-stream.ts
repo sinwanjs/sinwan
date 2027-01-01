@@ -5,14 +5,15 @@ import type {
   NodeJS_WritableStream,
   RenderToPipeableStreamOptions,
 } from "./_types/server.ts";
-import { bootstrapHtml, startShellStream } from "./_internal/shell.ts";
+import { startShellStream } from "./_internal/shell.ts";
 
 /**
  * React-compatible `renderToPipeableStream` — `[SERVER]`.
  *
  * Starts rendering right away (like React). `onShellReady` fires when the
  * shell has rendered — everything before the first `<Suspense>` boundary,
- * or the whole page without one — so the usual pattern works:
+ * or the whole page without one (with `late`: everything outside the parts
+ * that come later) — so the usual pattern works:
  * `onShellReady() { res.setHeader(…); pipe(res); }`. If the render fails
  * before that, `onShellError` then `onError` are called and nothing is
  * written. `pipe(destination)` writes what is ready and the rest as it
@@ -41,9 +42,7 @@ export function renderToPipeableStream(
   node: ReactNode,
   options: RenderToPipeableStreamOptions = {},
 ): PipeableStream {
-  const render = startShellStream(node as SinwanNode, {
-    identifierPrefix: options.identifierPrefix,
-  });
+  const render = startShellStream(node as SinwanNode, options);
   let aborted = false;
   let piping = false;
 
@@ -59,7 +58,6 @@ export function renderToPipeableStream(
   );
 
   const pump = async (destination: NodeJS_WritableStream) => {
-    const encoder = new TextEncoder();
     try {
       for (;;) {
         const chunk = await render.next();
@@ -67,8 +65,6 @@ export function renderToPipeableStream(
         if (!chunk) break;
         destination.write(chunk);
       }
-      const bootstrap = bootstrapHtml(options);
-      if (bootstrap) destination.write(encoder.encode(bootstrap));
       destination.end();
       options.onAllReady?.();
     } catch (error) {

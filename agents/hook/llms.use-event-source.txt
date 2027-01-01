@@ -1,0 +1,75 @@
+# sinwan/hook — use-event-source
+
+> Source: src/hook/use-event-source.ts · Import: `sinwan/hook` · Types: dist/hook/use-event-source.d.ts
+
+## Purpose
+
+A reactive client for server-sent events (SSE): one way, from the server to the page, over plain HTTP. The connection status and the last message are signals, it listens to named events, it connects again where a browser gives up, it follows a reactive URL, and it closes when the calling component unmounts.
+
+## API
+
+### `useEventSource<T>(url, options?): UseEventSourceReturn<T>` — public
+
+`url: MaybeReactive<string | URL>`. Connects at once in the browser (`immediate`), never during server rendering.
+
+### `interface UseEventSourceOptions<T>` — public
+
+- `events` — names of events to listen to, besides those without a name.
+- `withCredentials` (default `false`) — send cookies to another origin.
+- `immediate` (default `true`) — connect now; otherwise call `open()`.
+- `autoClose` (default `true`) — close when the calling component unmounts.
+- `autoReconnect: boolean | ReconnectOptions` (default `false`) — connect again after an answer that the browser gives up on.
+- `parse(text, event)` — turns the text of an event into `data` (validate untrusted input here). An event it throws on is skipped and the error goes to `error`. Default: the text.
+- `EventSource` — a different constructor.
+
+### `interface UseEventSourceReturn<T>` — public
+
+- Signals: `status: Signal<EventSourceStatus>`, `isOpen`, `data: Signal<T | null>` (the last parsed message), `lastEventId` (`""` before the first), `error`, `source` (the connection while one exists), `retries` (of `autoReconnect`).
+- `open()` — connect (or reconnect) and re-enable `autoReconnect`. `close()` — close and stay closed until `open()`.
+- Events (each returns an unsubscribe function): `onOpen`, `onMessage` (an `EventSourceMessage<T>`), `onError`.
+
+### `interface EventSourceMessage<T>` — public
+
+`event` (`"message"` when the server gave no name), `id`, `data`.
+
+### `type EventSourceStatus = "CONNECTING" | "OPEN" | "CLOSED"` — public
+
+`"CONNECTING"` also while the browser tries again by itself. `"CLOSED"`: nobody does, apart from `autoReconnect`.
+
+## How it works
+
+A browser takes up a lost connection by itself and sends the last id as `Last-Event-ID`. It gives up for good after any answer other than 200, also a 502 while a server is updated; `autoReconnect` then makes a new connection, after 1 s, 2 s, 4 s … up to 30 s. Only events of the newest connection count. A change of a reactive `url` reconnects if a connection is wanted.
+
+## Examples
+
+```tsx
+import { cc } from "sinwan/component";
+import { useEventSource } from "sinwan/hook";
+import { renderToString } from "sinwan/server";
+
+const Price = cc(() => {
+  const live = useEventSource<{ price: number }>("/prices", {
+    events: ["changed"],
+    parse: (text) => JSON.parse(text) as { price: number },
+    autoReconnect: true,
+  });
+  return <p>{live.status.value}: {live.data.value?.price ?? "no price yet"}</p>;
+});
+
+console.log(await renderToString(Price, {})); // <p>CLOSED: no price yet</p> — a server never connects
+```
+
+## Pitfalls
+
+- **Over HTTP/1.1 a browser opens six connections to a server, for all tabs together.** Six live ones, and nothing else loads from there. Share one connection between everything on a page, close it in hidden tabs, or serve HTTP/2.
+- **A server must send something now and then**, such as the comment `: here`, or a quiet connection is cut: `Bun.serve` does so after 10 seconds.
+- **A new connection of `autoReconnect` or `open()` sends no `Last-Event-ID`.** Put `lastEventId` into the URL with `peek()`, so a new id does not connect again: `` () => `/live?after=${id.peek()}` ``.
+- `EventSource` cannot send headers of its own. Sign in with a cookie (`withCredentials`), never with a token in the URL.
+- An event whose name is not in `events` is not heard.
+- It cannot send. Use `useFetch`, or `useWebSocket` for both ways.
+
+## Related
+
+- hook/llms.use-web-socket.txt — both ways
+- hook/llms.use-fetch.txt — one request, `MaybeReactive`
+- hook/llms.shared.txt — `ReconnectOptions`

@@ -28,7 +28,7 @@ Sinwan combines the developer experience of React's JSX with the performance of 
 - **No virtual DOM** — components return plain element trees; the renderer patches the DOM at the exact node that changed.
 - **Fine-grained reactivity** — `signal`, `computed`, and `effect` track dependencies automatically. Only the effects that read a changed signal re-run.
 - **React-compatible JSX** — use the same JSX syntax, component props, and TypeScript types you already know. `jsxImportSource: "sinwan"` and you're done.
-- **SSR + hydration** — `renderToString` / `streamPage` on the server, `hydrate` on the client. Hydratable strings and streaming supported.
+- **SSR + hydration** — `renderToString` / `streamPage` on the server, `hydrate` on the client. Hydratable strings and streaming supported, with slow parts sent later in the same response (`late`).
 - **Single dependency** — only `csstype` at runtime. No React, no Solid, no Vue.
 
 ## Install
@@ -76,9 +76,9 @@ mount(Counter, document.getElementById("app")!);
 - JSX runtime: `sinwan/jsx-runtime` and `sinwan/jsx-dev-runtime`
 - Components: `cc`, lifecycle hooks, provide/inject, `<Show>`, `<For>` ...
 - DOM renderer: reactive text, attributes, events, refs, namespaces, and cleanup
-- Server rendering: `renderToString`, `streamPage`, hydratable strings and streams
+- Server rendering: `renderToString`, `streamPage`, hydratable strings and streams, whole documents (`renderShell`, `prepareShell`), late parts
 - Hydration: reuse server-rendered DOM with `hydrate`
-- Hooks (`sinwan/hook`): `useFetch`; realtime `useWebSocket`, `useWebRTC` (calls, screen share, data-channel messages and files), `useUserMedia`, `useMediaRecorder`
+- Hooks (`sinwan/hook`): `useFetch`; realtime `useEventSource`, `useWebSocket`, `useWebRTC` (calls, screen share, data-channel messages and files), `useUserMedia`, `useMediaRecorder`
 
 ## Loading fallbacks without flashes
 
@@ -99,15 +99,23 @@ import { Suspense } from "sinwan/react";
 </Suspense>
 ```
 
-Each new falsy period (or suspension) waits again. Server rendering ignores the delay and renders as before; hydration adopts the server HTML.
+Each new falsy period (or suspension) waits again. Server rendering waits for the content and ignores the delay, except with [late parts](#slow-parts-later-late); hydration adopts the server HTML.
 
 ## Realtime hooks
 
-`sinwan/hook` covers WebSockets, WebRTC calls and media. Every hook returns signals, works outside components, and cleans up when the calling component unmounts.
+`sinwan/hook` covers server-sent events, WebSockets, WebRTC calls and media. Every hook returns signals, works outside components, and cleans up when the calling component unmounts.
 
 ```tsx
-import { useWebSocket, useWebRTC, useUserMedia, useMediaRecorder, webSocketSignaling } from "sinwan/hook";
+import { useEventSource, useWebSocket, useWebRTC, useUserMedia, useMediaRecorder, webSocketSignaling } from "sinwan/hook";
 import { effect } from "sinwan/reactivity";
+
+// Server-sent events: one way, over plain HTTP. The browser connects again by itself.
+const prices = useEventSource("/prices", {
+  events: ["changed"], // named events
+  autoReconnect: true, // also after an answer such as 502, where browsers give up
+  parse: (text) => JSON.parse(text), // validate untrusted input here
+});
+prices.onMessage(({ event, data }) => console.log(event, data));
 
 // WebSocket: status, last message, queued sends, reconnect, heartbeat, files.
 const socket = useWebSocket("wss://example.com/ws", {
@@ -130,6 +138,8 @@ call.onIncoming(() => call.answer({ audio: true, video: true })); // callState: 
 await call.start({ audio: true, video: true }); // or start() for data only
 call.toggleAudio();
 await call.shareScreen();
+await call.openDevice("video"); // adds a camera to a sound call
+call.closeDevice("video"); // really stops it: its light goes off
 call.send("hi"); // data-channel message
 await call.sendFile(photo); // peer to peer, chunked
 call.hangUp();
@@ -219,6 +229,48 @@ import { hydrate } from "sinwan/hydration";
 
 hydrate(App, document.getElementById("app")!, { initial: 5 });
 ```
+
+### Slow parts later: `late`
+
+Normally a server page is sent as far as it is ready, and one slow part holds up everything after it. With `late`, the content of every `<Suspense>` loads beside the page, all at the same time. What is not ready in time shows its fallback, and its content follows **in the same response**.
+
+```tsx
+import { Suspense } from "sinwan/react";
+import { prepareShell } from "sinwan/server";
+
+const Page = cc(() => (
+  <main>
+    <Product />
+    <Suspense fallback={<ReviewsSkeleton />}>
+      <Reviews />
+    </Suspense>
+  </main>
+));
+
+try {
+  const stream = await prepareShell({ component: Page, scripts: ["/client.js"], late: true });
+  return new Response(stream, { headers: { "content-type": "text/html; charset=utf-8" } });
+} catch {
+  return new Response("Something went wrong", { status: 500 });
+}
+```
+
+`<Suspense>` says "this may come later". A slow component without it (`<Product />`) holds up the page: that is how to say "this must be there first". The page can be used before the last part is there, the server's elements are kept, and the browser does not request the data again.
+
+`late` also takes `{ timeout, nonce, onError }`: how long to wait for a part (10 seconds), a nonce for the script tags, and what to do when a part fails. By default the browser then renders that part itself. `onError` can send the visitor somewhere else: `onError: (error) => (error instanceof SignedOut ? { redirect: "/login" } : undefined)`.
+
+The option exists on `prepareShell`, `streamShell`, `streamPage`, `streamHydratablePage`, and on `renderToReadableStream` / `renderToPipeableStream` of `sinwan/react`. It is off by default. `renderShell` and the string renderers wait for everything.
+
+Good to know:
+
+- **Status, headers and cookies go first.** Decide 404, sign-in and permissions outside a late part; `prepareShell` waits for everything outside the parts, so the real status is still possible there. After that the status stays 200.
+- **Without JavaScript the fallback stays**, also for crawlers that run none. Keep the main content of a page out of late parts.
+- **Module scripts are `async` with `late`**, so they do not run in order: a script that needs another one must `import` it. A script with `async: false` keeps its place, but then the page works only after its last part.
+- **Safari** may hold back classic `async` scripts, and a `bootScript` given as a string, until the last part is there. Give the page a module file in `scripts`.
+- **A Content Security Policy** must allow the small script that places the parts: `` `script-src 'self' '${LATE_SCRIPT_HASH}'` `` (from `sinwan/server`) or a nonce. The boot script is inline too, so with a strict policy use `bootScript: false` and call `hydrate` in your own file.
+- **A proxy that collects the whole response** makes the page correct but not faster. For nginx, send the header `X-Accel-Buffering: no`; compression must send what it has after each chunk.
+- **A broken connection** does not leave the page waiting: after `timeout` + 5 seconds without a new part, the browser renders the missing ones itself.
+- **Do not put a late part with a block (`<div>`, `<ul>`) inside a `<p>`**: the HTML parser ends the paragraph there.
 
 ## Documentation
 

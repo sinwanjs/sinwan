@@ -63,11 +63,12 @@ import {
   isIslandElement,
   type IslandElement,
 } from "../component/island.ts";
-import type { ComponentInstance } from "../component/instance.ts";
+import { createPartScope, nextScopePath, type ComponentInstance } from "../component/instance.ts";
 import {
   fillServerTemplate,
   renderIslandHtml,
   renderToHydratableString as renderHydratableComponent,
+  type ReactiveContent,
 } from "./hydration-markers.ts";
 import {
   createServerHost,
@@ -139,7 +140,7 @@ export async function renderPage<D extends object = {}>(
       null,
       render,
     );
-    return await renderNodeS(result as SinwanNode, { owner: instance, render });
+    return await renderNodeS((await result) as SinwanNode, { owner: instance, render });
   } finally {
     finishServerRender(render);
   }
@@ -189,6 +190,24 @@ export async function renderToString(
   }
 }
 
+/**
+ * Read a signal, computed, state getter, binding descriptor or 0-arity getter
+ * for static HTML (no markers), through as many of them as there are; `null`
+ * for every other node.
+ */
+export function reactiveContentS(node: SinwanNode): ReactiveContent | null {
+  if (isBindingDescriptor(node)) return reactiveContentS(node.getter as SinwanNode);
+  const signalLike = isSignal(node) || isComputed(node);
+  const getter =
+    typeof node === "function" && ((node as any)[STATE_GETTER_MARKER] || (node as any).length === 0);
+  if (!signalLike && !getter) return null;
+  const value: unknown = resolve(node);
+  if (signalLike && value != null && typeof value !== "object") {
+    return { html: typeof value === "boolean" ? "" : escapeHtml(String(value)) };
+  }
+  return { node: value as SinwanNode };
+}
+
 /** `renderToString` inside a render. */
 export async function renderNodeS(
   node: SinwanNode,
@@ -214,31 +233,9 @@ export async function renderNodeS(
     return node.value;
   }
 
-  // Handle reactive containers — read current value and render as text
-  if (isSignal(node) || isComputed(node)) {
-    const value: unknown = node.value;
-    if (value != null && typeof value === "object") return await renderNodeS(value as SinwanNode, scope);
-    return value == null || typeof value === "boolean" ? "" : escapeHtml(String(value));
-  }
-
-  // Handle React-compatible state getters (useState / useReducer)
-  if (typeof node === "function" && (node as any)[STATE_GETTER_MARKER]) {
-    const value = (node as any)();
-    if (value == null || typeof value === "boolean") return "";
-    if (typeof value === "string" || typeof value === "number") {
-      return escapeHtml(String(value));
-    }
-    return await renderNodeS(value, scope);
-  }
-
-  // Plain function getter (0-arity) — resolve and render
-  if (typeof node === "function" && (node as any).length === 0) {
-    const value = (node as any)();
-    if (value == null || typeof value === "boolean") return "";
-    if (typeof value === "string" || typeof value === "number") {
-      return escapeHtml(String(value));
-    }
-    return await renderNodeS(value, scope);
+  const reactive = reactiveContentS(node);
+  if (reactive) {
+    return "html" in reactive ? reactive.html : await renderNodeS(reactive.node, scope);
   }
 
   // Handle arrays - render each child and concatenate
@@ -257,7 +254,8 @@ export async function renderNodeS(
 
   // Handle promises (async components)
   if (node instanceof Promise) {
-    return renderNodeS(await node, scope);
+    const owner = createPartScope(scope.owner, nextScopePath(scope.owner, "P"));
+    return renderNodeS(await node, { owner, render: scope.render });
   }
 
   // Compiled JSX on the server (`_$createTemplate` without a DOM): static
@@ -267,11 +265,6 @@ export async function renderNodeS(
       event: () => "",
       child: (value) => renderNodeS(staticTemplateChild(value), scope),
     });
-  }
-
-  // Binding descriptor (explicitBindings compiler mode): render its getter.
-  if (isBindingDescriptor(node)) {
-    return renderNodeS(node.getter as SinwanNode, scope);
   }
 
   // A component passed as a node (`renderToString(App)`) renders nothing.
@@ -357,9 +350,10 @@ export async function renderElement(
   }
 
   if (isErrorBoundaryElement(element)) {
-    return await renderErrorBoundaryNode(element, ssrReset, (node) =>
-      renderNodeS(node, scope),
+    const { output } = await renderErrorBoundaryNode(element, scope.owner, ssrReset, (node, owner) =>
+      renderNodeS(node, { owner, render: scope.render }),
     );
+    return output;
   }
 
   if (isVirtualElement(element)) {
@@ -386,7 +380,7 @@ export async function renderElement(
       scope.owner,
       scope.render,
     );
-    return renderNodeS(result as SinwanNode, { owner: instance, render: scope.render });
+    return renderNodeS((await result) as SinwanNode, { owner: instance, render: scope.render });
   }
 
   // Handle intrinsic HTML elements

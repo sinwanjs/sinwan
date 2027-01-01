@@ -4,6 +4,7 @@ import { resolve, signal, type Signal } from "../../../reactivity/index.ts";
 import { getCurrentInstance } from "../../../component/instance.ts";
 import { readyIndex } from "../../../common/list-accessors.ts";
 import { getMountedDomNodes } from "../../../renderer/unmount.ts";
+import { getParentNamespace } from "../../../renderer/render-element.ts";
 import {
   createHydrationReactiveBlock,
   hydrateContent,
@@ -118,7 +119,7 @@ export function hydrateFor(
     lastList: list,
   };
   attachDispose(
-    renderForBlock(element, block, parentNode, null, owner, seed),
+    renderForBlock(element, block, parentNode, getParentNamespace(parentNode), owner, seed),
   );
   return block;
 }

@@ -85,7 +85,7 @@ export function renderSuspenseBlock(
     // Set up promise tracking so we can retry when they resolve.
     let retryScheduled = false;
     boundary.onResolved = () => {
-      if (disposed || retryScheduled) return;
+      if (disposed || retryScheduled || !block.endAnchor.parentNode) return;
       retryScheduled = true;
       queueMicrotask(() => {
         retryScheduled = false;

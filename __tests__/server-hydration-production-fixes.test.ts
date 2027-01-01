@@ -243,7 +243,7 @@ describe("2. streams send compiled templates piece by piece", () => {
     const Page = cc(() =>
       jsx("div", { children: jsx(ErrorBoundary, { fallback: "failed", children: [jsx("b", { children: "first" }), jsx(Bad, {})] }) }),
     );
-    expect(await text(streamHydratablePage(Page))).toBe('<div data-sinwan-id="c0">failed</div>');
+    expect(await text(streamHydratablePage(Page))).toBe('<div data-sinwan-id="c0"><!--sinwan-ef-->failed<!--/sinwan-e--></div>');
   });
 });
 

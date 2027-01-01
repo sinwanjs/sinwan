@@ -14,8 +14,10 @@ Everything exported by `sinwan/server`, and the file that documents it:
 | --- | --- | --- |
 | `renderToString`, `renderPage`, `renderToHydratablePage`, `registerPage`, `getPage`, `hasPage`, `isSlots` | static HTML, page registry | llms.renderer.txt |
 | `renderToHydratableString`, `renderNodeToHydratableString` | HTML with hydration markers | llms.hydration-markers.txt |
-| `streamPage`, `streamHydratablePage`, `streamHydratableNode` | `ReadableStream` output | llms.stream.txt |
-| `renderShell`, `streamShell`, `ShellOptions`, `ShellScript`, `ShellStylesheet` | a whole HTML document | llms.shell.txt |
+| `streamPage`, `streamHydratablePage`, `streamHydratableNode`, `StreamRenderOptions` | `ReadableStream` output | llms.stream.txt |
+| `renderShell`, `streamShell`, `prepareShell`, `ShellOptions`, `ShellScript`, `ShellStylesheet` | a whole HTML document | llms.shell.txt |
+| `LateOptions`, `LateAnswer` | options of late parts (`late`) | llms.late.txt |
+| `LATE_SCRIPT_HASH` | the hash of the late script, for a Content Security Policy | hydration/llms.late-script.txt |
 | `getSSRFetchData(): Record<string, FetchCacheEntry> \| null`, `FetchCacheEntry` | the `useFetch` results of the setup in progress | event/llms.ssr-context.txt |
 
 Every renderer takes the same options (`ServerRenderOptions`, llms.component.txt): `identifierPrefix`, `baseUrl` (origin for relative `useFetch` URLs) and `out` (receives the `useFetch` results as `out.fetchData`).
@@ -30,6 +32,7 @@ Every renderer takes the same options (`ServerRenderOptions`, llms.component.txt
 | HTML the client will `hydrate` | `renderToHydratableString(App, props, options)` | yes |
 | A whole document (doctype, head, props, data, scripts) | `renderShell({ component, … })` | yes |
 | A response that starts before the page is done | `streamShell(…)` / `streamHydratablePage(App, props)` / `streamPage(Page, data)` | yes / yes / no |
+| A page that shows its loading states at once and gets its slow parts later | `prepareShell({ component, late: true, … })` | yes |
 | Pages looked up by name | `registerPage` + `renderPage` / `renderToHydratablePage` | no / yes |
 | A JSX tree instead of a component | `renderNodeToHydratableString(node)` / `streamHydratableNode(node)` | yes |
 
@@ -39,7 +42,7 @@ All of them wait for `useFetch` (llms.component.txt) and run components under in
 
 1. Compiled JSX on the server (no `document`) produces server template results: the template's static HTML plus its dynamic values. The renderers fill them in; `renderToString` writes plain HTML, the hydratable renderers add markers (`<!--sinwan-t:N-->` around reactive text, `data-sinwan-ev="click:0"` for events, `<!--sinwan-a-->` around async content; hydration/llms.markers.txt).
 2. Each call is one render with its own request context: components run their setup once with the current props (again after their `useFetch` requests are done), `onServer` hooks run, `onMounted` never does. When the render ends its effects stop and `onDispose` runs.
-3. Async components and `Suspense` content are awaited: the HTML contains the resolved content, never a fallback. A stream sends everything before them first.
+3. Async components and `Suspense` content are awaited: the HTML contains the resolved content, never a fallback. A stream sends everything before them first. With the `late` option of the streams, a `<Suspense>` that is not ready does not hold up the page: its fallback is sent, and its content follows at the end of the same response (llms.late.txt).
 4. In the browser, `hydrate(App, container, props)` runs the same components against that HTML and attaches signals and events to the existing nodes.
 
 ## Examples
@@ -69,7 +72,7 @@ console.log(await new Response(streamHydratablePage(Counter, { start: 2 })).text
 - **HTML for `hydrate` needs a hydratable renderer.** `renderToString` output has no markers: hydrating it attaches nothing to reactive text and events.
 - **Relative `useFetch` URLs need `baseUrl`**, and the client needs the data: `renderShell` embeds it; with the other renderers, pass `out` and write `<script id="__SINWAN_DATA__">` yourself (llms.hydration-markers.txt). Without it the client fetches again.
 - **Call `useFetch` before the first `await`** in an async component, or the render does not wait for it (llms.component.txt).
-- Everything a renderer awaits (async components, `Suspense`, `useFetch`) delays what comes after it; with a stream, what comes before is already sent.
+- Everything a renderer awaits (async components, `Suspense`, `useFetch`) delays what comes after it; with a stream, what comes before is already sent, and with `late` a `<Suspense>` delays nothing.
 - Before 2.6.1: only `renderToHydratableString` waited for `useFetch`; the static renderers threw on `onMounted`/`provide`/`inject`/`useId`; streams sent compiled pages in one chunk; effects created during a render kept running; concurrent renders could see each other's `provide` values; a sibling's `provide` leaked into the next sibling.
 
 ## Related

@@ -123,7 +123,8 @@ console.log(html.slice(html.indexOf("<title"), html.indexOf("</head>")));
 ## Pitfalls
 
 - **`<title>` children are text only**: an element inside (`<title><b>x</b></title>`) throws and the component renders nothing.
-- **Head elements go to `<head>` only with `renderShell` (or `hoistHead`)**; `renderToString`, the streams and `streamShell` write them where they appear (inside the body). For SEO with streams, pass `title`/`head` to `streamShell`.
+- **Head elements go to `<head>` only with `renderShell` (or `hoistHead`)**; `renderToString`, the streams and `streamShell` write them where they appear (inside the body). For SEO with streams, use `prepareShell`, which writes them into the `<head>`, or pass `title`/`head` to `streamShell`.
+- **The `<title>` of a late part** (server/llms.late.txt) goes in front of the page's, so it counts while the part is there. An element the server wrote into the `<head>` stays where it is when it is hydrated (since 2.9.0).
 - **`<form action={fn}>` resets the form after `fn` resolves**, like React; keep the values in signals if you need them after submit. A rejected `fn` is not caught.
 - **`action={() => url.value}` is not a URL**: a plain function runs on submit, and the string it returns is ignored (SW213). Write `action={url.value}` or `action={url}`. Before 2.8.1 (and sinwan-compiler 2.2.1) every live URL was lost this way.
 - **A component that forwards `action`** (`<form action={props.action}>`) reads the prop when it renders, and a zero-argument function on a component prop is a getter: `<Send action={() => save()} />` would call `save` then (SW101). Give the function a parameter, or name the prop `on…`.

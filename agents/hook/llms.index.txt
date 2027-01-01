@@ -4,19 +4,20 @@
 
 ## Purpose
 
-The public entry of `sinwan/hook`: HTTP requests, WebSockets, WebRTC calls, camera/microphone and recording, each exposed as signals that JSX reads directly. Call them in a component's setup (the body), where they clean up when the component unmounts.
+The public entry of `sinwan/hook`: HTTP requests, server-sent events, WebSockets, WebRTC calls, camera/microphone and recording, each exposed as signals that JSX reads directly. Call them in a component's setup (the body), where they clean up when the component unmounts.
 
 ## API
 
 | Export | Doc |
 | --- | --- |
 | `useFetch`, `createFetch`, `UseFetchOptions`, `UseFetchReturn`, `CreateFetchOptions`, `BeforeFetchContext`, `AfterFetchContext`, `OnFetchErrorContext`, `MaybeReactive`, `Stoppable` | llms.use-fetch.txt |
-| `useWebSocket`, `defaultReconnectDelay`, `UseWebSocketOptions`, `UseWebSocketReturn`, `WebSocketStatus`, `WebSocketMessage`, `WebSocketReconnectOptions`, `WebSocketHeartbeatOptions` | llms.use-web-socket.txt |
+| `useEventSource`, `UseEventSourceOptions`, `UseEventSourceReturn`, `EventSourceStatus`, `EventSourceMessage` | llms.use-event-source.txt |
+| `useWebSocket`, `UseWebSocketOptions`, `UseWebSocketReturn`, `WebSocketStatus`, `WebSocketMessage`, `WebSocketReconnectOptions`, `WebSocketHeartbeatOptions` | llms.use-web-socket.txt |
 | `useWebRTC`, `webSocketSignaling`, `isRTCSignal`, `UseWebRTCOptions`, `UseWebRTCReturn`, `CallState`, `RTCSignal`, `SignalingChannel`, `DataChannelMessage`, `WebSocketSignalingOptions` | llms.use-web-rtc.txt |
 | `useUserMedia`, `stopStream`, `UseUserMediaOptions`, `UseUserMediaReturn` | llms.use-user-media.txt |
 | `useMediaRecorder`, `pickMimeType`, `UseMediaRecorderOptions`, `UseMediaRecorderReturn` | llms.use-media-recorder.txt |
 | `FileTransfer`, `FileMeta`, `FileTransferOptions`, `TransferDirection`, `TransferStatus` | llms.transfer.txt |
-| `EventHookOn`, `Fn` | llms.shared.txt |
+| `defaultReconnectDelay`, `ReconnectOptions`, `EventHookOn`, `Fn` | llms.shared.txt |
 
 ## How it works
 

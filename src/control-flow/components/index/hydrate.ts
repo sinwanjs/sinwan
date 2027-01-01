@@ -3,6 +3,7 @@ import type { MountedNode } from "../../../renderer/types.ts";
 import { resolve, signal, type Signal } from "../../../reactivity/index.ts";
 import { getCurrentInstance } from "../../../component/instance.ts";
 import { getMountedDomNodes } from "../../../renderer/unmount.ts";
+import { getParentNamespace } from "../../../renderer/render-element.ts";
 import {
   createHydrationReactiveBlock,
   hydrateContent,
@@ -85,7 +86,7 @@ export function hydrateIndex(
     signals,
   };
   attachDispose(
-    renderIndexBlock(element, block, parentNode, null, owner, seed),
+    renderIndexBlock(element, block, parentNode, getParentNamespace(parentNode), owner, seed),
   );
   return block;
 }

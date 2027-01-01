@@ -14,17 +14,21 @@ The options of `renderToString`, `renderPage`, `renderToHydratablePage`, `render
 
 - `identifierPrefix?: string` — prefix for `useId` values (pass the same to `hydrate`).
 - `baseUrl?: string` — origin for relative `useFetch` URLs on the server (`"http://localhost:3000"`). Without it a relative URL fails on the server and renders as not loaded.
-- `out?: { fetchData?: Record<string, unknown>; head?: string }` — when the render ends, `out.fetchData` holds every `useFetch` result, keyed `"METHOD:url"` (the URL as written in the component), each `{ data, statusCode, error }` (`FetchCacheEntry`); not set when nothing was fetched. Streams fill it when the stream ends. With `hoistHead`, `out.head` holds the head elements' HTML.
+- `out?: { fetchData?: Record<string, unknown>; head?: string }` — when the render ends, `out.fetchData` holds every `useFetch` result, keyed `"METHOD:url"` (the URL as written in the component), each `{ data, statusCode, error }` (`FetchCacheEntry`); not set when nothing was fetched. Streams fill it when the stream ends, with the answers of late parts included. With `hoistHead`, `out.head` holds the head elements' HTML.
 - `hoistHead?: boolean` — move `<title>`, `<meta>`, stylesheet `<link precedence>`, async `<script>` and `<style precedence>` out of the body into `out.head` (marked `data-sinwan-head=""`, which hydration looks for in `document.head`). `out.head` also starts with the resource hints components called (`preload`, `preconnect`… from `sinwan/react`, marked `data-sinwan-hint=""`). `renderShell` turns it on; write `out.head` into your document's `<head>` when you build the document yourself.
 - `signal?: AbortSignal` — the request's abort signal: `cacheSignal()` (`sinwan/react`) returns it while components set up (2.6.1).
 
 ### `interface ServerRender` — internal (type)
 
-One render: `ssr` (its `SSRContext`: fetch cache, pending requests, `baseUrl`, and per-request state such as the stylesheets already written), `identifierPrefix`, `out`, `roots` (instances torn down at the end), `head` (collected head elements with `hoistHead`, else `null`).
+One render: `ssr` (its `SSRContext`: fetch cache, pending requests, `baseUrl`, and per-request state such as the stylesheets already written), `identifierPrefix`, `out`, `roots` (instances torn down at the end), `head` (collected head elements with `hoistHead`, else `null`), `ensureRunning?` (throws before a setup when the render, or the late part it belongs to, was stopped).
 
 ### `createServerRender(options?): ServerRender`, `createServerHost(render): ComponentInstance`, `finishServerRender(render): void` — internal
 
 Start a render; give a node-tree render a hidden root instance (tree position `"0"`); end it (fill `out.fetchData`, then `fireUnmountedHooks` on the roots: effects stop and `onDispose` runs, `onUnmounted` does not since nothing was mounted).
+
+### `collectedHead(render): string` — internal
+
+The HTML of the resource hints and head elements a `hoistHead` render has collected so far.
 
 ### `placeElement(render, props, tag, attrs, inner): string` — internal
 

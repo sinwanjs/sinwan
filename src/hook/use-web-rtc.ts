@@ -102,6 +102,16 @@ export interface UseWebRTCReturn {
   stopScreenShare(): Promise<void>;
   /** Switches the microphone or camera to `deviceId` during a call. */
   switchDevice(kind: "audio" | "video", deviceId: string): Promise<boolean>;
+  /**
+   * Opens the microphone or camera during a call and sends it, also in a call
+   * that started without one. `true` when it is open, `false` when refused.
+   */
+  openDevice(kind: "audio" | "video", constraints?: MediaTrackConstraints): Promise<boolean>;
+  /**
+   * Stops the microphone or camera, so that its light goes off, and no longer
+   * sends it. Also one of a stream you own. `openDevice` opens it again.
+   */
+  closeDevice(kind: "audio" | "video"): void;
   /** Sends on the message channel; `false` when it is not open. */
   send(message: DataChannelMessage): boolean;
   sendJson(value: unknown): boolean;
@@ -219,10 +229,11 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
   let iceRestarted = false;
   let pendingOffer: RTCSessionDescriptionInit | null = null;
   let pendingCandidates: RTCIceCandidateInit[] = [];
-  let ownsLocalStream = false;
   let screenStream: MediaStream | null = null;
   let cameraTrack: MediaStreamTrack | null = null;
   let signals: Promise<void> = Promise.resolve();
+  const openedTracks = new Set<MediaStreamTrack>();
+  const restingSenders = new Map<"audio" | "video", RTCRtpSender>();
 
   const files: FileTransfers | null =
     options.files === false || !useChannels
@@ -331,7 +342,13 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
       }
     };
     connection.ontrack = ({ track, streams }) => {
-      remoteStream.value = streams[0] ?? remoteStream.value;
+      const stream = streams[0] ?? remoteStream.value;
+      if (stream && stream !== remoteStream.value) {
+        stream.addEventListener("removetrack", (event) => {
+          remoteTracks.value = remoteTracks.value.filter((current) => current !== event.track);
+        });
+      }
+      remoteStream.value = stream;
       remoteTracks.value = [...remoteTracks.value.filter((current) => current.id !== track.id), track];
       track.addEventListener("ended", () => {
         remoteTracks.value = remoteTracks.value.filter((current) => current !== track);
@@ -359,7 +376,6 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
     if (media == null) return true;
     if (isStream(media)) {
       localStream.value = media;
-      ownsLocalStream = false;
     } else {
       if (!devices) {
         error.value = new Error("Media devices are not available");
@@ -367,7 +383,7 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
       }
       try {
         localStream.value = await devices.getUserMedia(media);
-        ownsLocalStream = true;
+        for (const track of localStream.value.getTracks()) openedTracks.add(track);
       } catch (reason) {
         error.value = reason;
         return false;
@@ -396,7 +412,9 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
     pc = null;
     peer.value = null;
     connectionState.value = "closed";
-    if (ownsLocalStream) stopStream(localStream.value);
+    for (const track of openedTracks) track.stop();
+    openedTracks.clear();
+    restingSenders.clear();
     stopStream(screenStream);
     screenStream = null;
     cameraTrack = null;
@@ -556,8 +574,36 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
     videoEnabled.value = enabled;
   };
 
-  const videoSender = (connection: RTCPeerConnection) =>
-    connection.getSenders().find((sender) => sender.track?.kind === "video");
+  /** Sends `track` in the place of the one of its kind, or beside the others when there is none. */
+  const sendTrack = async (
+    connection: RTCPeerConnection,
+    kind: "audio" | "video",
+    track: MediaStreamTrack,
+    stream: MediaStream,
+  ) => {
+    const sending = connection.getSenders().find((sender) => sender.track?.kind === kind);
+    if (sending) {
+      await sending.replaceTrack(track);
+      return;
+    }
+    const resting = connection.getTransceivers().find(({ sender }) => sender === restingSenders.get(kind));
+    if (resting) {
+      restingSenders.delete(kind);
+      await resting.sender.replaceTrack(track);
+      resting.direction = "sendrecv";
+      return;
+    }
+    connection.addTrack(track, stream);
+  };
+
+  /** Stops sending; the place is kept for the next track of this kind. */
+  const restSender = (connection: RTCPeerConnection, kind: "audio" | "video", sender: RTCRtpSender) => {
+    connection.removeTrack(sender);
+    restingSenders.set(kind, sender);
+  };
+
+  const tracksOf = (stream: MediaStream, kind: "audio" | "video") =>
+    kind === "audio" ? stream.getAudioTracks() : stream.getVideoTracks();
 
   const stopScreenShare = async () => {
     const connection = pc;
@@ -569,7 +615,7 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
     const sender = connection?.getSenders().find((current) => current.track === screenTrack);
     if (connection && sender) {
       if (cameraTrack) await sender.replaceTrack(cameraTrack);
-      else connection.removeTrack(sender);
+      else restSender(connection, "video", sender);
     }
     cameraTrack = null;
     stopStream(screen);
@@ -586,18 +632,13 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
       return false;
     }
     const track = screen.getVideoTracks()[0];
-    if (!track) {
+    if (!track || pc !== connection) {
       stopStream(screen);
       return false;
     }
-    const sender = videoSender(connection);
-    if (sender) {
-      cameraTrack = sender.track;
-      await sender.replaceTrack(track);
-    } else {
-      connection.addTrack(track, screen);
-    }
+    cameraTrack = connection.getSenders().find((sender) => sender.track?.kind === "video")?.track ?? null;
     screenStream = screen;
+    await sendTrack(connection, "video", track, localStream.value ?? screen);
     isScreenSharing.value = true;
     // The browser's own "Stop sharing" button ends the track.
     track.addEventListener("ended", () => void stopScreenShare());
@@ -614,22 +655,71 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
       error.value = reason;
       return false;
     }
-    const track = (kind === "audio" ? fresh.getAudioTracks() : fresh.getVideoTracks())[0];
-    if (!track) {
+    const track = tracksOf(fresh, kind)[0];
+    if (!track || localStream.value !== stream) {
       stopStream(fresh);
       return false;
     }
-    const old = (kind === "audio" ? stream.getAudioTracks() : stream.getVideoTracks())[0];
+    const old = tracksOf(stream, kind)[0];
     track.enabled = kind === "audio" ? audioEnabled.value : videoEnabled.value;
     const sender = pc?.getSenders().find((current) => current.track === old);
     if (kind === "video" && isScreenSharing.value) cameraTrack = track;
     else if (sender) await sender.replaceTrack(track);
     if (old) {
       stream.removeTrack(old);
-      if (ownsLocalStream) old.stop();
+      if (openedTracks.delete(old)) old.stop();
     }
+    openedTracks.add(track);
     stream.addTrack(track);
     return true;
+  };
+
+  const openDevice = async (kind: "audio" | "video", constraints?: MediaTrackConstraints) => {
+    const connection = pc;
+    if (!connection || !devices) return false;
+    const setEnabled = kind === "audio" ? setAudioEnabled : setVideoEnabled;
+    const isOpen = () => localStream.value !== null && tracksOf(localStream.value, kind).length > 0;
+    if (!isOpen()) {
+      let fresh: MediaStream;
+      try {
+        fresh = await devices.getUserMedia({ [kind]: constraints ?? true });
+      } catch (reason) {
+        error.value = reason;
+        return false;
+      }
+      const track = tracksOf(fresh, kind)[0];
+      if (!track || pc !== connection) {
+        stopStream(fresh);
+        return false;
+      }
+      if (isOpen()) {
+        stopStream(fresh);
+      } else {
+        openedTracks.add(track);
+        const stream = localStream.value ?? fresh;
+        if (stream === fresh) localStream.value = fresh;
+        else stream.addTrack(track);
+        if (kind === "video" && screenStream) cameraTrack = track;
+        else await sendTrack(connection, kind, track, stream);
+      }
+    }
+    setEnabled(true);
+    return true;
+  };
+
+  const closeDevice = (kind: "audio" | "video") => {
+    const stream = localStream.value;
+    if (!stream) return;
+    for (const track of tracksOf(stream, kind)) {
+      const sender = pc?.getSenders().find((current) => current.track === track);
+      if (pc && sender) restSender(pc, kind, sender);
+      if (cameraTrack === track) cameraTrack = null;
+      stream.removeTrack(track);
+      openedTracks.delete(track);
+      track.stop();
+    }
+    if (kind === "audio") audioEnabled.value = false;
+    else videoEnabled.value = false;
   };
 
   const send = (message: DataChannelMessage) => {
@@ -672,6 +762,8 @@ export function useWebRTC(options: UseWebRTCOptions): UseWebRTCReturn {
     shareScreen,
     stopScreenShare,
     switchDevice,
+    openDevice,
+    closeDevice,
     send,
     sendJson: (value) => send(JSON.stringify(value)),
     sendFile: (blob, meta) => {

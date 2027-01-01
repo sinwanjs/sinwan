@@ -23,6 +23,8 @@
 
 ## How it works
 
+With `late: true` (or `LateOptions`, 2.9.0; not in React, which always does it), the content of a `<Suspense>` that is not ready is sent after the page, in the same response, and its fallback stands there until then (server/llms.late.txt). The shell is then everything outside the late parts, the bootstrap tags stand in front of the parts, and `bootstrapModules` are `async`. `nonce` counts for the late script too.
+
 `startShellStream` (react/_internal/llms._internal.txt) reads Sinwan's hydratable stream (server/llms.stream.txt), which writes compiled templates piece by piece and awaits async parts in place, and reports when it reaches a `<Suspense>` boundary.
 
 ## Examples

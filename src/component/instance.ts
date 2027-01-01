@@ -100,8 +100,11 @@ export interface ComponentInstance {
    */
   idPath?: string;
 
-  /** Next child index for `idPath` (shared with transparent scope instances). */
-  _idChildren?: { next: number };
+  /** The next numbers for `idPath`: of a child (shared with transparent scope instances), of a late part, of another scope. */
+  _idChildren?: { next: number; parts?: number; scopes?: number };
+
+  /** Set in the browser on the scope of a late part, and on an island in one: its ID, under which the server sent its data. */
+  _latePart?: string;
 
   // ─── State flags ──────────────────────────────────────
 
@@ -194,15 +197,86 @@ export function startTreeIds(instance: ComponentInstance): void {
 }
 
 /**
- * Make an internal scope instance (an `<ErrorBoundary>` scope, which the
- * server does not create) invisible to `useId`: it takes its owner's position,
- * and its children are numbered as the owner's.
+ * Make an internal scope instance (the one around an island that `mount`
+ * renders) invisible to `useId`: it takes its owner's position, and its
+ * children are numbered as the owner's.
  */
 export function shareTreeIds(scope: ComponentInstance, owner: ComponentInstance): void {
   if (owner.idPath === undefined || !owner._idChildren) return;
   if (scope._idChildren) owner._idChildren.next--;
   scope.idPath = owner.idPath;
   scope._idChildren = owner._idChildren;
+}
+
+/** The component behind the scope of a `<Suspense>` that may arrive late: renders nothing. */
+const LatePartScope: SinwanComponent = () => null;
+Reflect.set(LatePartScope, "_displayName", "Suspense");
+
+/**
+ * The tree position of the next late part of `owner`: `"0.S0"`, `"0.S1"`…
+ * Components count in lower case, so no component has the same position.
+ */
+export function nextPartPath(owner: ComponentInstance): string {
+  const ids = (owner._idChildren ??= { next: 0 });
+  const index = ids.parts ?? 0;
+  ids.parts = index + 1;
+  return `${owner.idPath ?? "0"}.S${index.toString(36)}`;
+}
+
+/**
+ * The tree position of the next `<ErrorBoundary>` (`"E"`) or awaited promise
+ * (`"P"`) of `owner`: `"0.E0"`, `"0.P1"`… `undefined` when `owner` has none.
+ * Taken when the node is reached, so it does not depend on what is ready first.
+ */
+export function nextScopePath(owner: ComponentInstance | null, kind: "E" | "P"): string | undefined {
+  const ids = owner?._idChildren;
+  if (owner?.idPath === undefined || !ids) return undefined;
+  const index = ids.scopes ?? 0;
+  ids.scopes = index + 1;
+  return `${owner.idPath}.${kind}${index.toString(36)}`;
+}
+
+/**
+ * Run `run` under `owner` with its components counted from `idPath`: a scope
+ * the server created and the browser needs no instance for. Without `idPath`
+ * they are counted as the owner's.
+ */
+export function withScopePath<T>(
+  owner: ComponentInstance | null,
+  idPath: string | undefined,
+  run: () => T,
+): T {
+  if (!owner) return run();
+  if (idPath === undefined) return withInstance(owner, run);
+  const { idPath: ownPath, _idChildren: ownIds } = owner;
+  owner.idPath = idPath;
+  owner._idChildren = { next: 0 };
+  try {
+    return withInstance(owner, run);
+  } finally {
+    owner.idPath = ownPath;
+    owner._idChildren = ownIds;
+  }
+}
+
+/**
+ * Create the scope a late part, or on the server an `<ErrorBoundary>` or an
+ * awaited promise, renders its content under. Its components are counted from
+ * its own position, so `useId` does not depend on whether that content or the
+ * rest of the page was rendered first.
+ */
+export function createPartScope(owner: ComponentInstance, idPath: string | undefined): ComponentInstance {
+  const scope = createComponentInstance(LatePartScope, {}, owner, idPath);
+  owner.children.push(scope);
+  return scope;
+}
+
+/** The ID of the late part `instance` stands in, `""` for the page itself. */
+export function latePartOf(instance: ComponentInstance | null): string {
+  for (let current = instance; current; current = current.parent) {
+    if (current._latePart !== undefined) return current._latePart;
+  }
+  return "";
 }
 
 function createInstanceRecord(

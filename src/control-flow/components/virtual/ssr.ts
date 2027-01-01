@@ -84,14 +84,10 @@ function itemOpen(top: number): string {
 
 const CONTAINER_CLOSE = "</div></div>";
 
-/**
- * Render `<Virtual>` to an HTML string.
- * `sequential` avoids racing mutable hydration context indices.
- */
+/** Render `<Virtual>` to an HTML string. Every row is started at once, in order. */
 export async function renderVirtualHtml(
   element: SinwanElement,
   renderNode: (node: SinwanNode) => Promise<string>,
-  options?: { sequential?: boolean },
 ): Promise<string> {
   const plan = resolveVirtualPlan(element);
   if (plan.kind === "empty") {
@@ -104,26 +100,18 @@ export async function renderVirtualHtml(
 
   let itemsHtml = "";
   if (typeof renderChild === "function") {
-    if (options?.sequential) {
-      for (let i = startIndex; i < endIndex; i++) {
-        const top = i * itemHeight;
-        const html = await renderNode(renderChild(list[i], readyIndex(i)));
-        itemsHtml += `${itemOpen(top)}${html}</div>`;
-      }
-    } else {
-      const promises: Promise<string>[] = [];
-      for (let i = startIndex; i < endIndex; i++) {
-        const top = i * itemHeight;
-        promises.push(
-          renderNode(renderChild(list[i], readyIndex(i))).then(
-            (html) => `${itemOpen(top)}${html}</div>`,
-          ),
-        );
-      }
-      const results = await Promise.all(promises);
-      for (let i = 0; i < results.length; i++) {
-        itemsHtml += results[i];
-      }
+    const promises: Promise<string>[] = [];
+    for (let i = startIndex; i < endIndex; i++) {
+      const top = i * itemHeight;
+      promises.push(
+        renderNode(renderChild(list[i], readyIndex(i))).then(
+          (html) => `${itemOpen(top)}${html}</div>`,
+        ),
+      );
+    }
+    const results = await Promise.all(promises);
+    for (let i = 0; i < results.length; i++) {
+      itemsHtml += results[i];
     }
   }
 

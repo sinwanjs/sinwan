@@ -23,7 +23,15 @@ Creates an instance with empty queues and `provides = Object.create(parent?.prov
 
 ### `startTreeIds(instance)`, `shareTreeIds(scope, owner)` — internal
 
-`useId` positions (2.6.1). Server renders and `hydrate` call `startTreeIds` on their root (`idPath = "0"`): every instance created under it gets `parent.idPath + "." + childIndex`, so `useId` gives `:t<path>-<n>:` ids that are equal on the server and in the browser whatever the server rendered before. `mount` roots have no tree position; their ids use the process-unique `uid` (`:s<uid>-<n>:`), so several client roots never collide. `shareTreeIds` makes an internal scope instance (an `ErrorBoundary` scope, an island root on the client) take its owner's position and numbering, because the server creates no such instance.
+`useId` positions (2.6.1). Server renders and `hydrate` call `startTreeIds` on their root (`idPath = "0"`): every instance created under it gets `parent.idPath + "." + childIndex`, so `useId` gives `:t<path>-<n>:` ids that are equal on the server and in the browser whatever the server rendered before. `mount` roots have no tree position; their ids use the process-unique `uid` (`:s<uid>-<n>:`), so several client roots never collide. `shareTreeIds` makes an internal scope instance (an island root on the client) take its owner's position and numbering, because the server creates no such instance.
+
+### `nextPartPath(owner): string`, `createPartScope(owner, idPath): ComponentInstance`, `latePartOf(instance): string` — internal
+
+The scopes of late parts (2.9.0, server/llms.late.txt). `nextPartPath` gives the position of the owner's next `<Suspense>` (`"0.S0"`, `"0.S1"`…; components count in lower case, so no component has it). `createPartScope` makes the instance the content (or, at `<path>.F`, the fallback) renders under, counted from its own position, so `useId` does not depend on what was rendered first. On the server it also makes the scope of an `ErrorBoundary` and of an awaited promise. `latePartOf` gives the ID of the part an instance stands in (`_latePart`, set in the browser), `""` for the page itself.
+
+### `nextScopePath(owner, kind: "E" | "P"): string | undefined`, `withScopePath(owner, idPath, run)` — internal
+
+The same for an `ErrorBoundary` (`"0.E0"`, its fallback `"0.E0.F"`) and a promise given as a child (`"0.P1"`) (2.9.0). The position is taken when the node is reached, in document order, so neither what is ready first nor what failed content had counted changes the ids behind it. `undefined` under `mount`. Where the browser needs no instance for such a scope (a promise, a fallback), `withScopePath` runs `run` under the owner with its components counted from `idPath`, then restores the owner's own counting.
 
 ### `getCurrentInstance(): ComponentInstance | null` — public
 

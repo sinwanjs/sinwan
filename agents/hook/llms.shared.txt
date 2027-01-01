@@ -1,16 +1,28 @@
 # sinwan/hook — shared
 
-> Source: src/hook/shared.ts · Import: `sinwan/hook` (the `Fn` and `EventHookOn` types; the rest is internal) · Types: dist/hook/shared.d.ts
+> Source: src/hook/shared.ts · Import: `sinwan/hook` (`defaultReconnectDelay` and the types `Fn`, `EventHookOn` and `ReconnectOptions`; the rest is internal) · Types: dist/hook/shared.d.ts
 
 ## Purpose
 
-Small helpers the hooks share: event hooks (`onMessage(fn)` style subscriptions), cleanup when the calling component unmounts, and the browser check.
+Small helpers the hooks share: event hooks (`onMessage(fn)` style subscriptions), cleanup when the calling component unmounts, waiting before a connection is tried again, and the browser check.
 
 ## API
 
 ### `type Fn = () => void` — public; `type EventHookOn<T> = (fn: (param: T) => void) => Fn` — public
 
 What every `onX` method of a hook is: subscribe a listener, get back the function that unsubscribes it.
+
+### `interface ReconnectOptions` — public
+
+`retries` (a number or `(attempt) => boolean`, default unlimited), `delay` (ms or `(attempt) => ms`, default `defaultReconnectDelay`), `onFailed()`.
+
+### `defaultReconnectDelay(attempt): number` — public
+
+1 s, 2 s, 4 s, … up to 30 s.
+
+### `interface Reconnect`, `createReconnect(options, connect): Reconnect` — internal
+
+`{ retries, schedule, cancel }`: `schedule()` counts an attempt and calls `connect` after its delay, or `onFailed` when there are no attempts left. Without options it does nothing. Whoever opens a connection sets `retries` back to 0.
 
 ### `interface EventHook<T>`, `createEventHook<T>(): EventHook<T>` — internal
 

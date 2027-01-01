@@ -2,6 +2,48 @@
 
 All notable changes to **Sinwan** are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/) and Sinwan adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.9.0] — Late Parts
+
+### Added
+
+- **Late parts: a slow `<Suspense>` no longer holds up a server page.** With the new option `late`, the content of every `<Suspense>` loads beside the page, all at the same time. What is not ready is shown as its fallback at once, and its content follows at the end of the same response, where a small script puts it in its place. The page can be used before the last part is there, hydration keeps the server's elements, and the browser requests no data again. A page with parts of 0.5, 1.5 and 3 seconds is there after about 20 ms and complete after 3 seconds. Options: `timeout` (10 seconds), `nonce`, `onError`, which may answer with `{ redirect }`. Available on `streamShell`, `streamPage`, `streamHydratablePage`, `streamHydratableNode`, and on `renderToReadableStream` and `renderToPipeableStream` of `sinwan/react`. Off by default. See "Slow parts later" in the README.
+- **`prepareShell(options)`**: `streamShell` that gives the stream only when everything outside the late parts is rendered, and rejects when that fails, so a real 404 or 500 is still possible. Head elements of the components stand in the `<head>`.
+- **`LATE_SCRIPT_HASH`** (`sinwan/server`) for a Content Security Policy, and the types `LateOptions`, `LateAnswer` and `StreamRenderOptions`.
+- **`useEventSource`** (`sinwan/hook`): server-sent events as signals. Named events, a reactive URL, `parse`, and `autoReconnect` for the answers after which a browser never connects again. Its options for that are `ReconnectOptions`, the same as those of `useWebSocket`.
+- **`openDevice(kind, constraints?)` and `closeDevice(kind)`** in `useWebRTC`: open a camera or microphone during a call that started without it, and really stop one, so that its light goes off. `setVideoEnabled` only sends black pictures. Both fit with a shared screen.
+- **`hydrateIslands(…, { onHydrated })`**: called for every island once it is live, also for those that arrive in a late part.
+
+### Changed
+
+- **Streams send the content of a signal or getter piece by piece.** `{open.value && <Suspense>…}` was rendered whole before anything of it was sent.
+- **Some generated numbers in server HTML are counted in document order now**: in streams `useId` values, text marker numbers and component marks, when something async stands before them. They match what the browser counts.
+- **`useId` values of components inside an `<ErrorBoundary>` or a promise given as a child are different** (`:t0.E0.1-0:`, `:t0.P0.0-0:`): these count from their own position. Values are only stable within one version, so render and hydrate a page with the same one.
+- **Hydratable HTML has comments around every `<ErrorBoundary>`**: `<!--sinwan-e-->…<!--/sinwan-e-->`, or `<!--sinwan-ef-->` when its fallback stands there. `renderToString` and `streamPage` write none. HTML without them still hydrates.
+- **Rows of `<For>`, `<Index>` and `<Virtual>`, children of a fragment and slots of a compiled template are started at the same time by `renderToHydratableString` and `renderShell`.** They waited for each other.
+- **Content of an `<ErrorBoundary>` that failed only on the server is rendered in the browser** and takes the fallback's place. While it loads, the server's fallback stays.
+- Two components that request the same URL at the same time in one render with late parts share the request.
+- A render that is aborted now aborts the `useFetch` requests it still waits for.
+
+### Fixed
+
+- **A hydrated `<Suspense>` that loaded again lost its context.** Its content and fallback got the default of `inject` instead of the value from `provide`, and SVG content was drawn as HTML.
+- **A hydrated `<Suspense>` drew all its content again when a signal read inside it changed**: an `<input>` in it lost its text and the focus.
+- **An async component that was removed before it had finished hydrating left its server elements on the page.**
+- **`<title>`, `<meta>` and stylesheets the server had written into the `<head>` were moved to its end by hydration.** They stay where they are.
+- **An `<ErrorBoundary>` whose content throws could show its fallback or text twice after hydration**, lose what stands behind it, or keep event handlers of the failed content on the fallback. Content before the failing component had already taken nodes of the fallback.
+- **`<Suspense>` around an `<ErrorBoundary>` with async content showed the error fallback while loading**, with the text "[object Promise]", and kept it beside the content. The `<Suspense>` waits now.
+- **`Show`, `Switch`, `For`, `Index`, `Key`, `Dynamic`, `ErrorBoundary` and getters inside an `<svg>` drew HTML elements when they changed after hydration**, which are invisible there.
+- **A component that a getter showed after hydration had no component around it**: `inject()` gave the default instead of the value from `provide` (so `useRouter()` failed in it), and it was not ended with the page. This concerned `{() => …}`, a `computed` with content, and everything inside a compiled binding.
+- **`useId` could differ between server and browser** when something slow stood beside other content, or content of an `<ErrorBoundary>` failed.
+- **Text of a getter that returns a getter or a signal was there twice after hydration** in compiled JSX: `{() => props.label}` where `label` is itself a getter. Bindings of the compiler showed the source of the function, and so did server HTML for a signal that holds a getter. The server and hydration now read such values all the way, as `mount` does.
+- **Attributes with such a value were missing in hydratable HTML** until the page was hydrated (`title={() => props.title}`), and a `class` held the names of a signal's own fields.
+- **A `<Suspense>` in content that an `<ErrorBoundary>` had thrown away logged an `insertBefore` error** when its promise settled.
+- **Rows of a hydrated `<For>` whose content is a fragment changed places at the first update**: the last row jumped to the front. This concerned rows that are a component returning `<>…</>`, a fragment or an array. Hydration put the mark of a fragment behind its content, and lists expect it in front.
+- **Sharing the screen in a sound call replaced `remoteStream` of the other side** by one without the sound. The screen joins the stream that is there.
+- **`remoteTracks` kept a track the other side had taken away**, such as a screen that is no longer shared.
+- **A camera, microphone or screen stayed on when the call ended while the browser still asked for it** (`shareScreen`, `switchDevice`), and a device opened by `switchDevice` stayed on after a call that was started with your own stream.
+- **A component whose root is a `<select>`, `<title>` or `<textarea>` had no `data-sinwan-id` in streamed HTML**, unlike in `renderToHydratableString`.
+
 ## [2.8.2] — Types With NodeNext
 
 ### Fixed

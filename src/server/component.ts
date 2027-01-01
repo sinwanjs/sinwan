@@ -63,6 +63,8 @@ export interface ServerRender {
   roots: ComponentInstance[];
   /** Head elements collected out of the body (`hoistHead`), else `null`. */
   head: string[] | null;
+  /** Throws once the render, or the late part it belongs to, was stopped. */
+  ensureRunning?: () => void;
 }
 
 /** How many times a component is set up again while its `useFetch` calls start new requests. */
@@ -124,6 +126,7 @@ export async function runServerComponent(
   let suspended = false;
   let suspensions = 0;
   for (let pass = 1; ; pass++) {
+    render.ensureRunning?.();
     const instance = createComponentInstance(component, props, owner, idPath);
     idPath = instance.idPath;
     // An island is its own app: it sees no provide() from the page.
@@ -186,6 +189,12 @@ function disposeServerInstance(instance: ComponentInstance, render: ServerRender
   if (index !== -1) render.roots.splice(index, 1);
 }
 
+/** The HTML of the head elements and resource hints a `hoistHead` render has collected. */
+export function collectedHead(render: ServerRender): string {
+  const hints = render.ssr.hints ? [...render.ssr.hints.values()].join("") : "";
+  return hints + (render.head ?? []).join("");
+}
+
 /**
  * End a render: hand the `useFetch` results to `out`, then tear the tree down
  * (effects stop, `onDispose` runs; `onUnmounted` does not, nothing was mounted).
@@ -194,10 +203,7 @@ export function finishServerRender(render: ServerRender): void {
   if (render.out && render.ssr.fetchCache.size) {
     render.out.fetchData = Object.fromEntries(render.ssr.fetchCache);
   }
-  if (render.out && render.head) {
-    const hints = render.ssr.hints ? [...render.ssr.hints.values()].join("") : "";
-    render.out.head = hints + render.head.join("");
-  }
+  if (render.out && render.head) render.out.head = collectedHead(render);
   const roots = render.roots.splice(0);
   for (const root of roots) fireUnmountedHooks(root);
 }

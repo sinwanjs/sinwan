@@ -79,6 +79,74 @@ export function suspendedWithMarkers(html: string, idPath: string | undefined): 
   return `<!--${suspendedMarkerOpen(idPath)}-->${html}<!--${SUSPENDED_MARKER_CLOSE}-->`;
 }
 
+/**
+ * Late markers: with the `late` option, the content of a `<Suspense>` stands
+ * between `<!--sinwan-lr:ID-->` and `<!--/sinwan-l:ID-->`. While it is still to
+ * come the fallback stands there and the first comment is `sinwan-l:ID`, and
+ * `sinwan-lx:ID` when it does not come and the browser renders it.
+ */
+export const LATE_WAITING_PREFIX = "sinwan-l:";
+export const LATE_READY_PREFIX = "sinwan-lr:";
+export const LATE_MISSING_PREFIX = "sinwan-lx:";
+export const LATE_CLOSE_PREFIX = "/sinwan-l:";
+
+/** The place of a late part that the comment `data` opens, and its ID (`undefined`: another comment). */
+export function parseLateMarker(data: string): { place: LatePlace; id: string } | undefined {
+  for (const place of ["ready", "waiting", "missing"] as const) {
+    const prefix = LATE_PREFIXES[place];
+    if (data.startsWith(prefix)) return { place, id: data.slice(prefix.length) };
+  }
+  return undefined;
+}
+
+/** What stands at the place of a late part: its content, or its fallback. */
+export type LatePlace = "ready" | "waiting" | "missing";
+
+const LATE_PREFIXES: Record<LatePlace, string> = {
+  ready: LATE_READY_PREFIX,
+  waiting: LATE_WAITING_PREFIX,
+  missing: LATE_MISSING_PREFIX,
+};
+
+export function lateWithMarkers(html: string, id: string, place: LatePlace): string {
+  return `<!--${LATE_PREFIXES[place]}${id}-->${html}<!--${LATE_CLOSE_PREFIX}${id}-->`;
+}
+
+/** The ID of a late part: `useId`'s prefix (safe in a comment and an attribute) and its tree position. */
+export function latePartId(identifierPrefix: string, idPath: string): string {
+  return encodeURIComponent(identifierPrefix) + idPath;
+}
+
+/**
+ * The position of the late part in whose content the position `idPath` is
+ * (`"0.S1.0"` is in `"0.S1"`), `undefined` for the page itself. A fallback
+ * (`"0.S1.F.0"`) belongs to what is around its part.
+ */
+export function latePartPath(idPath: string): string | undefined {
+  const steps = idPath.split(".");
+  for (let at = steps.length - 1; at > 0; at--) {
+    if (steps[at]?.startsWith("S") && steps[at + 1] !== "F") return steps.slice(0, at + 1).join(".");
+  }
+  return undefined;
+}
+
+/**
+ * Error boundary markers: what an `<ErrorBoundary>` rendered stands between
+ * `<!--sinwan-e-->` (its content) or `<!--sinwan-ef-->` (its fallback, because
+ * the content failed on the server) and `<!--/sinwan-e-->`.
+ */
+export const ERROR_BOUNDARY_MARKER_OPEN = "sinwan-e";
+export const ERROR_BOUNDARY_MARKER_FAILED = "sinwan-ef";
+export const ERROR_BOUNDARY_MARKER_CLOSE = "/sinwan-e";
+
+/** The comments around what an `<ErrorBoundary>` rendered. */
+export function errorBoundaryMarkers(failed: boolean): { open: string; close: string } {
+  return {
+    open: `<!--${failed ? ERROR_BOUNDARY_MARKER_FAILED : ERROR_BOUNDARY_MARKER_OPEN}-->`,
+    close: `<!--${ERROR_BOUNDARY_MARKER_CLOSE}-->`,
+  };
+}
+
 /** Opening comment for reactive function blocks: `sinwan-r` */
 export const FUNCTION_MARKER_OPEN = "sinwan-r";
 
@@ -258,8 +326,10 @@ export const DEFAULT_HYDRATION_ADAPTER: HydrationAdapter = {
       .replace(/<!--\/sinwan-h-->/g, "")
       .replace(/<!--sinwan-a-->/g, "")
       .replace(/<!--\/sinwan-a-->/g, "")
+      .replace(/<!--(?:sinwan-ef?|\/sinwan-e)-->/g, "")
       .replace(/<!--sinwan-s:[\w.]*-->/g, "")
       .replace(/<!--\/sinwan-s-->/g, "")
+      .replace(/<!--(?:sinwan-l[rx]?|\/sinwan-l):[^>]*-->/g, "")
       .replace(/\s+data-sinwan-activity="[^"]*"/g, "")
       .replace(/\s+data-sinwan-root="[^"]*"/g, "")
       .replace(/\s+data-sinwan-island="[^"]*"/g, "")

@@ -1,0 +1,61 @@
+# sinwan/hydration — late-script
+
+> Source: src/hydration/late-script.ts · Import: internal (`LATE_SCRIPT_HASH` is public through `sinwan/server`) · Types: dist/hydration/late-script.d.ts
+
+## Purpose
+
+The script the server writes into a document with late parts (server/llms.late.txt), once, and only when a part is still to come. It puts each part in its place when it arrives, before the page's own scripts are loaded, and hands it to hydration when the page runs already.
+
+## API
+
+### `LATE_SCRIPT_HASH: string` — public, from `sinwan/server`
+
+The script never changes with the page, so a Content Security Policy can allow it by this hash: `` `script-src 'self' '${LATE_SCRIPT_HASH}'` ``. Read it from the package, do not copy it: it changes when the script does. The boot script of a shell is inline too: with a strict policy use `bootScript: false` and hydrate in your own file, or give a `nonce`.
+
+### `LATE_SCRIPT: string` — internal
+
+The script (2.4 KB, 1.3 KB compressed).
+
+### `LATE_TEMPLATE_ATTR`, `LATE_DATA_ATTR`, `LATE_WRAPPER_ATTR`, `LATE_LIMIT_ATTR` — internal
+
+`data-sinwan-late` (the `<template>` of a part), `data-sinwan-late-data` (its JSON), `data-sinwan-in` (the `<svg>`/`<math>` that is only there for the parser), `data-sinwan-limit` (on the script: how many ms without a part before the browser goes on alone; the server writes its `timeout` + 5,000).
+
+### `LATE_REDIRECT_EVENT` — internal
+
+`"sinwan:redirect"`: sent on `document` before a late redirect leaves the page, with `detail.to`. `preventDefault()` keeps the page, for a router that goes there itself.
+
+### `isLateRedirect(address): boolean` — internal
+
+Whether a part may send the visitor there: a path of the same site (`/login`, not `//other.site`) or a full `http(s)` address. The script checks it again.
+
+## How it works
+
+1. A `MutationObserver` watches the end of the `<body>`. A part is taken when its closing comment has arrived, so a part that was cut in the middle is never shown.
+2. The content goes between the markers in the page, or to the component that waits for it (llms.late.txt).
+3. When the document ends, or nothing came for `data-sinwan-limit` ms (most browsers send no event when a connection breaks), every place that still waits becomes `sinwan-lx`: the browser renders it.
+4. It imports the async module scripts that stand after it: Safari keeps an async script that arrives before the first paint back until the document ends, which would be after the last part.
+5. It adds 400 invisible characters (`aria-hidden`) until the first paint: Safari paints nothing of a loading page before it has some 200 characters of text, so a page of loading boxes would stay white.
+
+## Examples
+
+```ts
+// server.ts
+import { LATE_SCRIPT_HASH } from "sinwan/server";
+
+const headers = {
+  "content-type": "text/html; charset=utf-8",
+  "content-security-policy": `script-src 'self' '${LATE_SCRIPT_HASH}'`,
+};
+console.log(headers["content-security-policy"].startsWith("script-src 'self' 'sha256-")); // true
+```
+
+## Pitfalls
+
+- **After a change of the script, change the hash with it** (a test compares them).
+- A policy without the hash or a nonce blocks the script: the fallbacks stay until the page hydrates, then the browser renders the parts itself.
+- In Safari a **string** `bootScript` and classic `async` scripts may only run when the last part is there: give the page a module file in `scripts`.
+
+## Related
+
+- server/llms.late.txt — what the server writes
+- hydration/llms.late.txt — the store the script fills

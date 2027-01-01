@@ -211,8 +211,12 @@ export interface SuspenseProps {
   /**
    * Wait this many milliseconds after the children suspend before rendering
    * `fallback`; nothing renders meanwhile, and if they resolve first the
-   * fallback never appears. Each new suspension waits again. Client only:
-   * server rendering awaits the children. Default 0.
+   * fallback never appears. Each new suspension waits again. Default 0.
+   *
+   * Server rendering awaits the children, so it has no meaning there, except
+   * in a stream with the `late` option: then the page is held up to this many
+   * milliseconds, counted from the start of the render, before the fallback is
+   * sent.
    */
   fallbackDelay?: number;
   children?: SinwanNode;

@@ -18,7 +18,7 @@ These files describe the `sinwan` package for coding agents. Each file under `ag
 - **Hooks return signals: read them in JSX, not in the body.** `const { data } = useFetch(url).json()` then `{data.value?.name}`. `useFetch` parses text unless you call `.json()`, and refetches on a URL change only with `refetch: true`. [hook/llms.use-fetch.txt](hook/llms.use-fetch.txt)
 - **Signals are shallow.** Replace objects and arrays (`list.value = [...list.value, item]`); in-place mutation notifies nobody. For nested state tracked per property, use a sinway store (`createStore`): its agent docs are in `node_modules/sinway/agents/llms.txt`.
 - **Never write a signal inside an effect that reads it.** It re-runs 11 times per update and keeps drifting (SW208 in development). Derive with `computed` instead.
-- **Server rendering: render with a hydratable renderer, then `hydrate`, never `mount`.** `renderShell({ component, props, baseUrl, scripts })` gives a whole document with the `useFetch` data embedded; `renderToHydratableString(App, props, { baseUrl, out })` gives the body (embed `out.fetchData` in `<script id="__SINWAN_DATA__">` yourself). Every renderer waits for `useFetch`; call it before the first `await`. Render where there is no `document`. [server/llms.index.txt](server/llms.index.txt), [hydration/llms.hydrate.txt](hydration/llms.hydrate.txt)
+- **Server rendering: render with a hydratable renderer, then `hydrate`, never `mount`.** `renderShell({ component, props, baseUrl, scripts })` gives a whole document with the `useFetch` data embedded; `renderToHydratableString(App, props, { baseUrl, out })` gives the body (embed `out.fetchData` in `<script id="__SINWAN_DATA__">` yourself). Every renderer waits for `useFetch`; call it before the first `await`. When slow data must not hold up the page, put it in `<Suspense>` and send `await prepareShell({ component, scripts, late: true })`. [server/llms.late.txt](server/llms.late.txt). Render where there is no `document`. [server/llms.index.txt](server/llms.index.txt), [hydration/llms.hydrate.txt](hydration/llms.hydrate.txt)
 - **Development diagnostics** (`SW1xx` compiler, `SW2xx` runtime) name the common mistakes with a fix: see `../DIAGNOSTICS.md`.
 - **UI primitives**: with sinwan-ui-core installed (under sinwan-ui components), its agent docs are in `node_modules/sinwan-ui-core/agents/llms.txt` (dialogs, popovers, tabs, controlled props, theme, direction).
 - **Translations**: with sinwan-i18n installed, its agent docs are in `node_modules/sinwan-i18n/agents/llms.txt` (one `createI18n` instance in a module, `t()` in JSX, `setLocale` before rendering).
@@ -101,12 +101,13 @@ One doc per component, covering its client, server (`ssr.ts`) and hydration (`hy
 
 - [index](hook/llms.index.txt): what `sinwan/hook` exports
 - [use-fetch](hook/llms.use-fetch.txt): `useFetch`, `createFetch` — HTTP requests as signals, refetch, SSR data handoff
+- [use-event-source](hook/llms.use-event-source.txt): `useEventSource` — server-sent events, named events, connecting again
 - [use-web-socket](hook/llms.use-web-socket.txt): `useWebSocket` — status, queued sends, reconnect, heartbeat
 - [use-web-rtc](hook/llms.use-web-rtc.txt): `useWebRTC`, `webSocketSignaling` — calls, data channels, files
 - [use-user-media](hook/llms.use-user-media.txt): `useUserMedia`, `stopStream` — camera and microphone
 - [use-media-recorder](hook/llms.use-media-recorder.txt): `useMediaRecorder`, `pickMimeType` — recordings
 - [transfer](hook/llms.transfer.txt): file transfer types and protocol
-- [shared](hook/llms.shared.txt): `EventHookOn`, `Fn` (internal helpers)
+- [shared](hook/llms.shared.txt): `defaultReconnectDelay`, `ReconnectOptions`, `EventHookOn`, `Fn` (internal helpers)
 
 ## sinwan/server
 
@@ -115,7 +116,8 @@ One doc per component, covering its client, server (`ssr.ts`) and hydration (`hy
 - [renderer](server/llms.renderer.txt): `renderToString`, `renderPage`, `registerPage` — static HTML, the page registry
 - [hydration-markers](server/llms.hydration-markers.txt): `renderToHydratableString` — hydratable HTML, `useFetch` on the server, `__SINWAN_DATA__`
 - [stream](server/llms.stream.txt): `streamPage`, `streamHydratablePage` — `ReadableStream` responses
-- [shell](server/llms.shell.txt): `renderShell`, `streamShell` — a whole document with props and boot script
+- [shell](server/llms.shell.txt): `renderShell`, `streamShell`, `prepareShell` — a whole document with props and boot script
+- [late](server/llms.late.txt): late parts (`late` option) — slow `<Suspense>` content sent after the page, in the same response
 - Internal: [attribute-utils](server/llms.attribute-utils.txt) (how attributes are written, URL blocking)
 
 ## sinwan/hydration
@@ -125,7 +127,9 @@ One doc per component, covering its client, server (`ssr.ts`) and hydration (`hy
 - [islands](hydration/llms.islands.txt): `hydrateIslands` — partial hydration
 - [markers](hydration/llms.markers.txt): the marker format, `DEFAULT_HYDRATION_ADAPTER`, `stripMarkers`
 - [adapter](hydration/llms.adapter.txt): `HydrationAdapter` — custom marker formats
-- Internal: [walk](hydration/llms.walk.txt) (the walker: in-place templates, mismatch fallback)
+- [fetch-data](hydration/llms.fetch-data.txt): `getSinwanData` — the data the server put in the page
+- [late-script](hydration/llms.late-script.txt): the script of late parts, `LATE_SCRIPT_HASH` for a Content Security Policy
+- Internal: [walk](hydration/llms.walk.txt) (the walker: in-place templates, mismatch fallback), [late](hydration/llms.late.txt) (late parts that arrive while the page runs)
 
 ## sinwan/jsx-runtime
 

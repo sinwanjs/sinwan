@@ -1,7 +1,7 @@
 import type { ReactNode } from "./_types/core.ts";
 import type { SinwanNode } from "../types.ts";
 import type { RenderToReadableStreamOptions } from "./_types/server.ts";
-import { bootstrapHtml, startShellStream } from "./_internal/shell.ts";
+import { startShellStream } from "./_internal/shell.ts";
 
 export interface ReactReadableStream extends ReadableStream<Uint8Array> {
   allReady: Promise<void>;
@@ -12,7 +12,8 @@ export interface ReactReadableStream extends ReadableStream<Uint8Array> {
  *
  * Renders hydratable HTML as a web `ReadableStream`. The returned promise
  * fulfils when the **shell** has rendered — everything before the first
- * `<Suspense>` boundary, or the whole page without one — and rejects (after
+ * `<Suspense>` boundary, or the whole page without one (with `late`:
+ * everything outside the parts that come later) — and rejects (after
  * `onError`) if the render fails before that, so the server can still answer
  * with an error page. Later errors call `onError` and error the stream.
  * Bootstrap tags are appended after the content. `allReady` fulfils when
@@ -35,10 +36,7 @@ export async function renderToReadableStream(
   node: ReactNode,
   options: RenderToReadableStreamOptions = {},
 ): Promise<ReactReadableStream> {
-  const render = startShellStream(node as SinwanNode, {
-    identifierPrefix: options.identifierPrefix,
-    signal: options.signal,
-  });
+  const render = startShellStream(node as SinwanNode, options);
 
   const abort = () => render.cancel(options.signal?.reason);
   if (options.signal?.aborted) abort();
@@ -55,7 +53,6 @@ export async function renderToReadableStream(
 
   // Everything has been rendered (whether or not it has been read yet).
   const allReady = render.done;
-  const encoder = new TextEncoder();
 
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -65,8 +62,6 @@ export async function renderToReadableStream(
           controller.enqueue(chunk);
           return;
         }
-        const bootstrap = bootstrapHtml(options);
-        if (bootstrap) controller.enqueue(encoder.encode(bootstrap));
         controller.close();
         detach();
       } catch (error) {

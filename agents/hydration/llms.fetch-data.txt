@@ -1,0 +1,43 @@
+# sinwan/hydration — fetch-data
+
+> Source: src/hydration/fetch-data.ts · Import: `sinwan/hydration` (`getSinwanData`) · Types: dist/hydration/fetch-data.d.ts
+
+## Purpose
+
+The `useFetch` answers the server sent with the page, so the browser does not request them again, and `getSinwanData` for data of your own in the same script.
+
+## API
+
+### `getSinwanData(): any` — public
+
+Parses the text of `<script id="__SINWAN_DATA__">` as JSON and returns it. Returns `{}` without a `document`, without that element, or when the JSON is invalid. It reads the script every time (no cache).
+
+### `takeServerAnswer(key, part): FetchCacheEntry | undefined` — internal
+
+Takes the answer for `key` (`"GET:/api/users/2"`) that was sent for the late part `part` (`""`: the page itself). Used by `useFetch`. An answer is used once: it is removed, so a later request goes to the network.
+
+## How it works
+
+The script holds `{ "fetchData": { key: answer }, "lateData": { partId: { key: answer } } }`: what the page itself has read, and what the late parts have read that were ready in time. A part that came later brings its answers in its own script; the late script puts them in the store (llms.late.txt). A component in a part looks in its part first, then in the page.
+
+## Examples
+
+```ts
+// client.ts — the browser
+import { getSinwanData } from "sinwan/hydration";
+
+document.body.innerHTML = '<script id="__SINWAN_DATA__" type="application/json">{"theme":"dark"}</script>';
+const data: { theme?: string } = getSinwanData();
+console.log(data.theme); // "dark"
+```
+
+## Pitfalls
+
+- **`getSinwanData()` returns `any`**: type the result yourself.
+- **One `__SINWAN_DATA__` script per page**: keep the keys `fetchData` and `lateData` for `useFetch` when you add your own.
+
+## Related
+
+- hook/llms.use-fetch.txt — `useFetch`
+- hydration/llms.index.txt — the entry
+- server/llms.component.txt — `out.fetchData`

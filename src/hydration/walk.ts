@@ -121,6 +121,7 @@ import {
 import {
   createComponentInstance,
   getCurrentInstance,
+  latePartOf,
   setCurrentInstance,
   runComponentSetup,
   restoreEffectScope,
@@ -128,8 +129,9 @@ import {
   queueUpdatedHooks,
   fireMountedHooks,
   fireHydratedHooks,
+  nextScopePath,
   reportRecoverableError,
-  withInstance,
+  withScopePath,
 } from "../component/instance.ts";
 import {
   isIslandElement,
@@ -267,10 +269,10 @@ export function hydrateNode(
     return hydrateElement(node as SinwanElement, cursor);
   }
 
-  // Promise (an async component's result, an awaited child): adopt the
+  // Promise (an awaited child): adopt the
   // server nodes between its async markers, hydrate them once it resolves.
   if (node instanceof Promise) {
-    return hydrateAsync(node, cursor);
+    return hydrateAsync(node, cursor, { idPath: nextScopePath(getCurrentInstance(), "P") });
   }
 
   // Fallback — skip a text node
@@ -287,13 +289,13 @@ export function hydrateNode(
  * and updates it in place; the first node value replaces it with a reactive
  * block. A value that is a node from the start (the server wrote the node
  * itself) hydrates as a reactive block. The mounted record is a fragment whose
- * child is the text node, then the block.
+ * child is the text node, then the block. A getter the signal holds is read too.
  */
 function hydrateReactiveText(
   reactive: { value: unknown },
   cursor: HydrationCursor,
 ): MountedNode {
-  const read = (): unknown => reactive.value;
+  const read = (): unknown => resolve(reactive);
   const initial = untrack(read);
   if (initial != null && typeof initial === "object") {
     return hydrateReactiveFunction(read, cursor);
@@ -323,6 +325,11 @@ function hydrateReactiveText(
  * The server renders the resolved value directly. We hydrate the existing
  * DOM nodes, insert boundary anchors, and attach an effect so the whole
  * block is re-rendered when the function's signal dependencies change.
+ *
+ * A getter that returns a getter or a signal (a prop handed on as
+ * `{() => props.label}`) is read all the way, as `mount` and the server do.
+ * The server marks only text and empty values, so function markers at the
+ * cursor belong to something inside the value when that is a node.
  */
 function hydrateReactiveFunction(
   fn: Function,
@@ -331,6 +338,8 @@ function hydrateReactiveFunction(
   const owner = getCurrentInstance();
   const parent = cursor.parent;
   const firstNode = cursor.current;
+  const read = (): unknown => resolve(fn);
+  const initialValue = read();
 
   // If the server rendered function block markers, reuse them instead of
   // inserting our own. This avoids collapsing scalar function values into
@@ -343,6 +352,7 @@ function hydrateReactiveFunction(
   // while removeMountedNode uses the anchors to find the node range. Removing
   // them would break the reactive update system. They stay as runtime anchors.
   const hasServerMarkers =
+    (initialValue == null || typeof initialValue !== "object") &&
     firstNode &&
     firstNode.nodeType === 8 /* COMMENT_NODE */ &&
     cursor.adapter.isFunctionOpenMarker(firstNode as Comment);
@@ -359,8 +369,6 @@ function hydrateReactiveFunction(
       parent.appendChild(startAnchor);
     }
   }
-
-  const initialValue = fn();
 
   // Hydrate the resolved content. Boolean/null values have no SSR nodes,
   // so create a placeholder text node that will be replaced on update.
@@ -419,7 +427,7 @@ function hydrateReactiveFunction(
   let initialized = false;
   attachDispose(
     effect(() => {
-      const newValue = fn();
+      const newValue = read();
       if (!initialized) {
         initialized = true;
         return;
@@ -427,11 +435,13 @@ function hydrateReactiveFunction(
       if (currentMounted) {
         removeMountedNode(currentMounted);
       }
-      currentMounted = renderNodeToDOM(
-        newValue as SinwanNode,
-        parent,
-        endAnchor,
-        null,
+      currentMounted = withOptionalInstance(owner, () =>
+        renderNodeToDOM(
+          newValue as SinwanNode,
+          parent,
+          endAnchor,
+          getParentNamespace(parent),
+        ),
       );
       block.children = [currentMounted];
       if (owner) fireMountedHooks(owner);
@@ -701,7 +711,7 @@ function hydrateReactiveChildSlot(
   disposers: CleanupFn[],
 ): void {
   const getter = isBindingDescriptor(value) ? value.getter : undefined;
-  const read = (): unknown => (getter ? getter() : resolve(value));
+  const read = (): unknown => resolve(getter ?? value);
   const initial = untrack(read);
   if (initial != null && typeof initial === "object") {
     const mounted = hydrateReactiveFunction(read, cursor);
@@ -931,7 +941,7 @@ function hydrateIntrinsic(
   // A head element (`<title>`, `<meta>`, a stylesheet…) the server moved into
   // `<head>` (`renderShell`): hydrate that copy; if there is none, render it.
   if (props[HEAD_ELEMENT_PROP] === true && !isElementAt(cursor.current, tag)) {
-    const hoisted = takeHoistedHeadElement(tag);
+    const hoisted = takeHoistedHeadElement(tag, latePartOf(getCurrentInstance()));
     if (hoisted) {
       return hydrateIntrinsic(tag, { ...props, [HEAD_ELEMENT_PROP]: false }, children, {
         parent: hoisted.parentNode ?? document.head,
@@ -1166,10 +1176,10 @@ export function hydrateContent(
     : hydrateNode(content as SinwanNode, cursor);
 }
 
-/** Run `run` in hydration mode (a suspended component's setup, run again later). */
-function inHydrationMode<T>(run: () => T): T {
+/** Run `run` in hydration mode, or out of it with `on: false` (content drawn beside server nodes). */
+export function inHydrationMode<T>(run: () => T, on = true): T {
   const prevMode = isHydrationMode();
-  setHydrationMode(true);
+  setHydrationMode(on);
   try {
     return run();
   } finally {
@@ -1181,8 +1191,13 @@ function inHydrationMode<T>(run: () => T): T {
 // globals (a DOM given only as `document`).
 
 /** Whether `node` is a comment. */
-function isCommentNode(node: Node | null | undefined): node is Comment {
+export function isCommentNode(node: Node | null | undefined): node is Comment {
   return node != null && node.nodeType === 8 /* COMMENT_NODE */;
+}
+
+/** The record of a server node that is kept as it is: removed with what it stands in, never bound. */
+export function untouched(node: Node): MountedNode {
+  return { type: "text", node: node as Text };
 }
 
 /** Whether `node` is a text node. */
@@ -1200,12 +1215,12 @@ function isSuspendedMarkerFor(node: Node | null, idPath: string | undefined): bo
   return idPath !== undefined && isCommentNode(node) && node.data === suspendedMarkerOpen(idPath);
 }
 
-const ASYNC_MARKERS: AsyncMarkers = {
+const ASYNC_MARKERS: RangeMarkers = {
   isOpen: (data) => data === ASYNC_MARKER_OPEN,
   close: ASYNC_MARKER_CLOSE,
 };
 
-const SUSPENDED_MARKERS: AsyncMarkers = {
+const SUSPENDED_MARKERS: RangeMarkers = {
   isOpen: (data) => data.startsWith(SUSPENDED_MARKER_PREFIX),
   close: SUSPENDED_MARKER_CLOSE,
 };
@@ -1236,18 +1251,21 @@ export function setupAndHydrate(
     ({ result, prevScope } = runComponentSetup(instance, () => component(props)));
   } catch (err) {
     if (!isThenable(err) || (!marked && getActiveSuspenseBoundary())) throw err;
-    result = retrySuspendedSetup(instance, (p) => component(p), props, err, inHydrationMode);
+    result = retrySuspendedSetup(instance, (p) => component(p), props, err, (run) => inHydrationMode(run));
     prevScope = setActiveEffectScope(null);
     suspended = true;
   }
   if (result instanceof Promise) instance.isAsyncPending = true;
   if (marked && suspended) {
-    return { child: hydrateAsync(result as Promise<unknown>, cursor, SUSPENDED_MARKERS), prevScope };
+    return {
+      child: hydrateAsync(result as Promise<unknown>, cursor, { markers: SUSPENDED_MARKERS }),
+      prevScope,
+    };
   }
   if (marked) advance(cursor);
   const child =
-    result && typeof result === "object" && "tag" in result
-      ? hydrateElement(result as SinwanElement, cursor)
+    result instanceof Promise
+      ? hydrateAsync(result, cursor)
       : hydrateNode(result as SinwanNode, cursor);
   if (marked && isCommentNode(cursor.current) && cursor.current.data === SUSPENDED_MARKER_CLOSE) {
     advance(cursor);
@@ -1335,25 +1353,19 @@ function hydrateComponent(
 // ─── Array hydration ───────────────────────────────────────
 
 /**
- * Hydrate an array of children.
+ * Hydrate an array of children. The anchor stands before them, as in
+ * `renderFragmentToDOM`: `getMountedDomNodes` gives it first, and lists place
+ * the row before by it.
  */
 function hydrateArray(
   nodes: SinwanNode[],
   cursor: HydrationCursor,
 ): MountedNode {
+  const anchor = document.createComment("sinwan-f");
+  cursor.parent.insertBefore(anchor, cursor.current);
   const children: MountedNode[] = [];
   for (const child of nodes) {
     children.push(hydrateNode(child, cursor));
-  }
-
-  // Insert the anchor after the last child node of the fragment.
-  // After hydrating all children, cursor.current points to the next sibling
-  // after the fragment, which is the correct insertion point for the anchor.
-  const anchor = document.createComment("sinwan-f");
-  if (cursor.current) {
-    cursor.parent.insertBefore(anchor, cursor.current);
-  } else {
-    cursor.parent.appendChild(anchor);
   }
   return { type: "fragment", children, anchor };
 }
@@ -1390,6 +1402,7 @@ export function makeReactiveBlock(
   }
 
   const owner = getCurrentInstance();
+  const namespace = getParentNamespace(parent);
   let isFirstRun = true;
   let prevValue: unknown;
 
@@ -1431,7 +1444,7 @@ export function makeReactiveBlock(
             content as SinwanNode,
             parent,
             endAnchor,
-            null,
+            namespace,
             owner,
           );
         } else {
@@ -1463,7 +1476,7 @@ export function makeReactiveBlock(
           content as SinwanNode,
           parent,
           endAnchor,
-          null,
+          namespace,
           owner,
         );
         block.children = newMounted;
@@ -1533,21 +1546,33 @@ function takeTextNode(cursor: HydrationCursor, text: string): Text {
 
 // ─── Async content ─────────────────────────────────────────
 
+/** Comments the server wrote around a range of nodes. */
+interface RangeMarkers {
+  isOpen(data: string): boolean;
+  close: string;
+}
+
+/** The comment that closes `open` (such ranges can nest), added at the end of `parent` when the HTML was cut off. */
+export function closeMarkerOf(open: Comment, parent: Node, { isOpen, close }: RangeMarkers): Comment {
+  let depth = 0;
+  for (let node = open.nextSibling; node; node = node.nextSibling) {
+    if (!isCommentNode(node)) continue;
+    if (isOpen(node.data)) depth++;
+    else if (node.data === close && depth-- === 0) return node;
+  }
+  return parent.appendChild(document.createComment(close));
+}
+
 /**
  * Hydrate a promise (an async component's result, or an awaited child). The
  * server wrapped what it rendered in `<!--sinwan-a-->…<!--/sinwan-a-->`: those
  * nodes are kept as they are and hydrated in place when the promise
  * resolves, then the owner's `onMounted` and `onHydrated` hooks run.
  */
-interface AsyncMarkers {
-  isOpen(data: string): boolean;
-  close: string;
-}
-
 function hydrateAsync(
   promise: Promise<unknown>,
   cursor: HydrationCursor,
-  markers: AsyncMarkers = ASYNC_MARKERS,
+  { markers = ASYNC_MARKERS, idPath }: { markers?: RangeMarkers; idPath?: string } = {},
 ): MountedNode {
   const open = cursor.current;
   if (!(isCommentNode(open)) || !markers.isOpen(open.data)) {
@@ -1565,37 +1590,22 @@ function hydrateAsync(
     return { type: "text", node: document.createTextNode("") };
   }
 
-  // Find the matching close marker (async content can nest).
-  let depth = 0;
-  let close: Node | null = open.nextSibling;
-  while (close) {
-    if (isCommentNode(close)) {
-      if (markers.isOpen(close.data)) depth++;
-      else if (close.data === markers.close) {
-        if (depth === 0) break;
-        depth--;
-      }
-    }
-    close = close.nextSibling;
-  }
   const parent = cursor.parent;
-  let endAnchor: Comment;
-  if (isCommentNode(close)) {
-    endAnchor = close;
-  } else {
-    endAnchor = document.createComment(markers.close);
-    parent.appendChild(endAnchor);
-  }
+  const endAnchor = closeMarkerOf(open, parent, markers);
   cursor.current = endAnchor.nextSibling;
 
   const placeholder = domOps.createTextNode("");
   parent.insertBefore(placeholder, endAnchor);
+  const waiting: MountedNode[] = [];
+  for (let node = open.nextSibling; node && node !== endAnchor; node = node.nextSibling) {
+    waiting.push(untouched(node));
+  }
   const mounted: MountedAsync = {
     type: "async",
     startAnchor: open,
     endAnchor,
     placeholder,
-    children: [],
+    children: waiting,
     disposed: false,
   };
   const owner = getCurrentInstance();
@@ -1614,7 +1624,7 @@ function hydrateAsync(
           resolved && typeof resolved === "object" && "tag" in resolved
             ? hydrateElement(resolved as SinwanElement, inner)
             : hydrateNode(resolved as SinwanNode, inner);
-        mounted.children = [owner ? withInstance(owner, hydrateResolved) : hydrateResolved()];
+        mounted.children = [withScopePath(owner, idPath, hydrateResolved)];
       } catch (err) {
         reportAsyncError(owner, err);
         return;
@@ -1656,10 +1666,13 @@ function isElementAt(node: Node | null, tag: string): boolean {
   );
 }
 
-/** The first `tag` element the server moved into `<head>` that is not hydrated yet. */
-function takeHoistedHeadElement(tag: string): Element | null {
+/**
+ * The first `tag` element the server moved into `<head>` that is not hydrated
+ * yet, from the late part `part` (`""`: from the page itself).
+ */
+function takeHoistedHeadElement(tag: string, part: string): Element | null {
   for (const candidate of document.head.querySelectorAll(tag)) {
-    if (!candidate.hasAttribute(HEAD_ELEMENT_ATTR)) continue;
+    if (candidate.getAttribute(HEAD_ELEMENT_ATTR) !== part) continue;
     candidate.removeAttribute(HEAD_ELEMENT_ATTR);
     return candidate;
   }

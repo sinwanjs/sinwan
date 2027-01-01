@@ -53,28 +53,34 @@ import { resolveSwitchRenderNode } from "../control-flow/components/switch/ssr.t
 import { resolveViewTransitionRenderNode } from "../control-flow/components/view-transition/ssr.ts";
 import { streamVirtualHtml } from "../control-flow/components/virtual/ssr.ts";
 import { resolveVisibleRenderNode } from "../control-flow/components/visible/ssr.ts";
-import type { ComponentInstance } from "../component/instance.ts";
+import { createPartScope, nextScopePath, type ComponentInstance } from "../component/instance.ts";
 import {
   DEFAULT_HYDRATION_ADAPTER as adapter,
   ASYNC_MARKER_CLOSE,
   ASYNC_MARKER_OPEN,
   SUSPENDED_MARKER_CLOSE,
+  errorBoundaryMarkers,
   suspendedMarkerOpen,
 } from "../hydration/markers.ts";
 import { ISLAND_TAG, isIslandElement, type IslandElement } from "../component/island.ts";
 import {
   createMarkerCounters,
+  reactiveContentH,
+  renderElementH,
   renderHydratableAttributes,
-  renderIslandHtml,
   renderNodeH,
-  renderServerTemplateChild,
   splitServerTemplate,
+  startIsland,
+  templateContentH,
   type HydrationContext,
   type HydrationMarkerCounters,
+  type ReactiveContent,
 } from "./hydration-markers.ts";
 import {
   VOID_ELEMENTS,
+  reactiveContentS,
   renderAttributes,
+  renderElement,
   renderNodeS,
   staticTemplateChild,
 } from "./renderer.ts";
@@ -89,13 +95,34 @@ import {
   type ServerRender,
   type ServerRenderOptions,
 } from "./component.ts";
+import {
+  createLateParts,
+  elementNamespace,
+  namespaceAfter,
+  type LateOptions,
+  type LateParts,
+  type LateScope,
+  type LateTarget,
+  type StreamChunk,
+} from "./late.ts";
+
+/** Options of the streams. */
+export interface StreamRenderOptions extends ServerRenderOptions {
+  /**
+   * Send the content of a `<Suspense>` that is not ready after the page, in
+   * the same response: its fallback stands there until then. Off by default.
+   */
+  late?: boolean | LateOptions;
+}
 
 /** Where a stream is: the owning component, the render, its marker counters (`null`: static HTML) and its writer. */
-export interface HydratableStreamContext {
+export interface HydratableStreamContext extends LateScope {
   owner: ComponentInstance;
   render: ServerRender;
   markers: HydrationMarkerCounters | null;
-  write: (html: string) => void;
+  write: (chunk: StreamChunk) => void;
+  /** The parts that may be sent after the page (`late` option). */
+  late?: LateParts | null;
   /** Called when the stream reaches a `<Suspense>` boundary (the end of React's "shell"). */
   onBoundary?: () => void;
 }
@@ -116,35 +143,85 @@ function ssrReset(): void {
 /** Thrown into the render when the reader cancels the stream. */
 class StreamCancelled extends Error {}
 
+/** A server render with its late parts, `null` without the option. */
+export interface StartedRender {
+  /** The render of the page itself. */
+  render: ServerRender;
+  late: LateParts | null;
+  finish(): void;
+}
+
+export function startStreamRender(options: StreamRenderOptions | undefined): StartedRender {
+  const whole = createServerRender(options);
+  const late = options?.late ? createLateParts(whole, options.late) : null;
+  return {
+    render: late?.render ?? whole,
+    late,
+    finish() {
+      late?.stop();
+      finishServerRender(whole);
+    },
+  };
+}
+
 /**
- * A stream that runs `run` with a fresh server render; the render is torn
- * down when the stream ends, fails or is cancelled.
+ * A stream that runs `run`, then ends the render it belongs to: also when the
+ * stream fails or is cancelled.
  */
-export function renderStream(
-  options: ServerRenderOptions | undefined,
-  run: (render: ServerRender, write: (html: string) => void) => Promise<void>,
+export function openStream(
+  started: StartedRender,
+  run: (write: (html: string) => void) => Promise<void>,
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   let cancelled = false;
   return new ReadableStream<Uint8Array>({
     async start(controller) {
-      const render = createServerRender(options);
       const write = (html: string) => {
         if (cancelled) throw new StreamCancelled("stream cancelled");
         if (html) controller.enqueue(encoder.encode(html));
       };
       try {
-        await run(render, write);
+        await run(write);
         controller.close();
       } catch (error) {
         if (!cancelled) controller.error(error);
       } finally {
-        finishServerRender(render);
+        started.finish();
       }
     },
     cancel() {
       cancelled = true;
+      started.late?.stop();
     },
+  });
+}
+
+/** A writer for pieces that are sent at once. */
+export function chunkWriter(
+  late: LateParts | null,
+  target: LateTarget,
+  write: (html: string) => void,
+): (chunk: StreamChunk) => void {
+  return (chunk) => {
+    write(typeof chunk === "string" ? chunk : (late?.html([chunk], target) ?? ""));
+  };
+}
+
+/**
+ * A stream of a node or component without a document around it. `afterPage`
+ * gives what stands between the page and its late parts.
+ */
+function streamContent(
+  options: StreamRenderOptions | undefined,
+  run: (started: StartedRender, write: (chunk: StreamChunk) => void) => Promise<void>,
+  afterPage?: () => string,
+): ReadableStream<Uint8Array> {
+  const started = startStreamRender(options);
+  const { late } = started;
+  return openStream(started, async (write) => {
+    await run(started, chunkWriter(late, { head: null, data: {} }, write));
+    write((late?.script() ?? "") + (afterPage?.() ?? ""));
+    await late?.rest(write);
   });
 }
 
@@ -154,16 +231,16 @@ export function renderStream(
 export function streamPage<D extends object = {}>(
   page: SinwanComponent<D>,
   data: D,
-  options?: ServerRenderOptions,
+  options?: StreamRenderOptions,
 ): ReadableStream<Uint8Array> {
-  return renderStream(options, async (render, write) => {
+  return streamContent(options, async ({ render, late }, write) => {
     const { instance, result } = await runServerComponent(
       page,
       data as Record<string, unknown>,
       null,
       render,
     );
-    await streamComponentResult(result, { owner: instance, render, markers: null, write });
+    await streamComponentResult(result, { owner: instance, render, late, markers: null, write });
   });
 }
 
@@ -173,25 +250,26 @@ export function streamPage<D extends object = {}>(
 export function streamHydratablePage(
   component: SinwanComponent<any>,
   props?: Record<string, unknown>,
-  options?: ServerRenderOptions,
+  options?: StreamRenderOptions,
 ): ReadableStream<Uint8Array> {
-  return renderStream(options, async (render, write) => {
-    await streamHydratableComponentInto(component, props ?? {}, render, write);
-  });
+  return streamContent(options, (started, write) =>
+    streamHydratableComponentInto(component, props ?? {}, started, write),
+  );
 }
 
 /** `streamHydratablePage` into an existing render and writer (used by `streamShell`). */
 export async function streamHydratableComponentInto(
   component: SinwanComponent<any>,
   props: Record<string, unknown>,
-  render: ServerRender,
-  write: (html: string) => void,
+  { render, late }: StartedRender,
+  write: (chunk: StreamChunk) => void,
 ): Promise<void> {
   const { instance, result, suspended } = await runServerComponent(component, props, null, render);
   if (suspended) write(suspendedOpen(instance));
   await streamComponentResult(result, {
     owner: instance,
     render,
+    late,
     markers: createMarkerCounters(),
     write,
   });
@@ -203,18 +281,31 @@ export async function streamHydratableComponentInto(
  */
 export function streamHydratableNode(
   node: SinwanNode,
-  options?: ServerRenderOptions,
-  hooks?: { onBoundary?: () => void },
+  options?: StreamRenderOptions,
+  hooks?: { onBoundary?: () => void; afterPage?: () => string },
 ): ReadableStream<Uint8Array> {
-  return renderStream(options, async (render, write) => {
-    await streamNodeTo(node, {
-      owner: createServerHost(render),
-      render,
-      markers: createMarkerCounters(),
-      write,
-      onBoundary: hooks?.onBoundary,
-    });
-  });
+  return streamContent(
+    options,
+    async ({ render, late }, write) => {
+      const scope: HydratableStreamContext = {
+        owner: createServerHost(render),
+        render,
+        late,
+        markers: createMarkerCounters(),
+        write,
+        onBoundary: hooks?.onBoundary,
+      };
+      if (!(node instanceof Promise)) {
+        await streamNodeTo(node, scope);
+        return;
+      }
+      const resolved = (await node) as SinwanNode;
+      write(ASYNC_OPEN);
+      await streamNodeTo(resolved, scope);
+      write(ASYNC_CLOSE);
+    },
+    hooks?.afterPage,
+  );
 }
 
 // ─── Writer ────────────────────────────────────────────────
@@ -228,6 +319,17 @@ function renderToHtml(node: SinwanNode, scope: HydratableStreamContext): Promise
   return renderNodeS(node, { owner: scope.owner, render: scope.render });
 }
 
+/** Render an element to a string, a component's root element with its marker. */
+function renderElementToHtml(
+  element: SinwanElement,
+  { markers, owner, render }: HydratableStreamContext,
+  isComponentRoot: boolean,
+): Promise<string> {
+  return markers
+    ? renderElementH(element, { markers, owner, render }, isComponentRoot)
+    : renderElement(element, { owner, render });
+}
+
 function isElementNode(node: unknown): node is SinwanElement {
   return (
     node != null &&
@@ -236,6 +338,33 @@ function isElementNode(node: unknown): node is SinwanElement {
     !(node instanceof HtmlEscapedString) &&
     "tag" in node
   );
+}
+
+/**
+ * Stream into a list, for content that is only sent whole. When it fails, the
+ * late parts that were started in it are stopped.
+ */
+async function streamToList(
+  scope: HydratableStreamContext,
+  run: (scope: HydratableStreamContext) => Promise<void>,
+): Promise<StreamChunk[]> {
+  const chunks: StreamChunk[] = [];
+  try {
+    await run({ ...scope, write: (chunk) => chunks.push(chunk) });
+  } catch (error) {
+    scope.late?.drop(chunks);
+    throw error;
+  }
+  return chunks;
+}
+
+/** What a signal, getter or binding stands for now: written, or streamed when it is a node. */
+async function streamReactive(
+  content: ReactiveContent,
+  scope: HydratableStreamContext,
+): Promise<void> {
+  if ("html" in content) scope.write(content.html);
+  else await streamNodeTo(content.node, scope);
 }
 
 async function streamNodeTo(
@@ -251,9 +380,10 @@ async function streamNodeTo(
   }
 
   if (node instanceof Promise) {
+    const owner = createPartScope(scope.owner, nextScopePath(scope.owner, "P"));
     const resolved = (await node) as SinwanNode;
     if (scope.markers) scope.write(ASYNC_OPEN);
-    await streamNodeTo(resolved, scope);
+    await streamNodeTo(resolved, { ...scope, owner });
     if (scope.markers) scope.write(ASYNC_CLOSE);
     return;
   }
@@ -268,7 +398,13 @@ async function streamNodeTo(
     return;
   }
 
-  // Text, signals, getters, trusted HTML, binding descriptors.
+  const reactive = scope.markers ? reactiveContentH(node, scope.markers) : reactiveContentS(node);
+  if (reactive) {
+    await streamReactive(reactive, scope);
+    return;
+  }
+
+  // Text, trusted HTML.
   scope.write(await renderToHtml(node, scope));
 }
 
@@ -305,35 +441,20 @@ async function streamTemplate(
       ? (eventName) => ` ${adapter.eventAttr}="${eventName}:${markers.eventIndex++}"`
       : () => "",
   );
-  scope.write(pieces.html[0]!);
-  for (let i = 0; i < pieces.values.length; i++) {
-    await streamTemplateChild(pieces.values[i], scope);
-    scope.write(pieces.html[i + 1]!);
+  let inside = scope;
+  for (let i = 0; i < pieces.html.length; i++) {
+    const html = pieces.html[i]!;
+    scope.write(html);
+    if (i === pieces.values.length) break;
+    if (scope.late) inside = { ...scope, namespace: namespaceAfter(inside.namespace ?? null, html) };
+    await streamTemplateChild(pieces.values[i], inside);
   }
 }
 
-async function streamTemplateChild(value: unknown, scope: HydratableStreamContext): Promise<void> {
-  const node = scope.markers ? value : staticTemplateChild(value);
-  if (
-    Array.isArray(node) ||
-    node instanceof Promise ||
-    isServerTemplateResult(node) ||
-    isElementNode(node)
-  ) {
-    await streamNodeTo(node as SinwanNode, scope);
-    return;
-  }
-  if (scope.markers) {
-    scope.write(
-      await renderServerTemplateChild(value, {
-        markers: scope.markers,
-        owner: scope.owner,
-        render: scope.render,
-      }),
-    );
-    return;
-  }
-  scope.write(await renderToHtml(node as SinwanNode, scope));
+function streamTemplateChild(value: unknown, scope: HydratableStreamContext): Promise<void> {
+  return scope.markers
+    ? streamReactive(templateContentH(value, scope.markers), scope)
+    : streamNodeTo(staticTemplateChild(value), scope);
 }
 
 /** A resolved control-flow node: a single element keeps the component-root flag. */
@@ -358,7 +479,16 @@ export async function streamHydratableElement(
   const hydratable = scope.markers !== null;
 
   if (tag === ISLAND_TAG || isIslandElement(element)) {
-    scope.write(await renderIslandHtml(element as IslandElement, scope.owner, scope.render));
+    const island = await startIsland(element as IslandElement, scope.owner, scope.render);
+    scope.write(island.open);
+    if (island.suspended) scope.write(suspendedOpen(island.instance));
+    await streamComponentResult(island.result, {
+      ...scope,
+      owner: island.instance,
+      markers: createMarkerCounters(),
+    });
+    if (island.suspended) scope.write(SUSPENDED_CLOSE);
+    scope.write(island.close);
     return;
   }
 
@@ -443,9 +573,13 @@ export async function streamHydratableElement(
   if (isErrorBoundaryElement(element)) {
     // Rendered whole before it is sent: a child that throws halfway must not
     // leave its first half in the response next to the fallback.
-    scope.write(
-      await renderErrorBoundaryNode(element, ssrReset, (node) => renderToHtml(node, scope)),
+    const { output, failed } = await renderErrorBoundaryNode(element, scope.owner, ssrReset, (node, owner) =>
+      streamToList({ ...scope, owner }, (inner) => streamNodeTo(node, inner)),
     );
+    const { open, close } = errorBoundaryMarkers(failed);
+    if (scope.markers) scope.write(open);
+    for (const chunk of output) scope.write(chunk);
+    if (scope.markers) scope.write(close);
     return;
   }
 
@@ -455,6 +589,10 @@ export async function streamHydratableElement(
   }
 
   if (isSuspenseElement(element)) {
+    if (scope.late) {
+      await scope.late.place(element, scope, streamNodeTo);
+      return;
+    }
     scope.onBoundary?.();
     await streamNodeTo(resolveSuspenseRenderNode(element), scope);
     return;
@@ -489,9 +627,12 @@ export async function streamHydratableElement(
   // renderer, then written.
   if (
     typeof tag === "string" &&
-    (tag === "select" || tag === "title" || tag === "textarea" || (scope.render.head && props[HEAD_ELEMENT_PROP] === true))
+    (tag === "select" || tag === "title" || tag === "textarea" || ((scope.render.head || scope.part) && props[HEAD_ELEMENT_PROP] === true))
   ) {
-    scope.write(await renderToHtml(element, scope));
+    const html = await renderElementToHtml(element, scope, isComponentRoot);
+    // A late part does not know yet whether the document's head is sent.
+    const { part } = scope;
+    scope.write(part && props[HEAD_ELEMENT_PROP] === true ? { head: html, id: part.id } : html);
     return;
   }
 
@@ -505,7 +646,9 @@ export async function streamHydratableElement(
     if (contentHtml !== null) {
       scope.write(contentHtml);
     } else {
-      for (const child of children) await streamNodeTo(child, scope);
+      const namespace = elementNamespace(tag);
+      const inside = namespace === undefined ? scope : { ...scope, namespace };
+      for (const child of children) await streamNodeTo(child, inside);
     }
     scope.write(`</${tag}>`);
     return;

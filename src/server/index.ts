@@ -19,13 +19,17 @@ export {
   streamHydratablePage,
   streamHydratableNode,
 } from "./stream.ts";
+export type { StreamRenderOptions } from "./stream.ts";
+
+export type { LateOptions, LateAnswer } from "./late.ts";
+export { LATE_SCRIPT_HASH } from "../hydration/late-script.ts";
 
 export {
   renderToHydratableString,
   renderNodeToHydratableString,
 } from "./hydration-markers.ts";
 
-export { renderShell, streamShell } from "./shell.ts";
+export { renderShell, streamShell, prepareShell } from "./shell.ts";
 export type { ShellOptions, ShellScript, ShellStylesheet } from "./shell.ts";
 
 export { getSSRFetchData } from "../event/ssr-context.ts";

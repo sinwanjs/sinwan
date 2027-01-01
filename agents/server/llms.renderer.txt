@@ -25,6 +25,10 @@ The node and element halves of `renderToString`, inside a render: `StaticRenderS
 
 The attributes of a runtime element in static HTML (events, `ref`, `key`, `children`, `dangerouslySetInnerHTML` dropped; values through `renderServerAttribute`); the void tag names; a template child value with a binding descriptor reduced to its getter. Shared with the static stream.
 
+### `reactiveContentS(node): ReactiveContent | null` — internal
+
+What a signal, computed, getter or binding stands for in static HTML, read through as many of them as there are: `{ html }` or `{ node }`; `null` for every other node (llms.hydration-markers.txt has the hydratable one).
+
 ### `registerPage<D>(name: string, page: SinwanComponent<D>): void` — public
 
 Stores `page` under `name` in a module-level map (one per process; registering a name again replaces it).
@@ -98,7 +102,7 @@ await renderPage("missing", {}).catch((error: Error) => console.log(error.messag
 - **`renderToString` takes a node**: `renderToString(<App />)`. `renderToString(App)` (the component itself) silently gives `""`.
 - **Relative `useFetch` URLs need `baseUrl`** (`renderToString(<App />, { baseUrl })`).
 - Before 2.6.1, components ran without an instance here (`onMounted`, `provide`, `inject`, `useId` threw "called outside of component setup"), `useFetch` was not awaited, and a signal holding `null` rendered as `null`.
-- **`Suspense` and async components delay the whole string**; there is no streamed fallback on the server.
+- **`Suspense` and async components delay the whole string**; this renderer never shows a fallback. The streams can (`late` option, llms.late.txt).
 - **`Portal` content is not in the server HTML**; it appears after the client mounts or hydrates.
 - `renderPage` passes `data` as the page's only argument; `renderToHydratablePage` passes it as props (the same object).
 - The page registry is global to the process: name pages uniquely when several apps share a server.

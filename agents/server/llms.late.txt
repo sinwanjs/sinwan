@@ -1,0 +1,103 @@
+# sinwan/server — late
+
+> Source: src/server/late.ts · Import: `sinwan/server` (`LateOptions`, `LateAnswer`; the rest is internal) · Types: dist/server/late.d.ts
+
+## Purpose
+
+Late parts (2.9.0): with the `late` option of the streams, a slow `<Suspense>` no longer holds up the page. All of them start at once, beside the page. What is ready in time stands in the page. For the rest the server sends the fallback, and the content follows **in the same response**, at the end of the document, where a small script puts it in its place. Off by default: without `late`, `<Suspense>` content is awaited in place.
+
+Available in `prepareShell` and `streamShell` (llms.shell.txt), `streamPage`, `streamHydratablePage` and `streamHydratableNode` (llms.stream.txt), and the stream renderers of `sinwan/react`. The string renderers and `renderShell` wait for everything.
+
+## API
+
+### `interface LateOptions` — public (type)
+
+`late: true` is the same as `late: {}`.
+
+- `timeout?: number` — longest wait for one part, in ms (default 10,000; `Infinity`: no limit). After it the part counts as failed.
+- `nonce?: string` — for every script tag of the document. Not needed for a Content Security Policy that allows `LATE_SCRIPT_HASH` (hydration/llms.late-script.txt) and your own files.
+- `onError?: (error: unknown) => LateAnswer | void` — a part failed or took too long. Default: `console.error`. The browser never gets the reason. Return nothing to let the browser render the part itself (it runs the component and its requests there), or a `LateAnswer`.
+
+### `interface LateAnswer` — public (type)
+
+`{ redirect: string }` — send the visitor somewhere else: a path of this site that starts with one `/`, or a full `http(s)` address. Anything else is reported and counts as a failure. In the browser an event `sinwan:redirect` (`detail.to`, cancelable) is sent on `document` first, then the page is replaced.
+
+### `createLateParts(render, late): LateParts` — internal
+
+The late parts of one render: `render` (the render of what stands outside the parts), `nonce`, `place(element, scope, draw)` (start the content of a `<Suspense>` and write it, or its fallback), `html(chunks, target)`, `script()`, `rest(write, withData?)`, `drop(chunks)`, `stop()`.
+
+### `StreamChunk`, `LateTarget`, `LateScope`, `ForeignNamespace` — internal (types)
+
+What a stream writes: a string, a head element of a part, or a part, whose place is only known when it is sent; where chunks are written to (`{ head, data, unsent? }`); what a stream scope carries for late parts.
+
+### `namespaceAfter(before, html)`, `elementNamespace(tag)`, `escapeJsonForScript(json)`, `nonceAttribute(nonce)` — internal
+
+The foreign element (`svg`, `math`) that is open after a piece of HTML, or for the children of a tag; JSON that cannot end its `<script>`; the ` nonce="…"` attribute.
+
+## How it works
+
+1. **A part is one `<Suspense>`.** Its ID is its tree position (`0.0.S0`), after `identifierPrefix`. Its content renders under a scope with its own `useId` numbering, so ids do not depend on what finished first.
+2. **What is ready stands in the page**: the page is not held up for a part, except up to its `fallbackDelay`, counted from the start of the render. In `prepareShell` everything outside the parts is rendered before the first byte, and what became ready in that time stands in the page too.
+3. **In the page**: `<!--sinwan-l:ID-->fallback<!--/sinwan-l:ID-->` (`sinwan-lr:` with the content when it was ready, `sinwan-lx:` when it already failed and the browser renders it).
+4. **At the end of the document**, each part as soon as it is ready: `<template data-sinwan-late="ID">content</template>`, its `useFetch` answers as JSON, and `<!--sinwan-late:ID-->`. A failed part is `<!--sinwan-late-x:ID-->`, a redirect `<!--sinwan-late-go:ID-->`.
+5. **Requests are shared**: when the page and a part, or two parts, read the same URL, the request runs once. Each part brings the answers it has read, so the browser requests nothing again.
+6. **Head elements of a part** (`<title>`, `<meta>`, stylesheets) go to the `<head>` when it arrives. Its `<title>` counts while the part is there.
+7. A part inside a part is sent with it, or after it when it takes longer. When the visitor leaves, every part stops and its requests are aborted.
+
+## Examples
+
+```tsx
+// server.tsx — runs where there is no `document`
+import { cc } from "sinwan/component";
+import { Suspense } from "sinwan/react";
+import { prepareShell } from "sinwan/server";
+
+const Reviews = cc(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 50)); // a slow query
+  return <p>4 of 5 stars</p>;
+});
+const Page = cc(() => (
+  <main>
+    <h1>Green tea</h1>
+    <Suspense fallback={<i>loading</i>}>
+      <Reviews />
+    </Suspense>
+    <footer>Contact</footer>
+  </main>
+));
+
+// In a Bun.serve handler:
+async function handle(): Promise<Response> {
+  try {
+    const stream = await prepareShell({
+      component: Page,
+      scripts: ["/client.js"],
+      late: { timeout: 5_000 }, // or `true`
+    });
+    return new Response(stream, { headers: { "content-type": "text/html; charset=utf-8" } });
+  } catch {
+    return new Response("Something went wrong", { status: 500 }); // a component outside the parts failed
+  }
+}
+console.log(await (await handle()).text());
+// at once: … <main><h1>Green tea</h1><!--sinwan-l:0.0.S0--><i>loading</i><!--/sinwan-l:0.0.S0--><footer>Contact</footer></main> …
+// 50 ms later: <template data-sinwan-late="0.0.S0"><!--sinwan-a--><p>4 of 5 stars</p><!--/sinwan-a--></template><!--sinwan-late:0.0.S0--></body></html>
+```
+
+## Pitfalls
+
+- **The status and the headers are sent before the parts.** Decide 404, sign-in, permissions and cookies outside a late part. A late part can only redirect in the browser, and the response stays 200.
+- **Without JavaScript the fallback stays**, also for crawlers that run none. Do not put the main content of a page in a late part; a slow component without `<Suspense>` holds up the page, so it is there first.
+- **A proxy that collects the whole answer** makes the page right but not faster (nginx: `X-Accel-Buffering: no`; compression must flush).
+- **No late part in a `<p>` when its content is a block** (`<div>`, `<ul>`…): the HTML parser ends the paragraph there. Use a `<div>` around it.
+- **`fallbackDelay` holds up the page** here: the server waits that long for the part before it sends the fallback.
+- **Call `useFetch` before the first `await`** (llms.component.txt), as in any server render.
+- **Do not strip comments** from the HTML: they are the places of the parts.
+
+## Related
+
+- server/llms.shell.txt — `prepareShell`, `streamShell`
+- server/llms.stream.txt — the streams
+- hydration/llms.late-script.txt — the script in the browser, its hash
+- hydration/llms.late.txt — how hydration waits for a part
+- control-flow/components/suspense/llms.suspense.txt — `Suspense`

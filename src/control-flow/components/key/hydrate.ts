@@ -11,6 +11,7 @@ import {
   removeMountedNode,
   unmountNode,
 } from "../../../renderer/unmount.ts";
+import { getParentNamespace } from "../../../renderer/render-element.ts";
 import {
   createHydrationReactiveBlock,
   hydrateContent,
@@ -113,7 +114,7 @@ export function hydrateKey(
         content,
         parent,
         block.endAnchor,
-        null,
+        getParentNamespace(parent),
         owner,
       );
       const nextEntry: HydratedKeyCacheEntry = {
@@ -141,7 +142,7 @@ export function hydrateKey(
         content,
         parent,
         block.endAnchor,
-        null,
+        getParentNamespace(parent),
         owner,
       );
       nextEntry = {

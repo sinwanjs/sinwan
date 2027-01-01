@@ -15,6 +15,8 @@ import {
   discardFailedContent,
   popErrorBoundary,
   pushErrorBoundary,
+  suspendsAround,
+  toError,
 } from "./stack.ts";
 
 export { errorBoundaryStack, hasActiveErrorBoundary } from "./stack.ts";
@@ -106,8 +108,12 @@ export function renderErrorBoundaryBlock(
           scope,
         );
       } catch (err) {
-        caught = err instanceof Error ? err : new Error(String(err));
-          reportCaughtError(scope, caught);
+        if (suspendsAround(err, scope)) {
+          discardFailedContent(block, scope);
+          throw err;
+        }
+        caught = toError(err);
+        reportCaughtError(scope, caught);
       } finally {
         popErrorBoundary();
       }

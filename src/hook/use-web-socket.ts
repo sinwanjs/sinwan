@@ -7,7 +7,14 @@
  */
 
 import { computed, effect, resolve, signal, untrack, type Computed, type Signal } from "../reactivity/index.ts";
-import { createEventHook, isClient, tryOnUnmounted, type EventHookOn, type Fn } from "./shared.ts";
+import {
+  createEventHook,
+  createReconnect,
+  isClient,
+  tryOnUnmounted,
+  type EventHookOn,
+  type ReconnectOptions,
+} from "./shared.ts";
 import {
   createFileTransfers,
   type FileMeta,
@@ -19,14 +26,7 @@ import type { MaybeReactive } from "./use-fetch.ts";
 export type WebSocketStatus = "CONNECTING" | "OPEN" | "CLOSING" | "CLOSED";
 export type WebSocketMessage = string | Blob | BufferSource;
 
-export interface WebSocketReconnectOptions {
-  /** Attempts before giving up, or a predicate on the attempt number (1-based). Default: unlimited. */
-  retries?: number | ((attempt: number) => boolean);
-  /** Wait before attempt `attempt` (1-based), in ms. Default: 1 s doubling up to 30 s. */
-  delay?: number | ((attempt: number) => number);
-  /** Called once retries are exhausted. */
-  onFailed?: Fn;
-}
+export type WebSocketReconnectOptions = ReconnectOptions;
 
 export interface WebSocketHeartbeatOptions {
   /** What to send. Default `"ping"`. */
@@ -99,11 +99,6 @@ export interface UseWebSocketReturn<T> {
 const READY_STATE: Record<number, WebSocketStatus> = { 0: "CONNECTING", 1: "OPEN", 2: "CLOSING", 3: "CLOSED" };
 const BACKPRESSURE_LIMIT = 1024 * 1024;
 
-function reconnectOptions(value: UseWebSocketOptions<unknown>["autoReconnect"]): WebSocketReconnectOptions | null {
-  if (!value) return null;
-  return value === true ? {} : value;
-}
-
 interface HeartbeatSettings {
   message: WebSocketMessage | (() => WebSocketMessage);
   interval: number;
@@ -122,18 +117,13 @@ function heartbeatOptions(value: UseWebSocketOptions<unknown>["heartbeat"]): Hea
   };
 }
 
-/** 1 s, 2 s, 4 s… up to 30 s. */
-export function defaultReconnectDelay(attempt: number): number {
-  return Math.min(30_000, 1000 * 2 ** Math.max(0, attempt - 1));
-}
-
 export function useWebSocket<T = string | ArrayBuffer | Blob>(
   url: MaybeReactive<string | URL>,
   options: UseWebSocketOptions<T> = {},
 ): UseWebSocketReturn<T> {
   const Socket = options.WebSocket ?? (typeof WebSocket === "undefined" ? undefined : WebSocket);
   const bufferLimit = options.bufferLimit ?? 100;
-  const reconnect = reconnectOptions(options.autoReconnect);
+  const reconnect = createReconnect(options.autoReconnect, connect);
   const heartbeat = heartbeatOptions(options.heartbeat);
   const parse = options.parse ?? ((message: string | ArrayBuffer | Blob) => message as T);
 
@@ -142,7 +132,7 @@ export function useWebSocket<T = string | ArrayBuffer | Blob>(
   const data = signal<T | null>(null);
   const error = signal<unknown>(null);
   const ws = signal<WebSocket | null>(null);
-  const retries = signal(0);
+  const { retries } = reconnect;
   const openEvent = createEventHook<Event>();
   const messageEvent = createEventHook<T>();
   const closeEvent = createEventHook<CloseEvent>();
@@ -150,7 +140,6 @@ export function useWebSocket<T = string | ArrayBuffer | Blob>(
 
   const queue: WebSocketMessage[] = [];
   let explicitlyClosed = false;
-  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
   let pongTimer: ReturnType<typeof setTimeout> | undefined;
   // Blob messages are read asynchronously; later messages wait so order is kept.
@@ -249,27 +238,8 @@ export function useWebSocket<T = string | ArrayBuffer | Blob>(
     }
   };
 
-  const scheduleReconnect = () => {
-    if (!reconnect || explicitlyClosed) return;
-    const attempt = retries.value + 1;
-    const allowed =
-      reconnect.retries === undefined
-        ? true
-        : typeof reconnect.retries === "function"
-          ? reconnect.retries(attempt)
-          : attempt <= reconnect.retries;
-    if (!allowed) {
-      reconnect.onFailed?.();
-      return;
-    }
-    retries.value = attempt;
-    const wait = typeof reconnect.delay === "function" ? reconnect.delay(attempt) : (reconnect.delay ?? defaultReconnectDelay(attempt));
-    reconnectTimer = setTimeout(connect, wait);
-  };
-
   const teardown = () => {
-    clearTimeout(reconnectTimer);
-    reconnectTimer = undefined;
+    reconnect.cancel();
     stopHeartbeat();
     const socket = ws.value;
     ws.value = null;
@@ -313,7 +283,7 @@ export function useWebSocket<T = string | ArrayBuffer | Blob>(
       files?.failPending("Connection closed");
       options.onDisconnected?.(socket, event);
       closeEvent.trigger(event);
-      scheduleReconnect();
+      if (!explicitlyClosed) reconnect.schedule();
     };
   }
 
@@ -337,8 +307,7 @@ export function useWebSocket<T = string | ArrayBuffer | Blob>(
 
   const close = (code = 1000, reason?: string) => {
     explicitlyClosed = true;
-    clearTimeout(reconnectTimer);
-    reconnectTimer = undefined;
+    reconnect.cancel();
     stopHeartbeat();
     const socket = ws.value;
     if (!socket) return;

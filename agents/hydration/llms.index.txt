@@ -17,7 +17,7 @@ Everything exported by `sinwan/hydration`, and the file that documents it:
 | `HydrationAdapter` | marker format interface | llms.adapter.txt |
 | `DEFAULT_HYDRATION_ADAPTER`, `COMP_ID_ATTR`, `COMP_ID_PREFIX`, `TEXT_MARKER_OPEN`, `TEXT_MARKER_CLOSE`, `FUNCTION_MARKER_OPEN`, `FUNCTION_MARKER_CLOSE`, `EVENT_ATTR`, `compId`, `textMarkerOpen`, `textMarkerCloseStr`, `functionMarkerOpen`, `functionMarkerCloseStr`, `eventAttrValue`, `parseTextOpenMarker`, `isTextCloseMarker`, `isFunctionOpenMarker`, `isFunctionCloseMarker`, `parseEventAttr`, `parseCompId` | marker format | llms.markers.txt |
 | `HydrationCursor` | walker position (type) | llms.walk.txt |
-| `getSinwanData` | read embedded server data | this file |
+| `getSinwanData` | read embedded server data | llms.fetch-data.txt |
 
 ### `getSinwanData(): any` — public
 
@@ -62,12 +62,13 @@ app.unmount();
 - **`hydrate`, not `mount`, for server HTML** (`mount` empties the container).
 - **Same components, props and data as the server**, or the differing parts are rendered again (SW210 in development; llms.walk.txt).
 - **`getSinwanData()` returns `any`**: type the result yourself (`const data: { theme?: string } = getSinwanData()`).
-- **One `__SINWAN_DATA__` script per page**, shared with `useFetch`: when you add your own keys, keep the `fetchData` key for `useFetch`. `useFetch` removes its entries as it uses them, so read your keys whenever you like but do not expect `fetchData` to stay.
+- **One `__SINWAN_DATA__` script per page**, shared with `useFetch`: when you add your own keys, keep the keys `fetchData` and `lateData` for `useFetch`. `useFetch` removes its entries as it uses them, so read your keys whenever you like but do not expect `fetchData` to stay.
 - Before 2.6.1, async components, islands inside `hydrate`, `useId` and double hydration had issues fixed in 2.6.1 (llms.hydrate.txt, llms.islands.txt).
 
 ## Related
 
 - llms.txt (package root) — how Sinwan works overall, and the index of every doc
 - server/llms.index.txt — the server side, which renderer to use
+- hydration/llms.late.txt, hydration/llms.late-script.txt — late parts in the browser
 - renderer/llms.mount.txt — client-only apps
 - component/llms.island.txt — `island()`

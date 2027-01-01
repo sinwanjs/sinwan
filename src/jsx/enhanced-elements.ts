@@ -29,6 +29,7 @@ import { isServer } from "../react/_internal/is-server.ts";
 import { _setFormStatus } from "../react/use-form-status.ts";
 import { runAction } from "../react/_internal/scheduler.ts";
 import { getSSRContext } from "../event/ssr-context.ts";
+import { getCurrentInstance, latePartOf } from "../component/instance.ts";
 import { HEAD_ELEMENT_PROP, SELECT_VALUE_PROP } from "../common/element-markers.ts";
 
 // ─── Shared helpers ────────────────────────────────────────
@@ -320,7 +321,7 @@ function enhanceLink(
       if (isServer()) return;
       if (el) {
         currentEl = el;
-        document.head.appendChild(el);
+        moveToHead(el);
       } else {
         if (currentEl && currentEl.parentNode) {
           currentEl.parentNode.removeChild(currentEl);
@@ -331,6 +332,13 @@ function enhanceLink(
   })();
 
   return linkProps;
+}
+
+/** Put a head element into the head. One the server wrote there stays where it is. */
+function moveToHead(el: Element, front = false): void {
+  if (el.parentNode === document.head) return;
+  if (front) document.head.prepend(el);
+  else document.head.append(el);
 }
 
 // ─── Meta ──────────────────────────────────────────────────
@@ -352,7 +360,7 @@ function enhanceMeta(props: Record<string, unknown>): Record<string, unknown> {
       if (isServer()) return;
       if (el) {
         currentEl = el;
-        document.head.appendChild(el);
+        moveToHead(el);
       } else {
         if (currentEl && currentEl.parentNode) {
           currentEl.parentNode.removeChild(currentEl);
@@ -418,9 +426,7 @@ function enhanceScript(
     return (el: Element | null) => {
       callRef(userRef, el);
       if (isServer()) return;
-      if (el) {
-        document.head.appendChild(el);
-      }
+      if (el) moveToHead(el);
     };
   })();
 
@@ -524,6 +530,7 @@ function titleTextOf(child: unknown): string {
   return value == null || typeof value === "boolean" ? "" : String(value);
 }
 
+/** The browser shows the first title. That of a late part goes in front, so it counts while the part is there. */
 function enhanceTitle(props: Record<string, unknown>): Record<string, unknown> {
   const { itemProp, children, ...rest } = props;
 
@@ -559,7 +566,7 @@ function enhanceTitle(props: Record<string, unknown>): Record<string, unknown> {
       if (isServer()) return;
       if (el) {
         currentEl = el;
-        document.head.appendChild(el);
+        moveToHead(el, latePartOf(getCurrentInstance()) !== "");
       } else {
         if (currentEl && currentEl.parentNode) {
           currentEl.parentNode.removeChild(currentEl);

@@ -12,8 +12,15 @@ export {
   type UseFetchOptions,
   type UseFetchReturn,
 } from "./use-fetch.ts";
+export { defaultReconnectDelay, type ReconnectOptions } from "./shared.ts";
 export {
-  defaultReconnectDelay,
+  useEventSource,
+  type EventSourceMessage,
+  type EventSourceStatus,
+  type UseEventSourceOptions,
+  type UseEventSourceReturn,
+} from "./use-event-source.ts";
+export {
   useWebSocket,
   type UseWebSocketOptions,
   type UseWebSocketReturn,

@@ -27,6 +27,10 @@ The boundaries currently rendering their content.
 
 Make a boundary active while its content renders (client and hydration), with the component that rendered it.
 
+### `suspendsAround(err, scope): boolean`, `toError(err): Error` — internal (stack.ts)
+
+`suspendsAround`: what the content threw is a promise, and a `<Suspense>` around the boundary is rendering. That one waits and renders everything again, so the scope is destroyed and the caller rethrows. `toError` wraps anything thrown that is not an `Error`.
+
 ### `errorBoundaryCatches(instance): boolean` — internal (stack.ts)
 
 Whether an error thrown by `instance` while rendering must be rethrown to a boundary that is rendering right now: the nearest catcher is a boundary scope whose `rendering` flag is set. Called by the renderer and the hydration walker.
@@ -35,19 +39,26 @@ Whether an error thrown by `instance` while rendering must be rethrown to a boun
 
 The boundary's scope instance: a child of the owner, with `_errorBoundary = { rendering, fail }` (`ErrorBoundaryCatcher`, component/llms.instance.txt). The content renders under it, so every component inside the boundary, now or later, has it in its parent chain. Destroyed (unmount hooks, removed from the owner's children) with the boundary.
 
-### `discardFailedContent(block, scope)` — internal (stack.ts)
+### `discardFailedContent(block, scope, after?)` — internal (stack.ts)
 
-After a render of the content threw: removes the DOM it had already inserted between the block's anchors and unmounts the components it created, so only the fallback remains.
+After a render of the content threw: removes the DOM it had already inserted between the block's anchors and unmounts the components it created, so only the fallback remains. Nodes up to `after` stay (the server's, in hydration).
 
-### `renderErrorBoundaryNode(element, reset, render)` — internal (ssr.ts); `hydrateErrorBoundary(element, cursor)` — internal (hydrate.ts)
+### `renderErrorBoundaryNode(element, owner, reset, render): Promise<RenderedErrorBoundary>` — internal (ssr.ts), `{ output, failed }`; `hydrateErrorBoundary(element, cursor)` — internal (hydrate.ts)
 
 ## How it works
 
 **The content renders under a scope instance** placed between the owner component and the content. **The nearest catcher wins**: when a component fails, Sinwan walks up its parent chain; the first `onError` handler or boundary scope it meets takes the error (a boundary also beats an `onError` on its own owner, which is above the scope). Errors a boundary takes are not logged.
 
-**Client** (`client.ts`): one effect renders the content. An error thrown while it renders is rethrown to it: it discards what was already rendered and shows the fallback. An error raised later inside it (an async component that rejects, a component rendered by a `Show` toggle, a `Suspense` retry) calls the scope's `fail`, which sets a failure signal: the effect re-runs and shows the fallback. The first error wins until `reset()`, which clears it and renders the content again. The fallback renders under the owner, outside the scope, so an error in the fallback goes to the next catcher up.
+**Client** (`client.ts`): one effect renders the content. An error thrown while it renders is rethrown to it: it discards what was already rendered and shows the fallback. An error raised later inside it (an async component that rejects, a component rendered by a `Show` toggle, a `Suspense` retry) calls the scope's `fail`, which sets a failure signal: the effect re-runs and shows the fallback. The first error wins until `reset()`, which clears it and renders the content again. A promise thrown to a `<Suspense>` around the boundary is not an error (since 2.9.0; before, `<Suspense><ErrorBoundary><AsyncThing />` showed the error fallback for good). The fallback renders under the owner, outside the scope, so an error in the fallback goes to the next catcher up.
 
-**Server** (`ssr.ts`): renders the children; if that throws, renders the fallback (its `reset` does nothing on the server). Streams render a boundary whole before sending it, so a child that fails late leaves no partial content next to the fallback. **Hydration** (`hydrate.ts`): attaches to the children under the scope; if they throw (the server threw too and sent the fallback), it hydrates the fallback onto that server HTML instead of rendering it again. Later errors work as on the client.
+**Server** (`ssr.ts`): renders the children under a scope of their own; if that throws, renders the fallback under another (its `reset` does nothing on the server). Hydratable HTML says which of the two it is: `<!--sinwan-e-->content<!--/sinwan-e-->` or `<!--sinwan-ef-->fallback<!--/sinwan-e-->`. Streams render a boundary whole before sending it, so a child that fails late leaves no partial content next to the fallback. **Hydration** (`hydrate.ts`): uses the two comments as the anchors of its block, so nothing in it can touch what stands after it (2.9.0).
+
+- **The content stands there:** it is hydrated in place. If it throws only in the browser, all of it goes and the fallback is rendered.
+- **The fallback stands there:** the content is rendered beside it, out of hydration mode. If it works in the browser, it takes the fallback's place; if it fails again, the fallback is hydrated on the server's nodes.
+- **The content waits for a promise** (and no `<Suspense>` inside it waits): what the server rendered stays until it settles, then the content is tried again. A "Try again" button of the server's fallback does nothing until then.
+- **No comments** (HTML of an older server, or inside a `<title>` or `<textarea>`): the content is hydrated, and if it throws, the fallback from where the content started.
+
+Later errors work as on the client.
 
 Not caught: errors in event handlers, and errors thrown by an `effect()` or `onMounted` callback (logged by the scheduler or thrown to the caller). The boundary catches component setup and render errors and async component rejections.
 

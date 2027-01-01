@@ -20,7 +20,22 @@ import { escapeHtml } from "../common/escaper.ts";
 import type { FetchCacheEntry } from "../event/ssr-context.ts";
 import { renderServerAttribute } from "./attribute-utils.ts";
 import { renderToHydratableString } from "./hydration-markers.ts";
-import { renderStream, streamHydratableComponentInto } from "./stream.ts";
+import { collectedHead, type ServerRender } from "./component.ts";
+import {
+  escapeJsonForScript,
+  nonceAttribute,
+  type LateOptions,
+  type LateParts,
+  type LateTarget,
+  type StreamChunk,
+} from "./late.ts";
+import {
+  chunkWriter,
+  openStream,
+  startStreamRender,
+  streamHydratableComponentInto,
+  type StreamRenderOptions,
+} from "./stream.ts";
 
 export interface ShellScript {
   /** Script source URL. */
@@ -29,7 +44,10 @@ export interface ShellScript {
   module?: boolean;
   /** Defer attribute (ignored when `module` is true). */
   defer?: boolean;
-  /** Async attribute. */
+  /**
+   * Async attribute. With `late`, module scripts are async unless this is
+   * `false`: without it the browser runs them after the last late part.
+   */
   async?: boolean;
   /** crossOrigin attribute. */
   crossOrigin?: "anonymous" | "use-credentials";
@@ -118,6 +136,12 @@ export interface ShellOptions<P extends Record<string, unknown> = {}> {
   out?: { fetchData?: Record<string, unknown>; head?: string };
   /** Custom JSON serialiser for props. Defaults to `JSON.stringify`. */
   serializeProps?: (props: P) => string;
+  /**
+   * `streamShell` and `prepareShell`: send the content of a `<Suspense>` that
+   * is not ready after the page, in the same response. Its fallback stands
+   * there until then. Off by default. `renderShell` waits for everything.
+   */
+  late?: boolean | LateOptions;
 }
 
 const PROPS_ATTR = "data-sinwan-props";
@@ -147,7 +171,8 @@ export async function renderShell<P extends Record<string, unknown> = {}>(
     options.out.head = out.head;
   }
   const { head, openBody } = renderShellChrome(cfg, out.head ?? "");
-  return `<!doctype html>${head}${openBody}${body}${renderShellTail(cfg, out.fetchData)}`;
+  const tail = renderShellTail(cfg, { fetchData: out.fetchData });
+  return `<!doctype html>${head}${openBody}${body}${tail}${SHELL_END}`;
 }
 
 /**
@@ -158,27 +183,68 @@ export async function renderShell<P extends Record<string, unknown> = {}>(
 export function streamShell<P extends Record<string, unknown> = {}>(
   options: ShellOptions<P>,
 ): ReadableStream<Uint8Array> {
-  const cfg = normaliseOptions(options);
-  const out: { fetchData?: Record<string, FetchCacheEntry> } = {};
-  return renderStream(
-    { baseUrl: cfg.baseUrl, identifierPrefix: cfg.identifierPrefix, out },
-    async (render, write) => {
-      const { head, openBody } = renderShellChrome(cfg);
-      write(`<!doctype html>${head}${openBody}`);
-      await streamHydratableComponentInto(
-        cfg.component as SinwanComponent<any>,
-        cfg.props as Record<string, unknown>,
-        render,
-        write,
-      );
-      // The fetch cache is complete once the body is written.
-      const fetchData = render.ssr.fetchCache.size
-        ? Object.fromEntries(render.ssr.fetchCache)
-        : undefined;
-      if (options.out) options.out.fetchData = fetchData;
-      write(renderShellTail(cfg, fetchData));
-    },
-  );
+  const cfg = lateScripts(normaliseOptions(options), options.late);
+  const started = startStreamRender(streamOptions(cfg, options));
+  const { render, late } = started;
+  const target: LateTarget = { head: null, data: {} };
+  return openStream(started, async (write) => {
+    const { head, openBody } = renderShellChrome(cfg);
+    write(`<!doctype html>${head}${openBody}`);
+    await streamHydratableComponentInto(
+      cfg.component as SinwanComponent<any>,
+      cfg.props as Record<string, unknown>,
+      started,
+      chunkWriter(late, target, write),
+    );
+    // The fetch cache is complete once the body is written.
+    write(renderShellTail(cfg, { fetchData: fetchDataOf(render), late, target }));
+    await late?.rest(write, cfg.embedData);
+    write(SHELL_END);
+  });
+}
+
+/**
+ * `streamShell` for a server that has to know first whether the page can be
+ * shown: fulfils when everything outside the late parts is rendered, and
+ * rejects with its error, so the server can still answer with another status
+ * or a redirect. The head elements of the components (`<title>`, `<meta>`…)
+ * stand in `<head>`, as with `renderShell`.
+ *
+ * @example
+ * try {
+ *   const stream = await prepareShell({ component: Page, scripts: ["/client.js"], late: true });
+ *   return new Response(stream, { headers: { "content-type": "text/html; charset=utf-8" } });
+ * } catch {
+ *   return new Response("Something went wrong", { status: 500 });
+ * }
+ */
+export async function prepareShell<P extends Record<string, unknown> = {}>(
+  options: ShellOptions<P>,
+): Promise<ReadableStream<Uint8Array>> {
+  const cfg = lateScripts(normaliseOptions(options), options.late);
+  const started = startStreamRender({ ...streamOptions(cfg, options), hoistHead: true });
+  const { render, late } = started;
+  try {
+    const chunks: StreamChunk[] = [];
+    await streamHydratableComponentInto(
+      cfg.component as SinwanComponent<any>,
+      cfg.props as Record<string, unknown>,
+      started,
+      (chunk) => chunks.push(chunk),
+    );
+    const target: LateTarget = { head: render.head, data: {}, unsent: true };
+    const body = late ? late.html(chunks, target) : chunks.join("");
+    const tail = renderShellTail(cfg, { fetchData: fetchDataOf(render), late, target });
+    const { head, openBody } = renderShellChrome(cfg, collectedHead(render));
+    return openStream(started, async (write) => {
+      write(`<!doctype html>${head}${openBody}${body}${tail}`);
+      await late?.rest(write, cfg.embedData);
+      write(SHELL_END);
+    });
+  } catch (error) {
+    started.finish();
+    throw error;
+  }
 }
 
 // ─── Internal helpers ──────────────────────────────────────
@@ -197,12 +263,17 @@ interface NormalisedShellOptions<P extends Record<string, unknown>> {
   htmlAttrs: Record<string, unknown>;
   bodyAttrs: Record<string, unknown>;
   scripts: ShellScript[];
+  /** Module scripts the head only announces. */
+  preloads: ShellScript[];
   bootScript: ShellOptions<P>["bootScript"];
   embedProps: boolean;
   embedData: boolean;
   baseUrl: string | undefined;
   identifierPrefix: string | undefined;
   serializeProps: (props: P) => string;
+  /** The module scripts start before the document ends, for late parts. */
+  lateScripts: boolean;
+  nonce: string | undefined;
 }
 
 function normaliseOptions<P extends Record<string, unknown>>(
@@ -238,12 +309,57 @@ function normaliseOptions<P extends Record<string, unknown>>(
     htmlAttrs: options.htmlAttrs ?? {},
     bodyAttrs: options.bodyAttrs ?? {},
     scripts,
+    preloads: [],
     bootScript: options.bootScript ?? true,
     embedProps: options.embedProps !== false,
     embedData: options.embedData !== false,
     baseUrl: options.baseUrl,
     identifierPrefix: options.identifierPrefix,
     serializeProps: options.serializeProps ?? defaultSerializeProps,
+    lateScripts: false,
+    nonce: undefined,
+  };
+}
+
+/** The options of the render behind a streamed document. */
+function streamOptions<P extends Record<string, unknown>>(
+  cfg: NormalisedShellOptions<P>,
+  options: ShellOptions<P>,
+): StreamRenderOptions {
+  return {
+    baseUrl: cfg.baseUrl,
+    identifierPrefix: cfg.identifierPrefix,
+    out: options.out,
+    late: options.late,
+  };
+}
+
+/** The `useFetch` answers the page itself has read. */
+function fetchDataOf(render: ServerRender): Record<string, FetchCacheEntry> | undefined {
+  return render.ssr.fetchCache.size ? Object.fromEntries(render.ssr.fetchCache) : undefined;
+}
+
+const isModuleScript = (script: ShellScript): boolean => script.module !== false;
+
+/**
+ * With `late`, a module script must not wait for the end of the document, or
+ * the page would only work after the last part: it is async, and stands behind
+ * the page, which has to be there when it runs.
+ */
+function lateScripts<P extends Record<string, unknown>>(
+  cfg: NormalisedShellOptions<P>,
+  late: ShellOptions<P>["late"],
+): NormalisedShellOptions<P> {
+  if (!late) return cfg;
+  const early = (script: ShellScript) => isModuleScript(script) && script.async !== false;
+  return {
+    ...cfg,
+    lateScripts: true,
+    nonce: late === true ? undefined : late.nonce,
+    preloads: cfg.scripts.filter((script) => early(script) && script.placement === "head"),
+    scripts: cfg.scripts.map((script) =>
+      early(script) ? { ...script, async: true, placement: "body-end" } : script,
+    ),
   };
 }
 
@@ -282,8 +398,11 @@ function renderShellChrome<P extends Record<string, unknown>>(
   if (cfg.head) {
     headParts.push(cfg.head);
   }
+  for (const script of cfg.preloads) {
+    headParts.push(`<link rel="modulepreload" href="${escapeHtml(script.src)}"${renderFetchAttrs(script)}>`);
+  }
   for (const script of cfg.scripts.filter((s) => s.placement === "head")) {
-    headParts.push(renderScript(script));
+    headParts.push(renderScript(script, cfg.nonce));
   }
 
   const containerOpen = `<${cfg.containerTag} id="${escapeHtml(
@@ -296,17 +415,27 @@ function renderShellChrome<P extends Record<string, unknown>>(
   };
 }
 
+const SHELL_END = "</body></html>";
+
+/** What a rendered page leaves for the scripts behind it. */
+interface ShellData {
+  fetchData: Record<string, FetchCacheEntry> | undefined;
+  late?: LateParts | null;
+  target?: LateTarget;
+}
+
 /** Everything after the component: container close, data, props, scripts, boot. */
 function renderShellTail<P extends Record<string, unknown>>(
   cfg: NormalisedShellOptions<P>,
-  fetchData: Record<string, FetchCacheEntry> | undefined,
+  { fetchData, late, target }: ShellData,
 ): string {
   const tailParts: string[] = [`</${cfg.containerTag}>`];
 
-  if (cfg.embedData && fetchData) {
+  const lateData = target && Object.keys(target.data).length ? target.data : undefined;
+  if (cfg.embedData && (fetchData || lateData)) {
     tailParts.push(
       `<script id="__SINWAN_DATA__" type="application/json">${escapeJsonForScript(
-        JSON.stringify({ fetchData }),
+        JSON.stringify({ fetchData, lateData }),
       )}</script>`,
     );
   }
@@ -328,14 +457,15 @@ function renderShellTail<P extends Record<string, unknown>>(
     );
   }
 
+  if (late) tailParts.push(late.script());
   for (const script of cfg.scripts.filter((s) => s.placement !== "head")) {
-    tailParts.push(renderScript(script));
+    tailParts.push(renderScript(script, cfg.nonce));
   }
 
   const boot = renderBootScript(cfg);
   if (boot) tailParts.push(boot);
 
-  return `${tailParts.join("")}</body></html>`;
+  return tailParts.join("");
 }
 
 function renderStylesheet(sheet: ShellStylesheet): string {
@@ -349,8 +479,20 @@ function renderStylesheet(sheet: ShellStylesheet): string {
   return `<link${attrs}>`;
 }
 
-function renderScript(script: ShellScript): string {
-  const isModule = script.module !== false;
+/** The attributes that say how a script is loaded. */
+function renderFetchAttrs(script: ShellScript): string {
+  let attrs = "";
+  if (script.crossOrigin) {
+    attrs += ` crossorigin="${escapeHtml(script.crossOrigin)}"`;
+  }
+  if (script.integrity) {
+    attrs += ` integrity="${escapeHtml(script.integrity)}"`;
+  }
+  return attrs;
+}
+
+function renderScript(script: ShellScript, nonce: string | undefined): string {
+  const isModule = isModuleScript(script);
   let attrs = ` src="${escapeHtml(script.src)}"`;
   if (isModule) {
     attrs += ` type="module"`;
@@ -358,23 +500,22 @@ function renderScript(script: ShellScript): string {
     attrs += ` defer`;
   }
   if (script.async) attrs += ` async`;
-  if (script.crossOrigin) {
-    attrs += ` crossorigin="${escapeHtml(script.crossOrigin)}"`;
-  }
-  if (script.integrity) {
-    attrs += ` integrity="${escapeHtml(script.integrity)}"`;
-  }
-  return `<script${attrs}></script>`;
+  return `<script${attrs}${renderFetchAttrs(script)}${nonceAttribute(nonce)}></script>`;
 }
 
+/**
+ * The inline script that hydrates the page. With `late` it is a classic
+ * script: WebKit runs an inline module only after the last part.
+ */
 function renderBootScript<P extends Record<string, unknown>>(
   cfg: NormalisedShellOptions<P>,
 ): string {
   const boot = cfg.bootScript;
   if (boot === false || boot == null) return "";
 
+  const nonce = nonceAttribute(cfg.nonce);
   if (typeof boot === "string") {
-    return `<script type="module">${boot}</script>`;
+    return `<script type="module"${cfg.lateScripts ? " async" : ""}${nonce}>${boot}</script>`;
   }
 
   // `true`: boot from the first module script, if any.
@@ -405,7 +546,7 @@ function renderBootScript<P extends Record<string, unknown>>(
     : `const p={};`;
 
   return (
-    `<script type="module">` +
+    `<script${cfg.lateScripts ? "" : ` type="module"`}${nonce}>` +
     `(async()=>{` +
     importLine +
     propsRead +
@@ -418,7 +559,7 @@ function renderBootScript<P extends Record<string, unknown>>(
 
 /** The boot configuration for `bootScript: true`: the first module script. */
 function firstModuleScript(scripts: ShellScript[]): { module: string; componentExport?: string; hydrateModule?: string; hydrateExport?: string } | null {
-  const script = scripts.find((entry) => entry.module !== false);
+  const script = scripts.find(isModuleScript);
   return script ? { module: script.src } : null;
 }
 
@@ -429,19 +570,6 @@ function serialiseAttrs(attrs: Record<string, unknown>): string {
     out += renderServerAttribute(key, value);
   }
   return out;
-}
-
-/**
- * Escape `</script` and `<!--` sequences inside JSON to keep it safe inside
- * `<script type="application/json">`.
- */
-function escapeJsonForScript(json: string): string {
-  return json
-    .replace(/</g, "\\u003c")
-    .replace(/>/g, "\\u003e")
-    .replace(/&/g, "\\u0026")
-    .replace(/\u2028/g, "\\u2028")
-    .replace(/\u2029/g, "\\u2029");
 }
 
 function jsString(value: string): string {

@@ -34,6 +34,8 @@ If the root component throws during setup or hydration, the error goes to its `o
 3. The walker (llms.walk.txt) goes through the result and the container's children together: each compiled template is matched node by node with the server DOM and its slots bound in place; `<!--sinwan-t:N-->` markers become reactive text; event handlers are attached and `data-sinwan-ev` / `data-sinwan-id` attributes removed; control-flow components hydrate their current branch; islands are hydrated in their wrapper; async components keep their server nodes (between `<!--sinwan-a-->` markers) and hydrate them when their promise resolves.
 4. Hydration mode is switched off and the hooks fire.
 
+**Late parts** (2.9.0, server/llms.late.txt): the page does not wait for them. A `<Suspense>` whose content has not arrived hydrates its fallback; the content is hydrated in place when it comes, or rendered here when it does not. The hooks of its components run then.
+
 A part whose server HTML does not match what the client renders is rendered again on the client and swapped in (warning SW210 in development); the rest keeps its nodes.
 
 ## Examples

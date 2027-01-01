@@ -8,14 +8,27 @@
 import { escapeHtml } from "../../common/escaper.ts";
 import { streamHydratableNode } from "../../server/stream.ts";
 import type { SinwanNode } from "../../types.ts";
-import type { BootstrapScript } from "../_types/server.ts";
+import type { BootstrapScript, RenderToReadableStreamOptions } from "../_types/server.ts";
+
+/** The options both stream renderers hand on. */
+type ShellStreamOptions = Pick<
+  RenderToReadableStreamOptions,
+  | "identifierPrefix"
+  | "signal"
+  | "late"
+  | "nonce"
+  | "bootstrapScriptContent"
+  | "bootstrapScripts"
+  | "bootstrapModules"
+>;
 
 /** A hydratable render read as it is produced. */
 export interface ShellStream {
   /**
    * Fulfils when the shell has rendered: the stream reached its first
-   * `<Suspense>` boundary, or ended without one. Rejects with the render's
-   * error if it fails before that.
+   * `<Suspense>` boundary, or ended without one. With `late`, when everything
+   * outside the late parts has rendered. Rejects with the render's error if it
+   * fails before that.
    */
   shell: Promise<void>;
   /** Whether the shell has rendered. */
@@ -28,10 +41,13 @@ export interface ShellStream {
   cancel(reason?: unknown): void;
 }
 
-/** Start rendering `node` now; chunks are kept until read. */
+/**
+ * Start rendering `node` now; chunks are kept until read. The bootstrap tags
+ * come after the content, in front of the late parts.
+ */
 export function startShellStream(
   node: SinwanNode,
-  options: { identifierPrefix?: string; signal?: AbortSignal },
+  options: ShellStreamOptions,
 ): ShellStream {
   const chunks: Uint8Array[] = [];
   let finished = false;
@@ -65,10 +81,18 @@ export function startShellStream(
     resume?.();
   };
 
+  const { identifierPrefix, signal, nonce } = options;
+  const late = options.late && { nonce, ...(options.late === true ? {} : options.late) };
   const reader = streamHydratableNode(
     node,
-    { identifierPrefix: options.identifierPrefix, signal: options.signal },
-    { onBoundary: markReady },
+    { identifierPrefix, signal, late },
+    {
+      onBoundary: late ? undefined : markReady,
+      afterPage() {
+        markReady();
+        return bootstrapHtml(options);
+      },
+    },
   ).getReader();
 
   void (async () => {
@@ -104,8 +128,6 @@ export function startShellStream(
       }
     },
     cancel(reason) {
-      // The inner stream has no `cancel` hook and this reader is never
-      // released, so cancelling always resolves.
       void reader.cancel(reason);
     },
   };
@@ -113,7 +135,8 @@ export function startShellStream(
 
 /**
  * Bootstrap tags written after the content: the inline script, then
- * `bootstrapScripts` (async classic scripts), then `bootstrapModules`.
+ * `bootstrapScripts` (async classic scripts), then `bootstrapModules` (async
+ * with `late`: they would wait for the last part otherwise).
  * The inline content has `<script`/`</script` escaped (as React does) so it
  * cannot end its tag; attribute values are HTML-escaped.
  */
@@ -122,14 +145,16 @@ export function bootstrapHtml(options: {
   bootstrapScripts?: ReadonlyArray<string | BootstrapScript>;
   bootstrapModules?: ReadonlyArray<string | BootstrapScript>;
   nonce?: string;
+  late?: RenderToReadableStreamOptions["late"];
 }): string {
   const nonce = options.nonce ? ` nonce="${escapeHtml(options.nonce)}"` : "";
   const parts: string[] = [];
   if (options.bootstrapScriptContent !== undefined) {
     parts.push(`<script${nonce}>${escapeScriptContent(options.bootstrapScriptContent)}</script>`);
   }
-  for (const script of options.bootstrapScripts ?? []) parts.push(scriptTag(script, nonce, false));
-  for (const script of options.bootstrapModules ?? []) parts.push(scriptTag(script, nonce, true));
+  for (const script of options.bootstrapScripts ?? []) parts.push(scriptTag(script, nonce, "classic"));
+  const kind = options.late ? "async module" : "module";
+  for (const script of options.bootstrapModules ?? []) parts.push(scriptTag(script, nonce, kind));
   return parts.join("");
 }
 
@@ -142,13 +167,17 @@ export function escapeScriptContent(content: string): string {
   );
 }
 
-function scriptTag(script: string | BootstrapScript, nonce: string, module: boolean): string {
+function scriptTag(
+  script: string | BootstrapScript,
+  nonce: string,
+  kind: "classic" | "module" | "async module",
+): string {
   const src = typeof script === "string" ? script : script.src;
   const integrity =
     typeof script === "object" && script.integrity ? ` integrity="${escapeHtml(script.integrity)}"` : "";
   const crossOrigin =
     typeof script === "object" && script.crossOrigin ? ` crossorigin="${escapeHtml(script.crossOrigin)}"` : "";
-  const type = module ? ` type="module"` : "";
-  const async = module ? "" : ` async=""`;
+  const type = kind === "classic" ? "" : ` type="module"`;
+  const async = kind === "module" ? "" : ` async=""`;
   return `<script src="${escapeHtml(src)}"${type}${nonce}${integrity}${crossOrigin}${async}></script>`;
 }

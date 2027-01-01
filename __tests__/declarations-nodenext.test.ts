@@ -47,7 +47,7 @@ beforeAll(() => {
       files: ["app.tsx"],
     }),
   );
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(project, { recursive: true, force: true });

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Window } from "happy-dom";
 
 import { cc } from "../src/component/create.ts";
-import { defaultReconnectDelay, useWebSocket } from "../src/hook/use-web-socket.ts";
+import { defaultReconnectDelay } from "../src/hook/shared.ts";
+import { useWebSocket } from "../src/hook/use-web-socket.ts";
 import { encodeChunk, encodeControl } from "../src/hook/transfer.ts";
 import { signal } from "../src/reactivity/signal.ts";
 import { mount } from "../src/renderer/mount.ts";
